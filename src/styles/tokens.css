@@ -52,6 +52,18 @@
   --border-control: 1px solid var(--line);
   --shadow-popover: var(--shadow);
 
+  /* ── N6 · 成对光影语义层 ──
+     raised = 常态凸起；inset = 按下/选中/凹槽；panel = 弹窗与面板；focus = 键盘焦点。
+     zetla 下全部取「无变化」默认值，故 N5 像素基线保持；新主题只写 --t-* 即可切换材质。 */
+  --edge-control: var(--t-edge-control-light);
+  --edge-control-hover: var(--t-edge-control-hover-light);
+  --edge-control-accent: var(--t-edge-control-accent-light);
+  --edge-panel: var(--t-edge-panel-light);
+  --shadow-raised: var(--t-shadow-raised-light);
+  --shadow-inset: var(--t-shadow-inset-light);
+  --shadow-panel: var(--t-shadow-panel-light);
+  --shadow-focus: var(--t-shadow-focus-light);
+
   /* ── Primitive：颜色选项默认值（与内置主题 zetla 一致） ──
      主题包注入后可覆盖差异项；缺省值保证首帧/主题未注入时不出现空变量。 */
   --t-bg-light: #e9ecf0;
@@ -94,6 +106,32 @@
   --t-editor-bg-dark: #171a1f;
   --t-shadow-light: 0 18px 50px rgba(20, 28, 40, 0.18);
   --t-shadow-dark: 0 18px 50px rgba(0, 0, 0, 0.5);
+
+  /* N6 · 成对光影选项（设计稿中的 --t-light / --t-dark，按本仓库亮暗后缀约定命名） */
+  --t-light-light: transparent;
+  --t-light-dark: transparent;
+  --t-dark-light: transparent;
+  --t-dark-dark: transparent;
+
+  /* N6 · 控制边框可切换：zetla 沿用 --line/--accent，新主题可改为 transparent 让 raised 阴影接管 */
+  --t-edge-control-light: var(--t-line-light);
+  --t-edge-control-dark: var(--t-line-dark);
+  --t-edge-control-hover-light: var(--t-line-light);
+  --t-edge-control-hover-dark: var(--t-line-dark);
+  --t-edge-control-accent-light: var(--t-accent-light);
+  --t-edge-control-accent-dark: var(--t-accent-dark);
+  --t-edge-panel-light: var(--t-line-light);
+  --t-edge-panel-dark: var(--t-line-dark);
+
+  /* N6 · 四类光影：默认全部「不叠加」，zetla 视觉与 N5 一致 */
+  --t-shadow-raised-light: none;
+  --t-shadow-raised-dark: none;
+  --t-shadow-inset-light: none;
+  --t-shadow-inset-dark: none;
+  --t-shadow-panel-light: var(--t-shadow-light);
+  --t-shadow-panel-dark: var(--t-shadow-dark);
+  --t-shadow-focus-light: none;
+  --t-shadow-focus-dark: none;
 
   /* CM6 默认高亮色选项（与 DEFAULT_LATEX_HIGHLIGHT 的 12 组逐项对齐） */
   --t-hl-meta-light: #7a828c;
@@ -145,6 +183,14 @@
   --sel: var(--t-sel-light);
   --editor-bg: var(--t-editor-bg-light);
   --shadow: var(--t-shadow-light);
+  --edge-control: var(--t-edge-control-light);
+  --edge-control-hover: var(--t-edge-control-hover-light);
+  --edge-control-accent: var(--t-edge-control-accent-light);
+  --edge-panel: var(--t-edge-panel-light);
+  --shadow-raised: var(--t-shadow-raised-light);
+  --shadow-inset: var(--t-shadow-inset-light);
+  --shadow-panel: var(--t-shadow-panel-light);
+  --shadow-focus: var(--t-shadow-focus-light);
 }
 
 [data-mode='dark'] {
@@ -169,6 +215,14 @@
   --sel: var(--t-sel-dark);
   --editor-bg: var(--t-editor-bg-dark);
   --shadow: var(--t-shadow-dark);
+  --edge-control: var(--t-edge-control-dark);
+  --edge-control-hover: var(--t-edge-control-hover-dark);
+  --edge-control-accent: var(--t-edge-control-accent-dark);
+  --edge-panel: var(--t-edge-panel-dark);
+  --shadow-raised: var(--t-shadow-raised-dark);
+  --shadow-inset: var(--t-shadow-inset-dark);
+  --shadow-panel: var(--t-shadow-panel-dark);
+  --shadow-focus: var(--t-shadow-focus-dark);
 }
 
 @media (prefers-reduced-motion: reduce) {

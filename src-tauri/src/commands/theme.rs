@@ -571,4 +571,18 @@ mod tests {
         assert!(validate_css("[data-theme='demo'] { --t-bg-light: #fff; } --x: 1;", id).is_err());
         assert!(validate_css("[data-theme='demo'] { --t-bg-light: #fff; ", id).is_err());
     }
+
+    #[test]
+    fn n6_shadow_tokens_are_importable() {
+        let id = "demo";
+        let css = "[data-theme='demo'] { \
+            --t-light-light: #ffffff; \
+            --t-dark-light: #b4bac7; \
+            --t-shadow-raised-light: 6px 6px 14px var(--t-dark-light), -6px -6px 14px var(--t-light-light); \
+            --t-shadow-inset-dark: inset 5px 5px 10px var(--t-dark-dark); \
+            --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.2); \
+        }";
+        assert!(validate_css(css, id).is_ok());
+        assert!(validate_css("[data-theme='demo'] { box-shadow: none; }", id).is_err());
+    }
 }

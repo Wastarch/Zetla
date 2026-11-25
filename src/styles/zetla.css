@@ -1253,7 +1253,7 @@ html[data-platform="darwin"] .darwin-title {
 .ibtn:hover {
   background: var(--bg-4);
   color: var(--txt);
-  border-color: var(--line);
+  border-color: var(--edge-control-hover);
 }
 
 .ibtn.on {
@@ -1275,7 +1275,7 @@ html[data-platform="darwin"] .darwin-title {
 .mini-btn {
   height: 26px;
   padding: 0 9px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge-control);
   background: transparent;
   color: var(--txt-2);
   border-radius: var(--r-sm);
@@ -1289,7 +1289,7 @@ html[data-platform="darwin"] .darwin-title {
 }
 
 .mini-btn:hover {
-  border-color: var(--accent);
+  border-color: var(--edge-control-accent);
   color: var(--accent);
 }
 
@@ -1297,7 +1297,7 @@ html[data-platform="darwin"] .darwin-title {
   height: 31px;
   padding: 0 15px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge-control);
   background: transparent;
   color: var(--txt);
   font-family: var(--font-ui);
@@ -1308,7 +1308,7 @@ html[data-platform="darwin"] .darwin-title {
 }
 
 .btn:hover {
-  border-color: var(--accent);
+  border-color: var(--edge-control-accent);
   color: var(--accent);
 }
 
@@ -1786,9 +1786,9 @@ html[data-platform="darwin"] .darwin-title {
   display: flex;
   flex-direction: column;
   background: var(--bg-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge-panel);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-panel);
   overflow: hidden;
   animation: rise 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }

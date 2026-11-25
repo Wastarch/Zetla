@@ -1,2 +1,5 @@
 /* N2 · kit：Panel 外壳视觉由业务侧既有类（如 .logpanel）与 zetla.css 提供。
-   待 N5 把面板头统一到 --panel-head-height 令牌后，再在此补通用 .panel-head 规则。 */
+   N6 起只在凹槽类面板上叠加主题令牌；zetla 下为 none，视觉零变化。 */
+.logpanel {
+  box-shadow: var(--shadow-inset);
+}

@@ -40,6 +40,9 @@ for (const mode of ["light", "dark"]) {
 const semantic = [
   "bg", "bg-2", "bg-3", "bg-4", "line", "line-soft", "line-hl", "txt", "txt-2", "txt-3",
   "accent", "accent-2", "accent-soft", "ok", "warn", "err", "info", "sel", "editor-bg", "shadow",
+  // N6 · 成对光影与控制描边（Mode 块仍只允许 var(--t-*) 映射）
+  "edge-control", "edge-control-hover", "edge-control-accent", "edge-panel",
+  "shadow-raised", "shadow-inset", "shadow-panel", "shadow-focus",
 ];
 for (const name of semantic) {
   eq(new RegExp(`--${name}:\\s*var\\(--t-${name}-light\\)`).test(tokens), true, `light 映射 --${name}`);
@@ -66,6 +69,24 @@ for (const [k, v] of packVars) {
   if (!k.startsWith("t-")) continue;
   eq(packVars.get(k), tokenVars.get(k), `主题包 ${k} 与内核默认一致`);
 }
+
+// 4b) N6 光影扩展：成对光色 / 控制描边 / 四类阴影在内核与 zetla 包中齐备且一致
+const n6PrimitiveSuffixes = [
+  "light-light", "light-dark", "dark-light", "dark-dark",
+  "edge-control-light", "edge-control-dark", "edge-control-hover-light", "edge-control-hover-dark",
+  "edge-control-accent-light", "edge-control-accent-dark", "edge-panel-light", "edge-panel-dark",
+  "shadow-raised-light", "shadow-raised-dark", "shadow-inset-light", "shadow-inset-dark",
+  "shadow-panel-light", "shadow-panel-dark", "shadow-focus-light", "shadow-focus-dark",
+];
+for (const suffix of n6PrimitiveSuffixes) {
+  const key = `t-${suffix}`;
+  eq(tokenVars.has(key), true, `内核含 --${key}`);
+  eq(packVars.get(key), tokenVars.get(key), `zetla 包 --${key} 与内核默认一致`);
+}
+eq(tokenVars.get("t-shadow-raised-light"), "none", "zetla 控制凸起光影默认 none（视觉零变化）");
+eq(tokenVars.get("t-shadow-inset-light"), "none", "zetla 控制内凹光影默认 none（视觉零变化）");
+eq(tokenVars.get("t-edge-control-light"), "var(--t-line-light)", "zetla 控制描边仍解析为 --line");
+eq(tokenVars.get("t-shadow-panel-light"), "var(--t-shadow-light)", "zetla 弹窗阴影仍解析为 --shadow");
 
 // 5) CM6 默认高亮组：12 组都有 CSS 变量且取值与设置默认色逐项一致
 const groups = [...settingsTypes.matchAll(/\{ id: "([^"]+)", label: [^\n]*?light: "(#[0-9a-f]{6})", dark: "(#[0-9a-f]{6})" \}/g)]
@@ -97,6 +118,30 @@ for (const [p, t] of [["zetla.css", zetlaCss], ["App.css", appCss], ["figure-sid
   eq(/data-theme\s*=\s*["']?(dark|light)/.test(t), false, `${p} 无 data-theme=亮暗选择器`);
 }
 eq(pack.includes("[data-mode='dark']"), true, "主题包暗色内容表面例外使用 data-mode");
+
+// 8) N6 kit 规则：只消费语义光影令牌，不含裸色/裸圆角/裸高度/裸时长
+const kitCssPaths = [
+  "src/ui/kit/button.css",
+  "src/ui/kit/dialogShell.css",
+  "src/ui/kit/panel.css",
+  "src/ui/kit/menuItem.css",
+  "src/ui/kit/treeRow.css",
+];
+let kitCss = "";
+for (const p of kitCssPaths) {
+  const css = read(p);
+  kitCss += css;
+  const bare = css.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(|border-radius:\s*\d|height:\s*\d+px|\b\d+ms\b/g);
+  eq(bare === null, true, `${p} 无裸值（${bare?.join(" | ") ?? ""}）`);
+}
+for (const token of [
+  "shadow-raised", "shadow-inset", "shadow-focus", "shadow-panel",
+]) {
+  eq(new RegExp(`var\\(--${token}\\)`).test(kitCss), true, `kit CSS 消费 --${token}`);
+}
+eq(/var\(--edge-control\)/.test(zetlaCss), true, "zetla.css 控制描边走 --edge-control");
+eq(/var\(--edge-panel\)/.test(zetlaCss), true, "zetla.css 弹窗描边走 --edge-panel");
+eq(/var\(--shadow-panel\)/.test(zetlaCss), true, "zetla.css 弹窗阴影走 --shadow-panel");
 
 console.log(`\n${total - failures}/${total} 通过`);
 if (failures > 0) process.exit(1);

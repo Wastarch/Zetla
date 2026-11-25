@@ -1,2 +1,24 @@
-/* N2 · kit：Button 视觉仍由 zetla.css 的 .btn / .ibtn 规则提供。
-   本文件刻意为空（不写裸色值/圆角/高度/时长）；N5 迁移完调用点后再把规则搬到这里。 */
+/* N6 · kit：Button 光影层。
+   只消费令牌，不写裸色/圆角/高度/时长；zetla 下四个光影令牌均为 none，
+   边框与交互仍由 zetla.css 提供，因此视觉与 N5 基线逐像素一致。
+   新拟态类主题可把 --t-edge-control* 置 transparent，并用 --shadow-raised/inset 接管材质。 */
+.btn,
+.mini-btn,
+.ibtn {
+  box-shadow: var(--shadow-raised);
+}
+
+.btn.primary,
+.btn.danger,
+.ibtn.on,
+.btn:active,
+.mini-btn:active,
+.ibtn:active {
+  box-shadow: var(--shadow-inset);
+}
+
+.btn:focus-visible,
+.mini-btn:focus-visible,
+.ibtn:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
