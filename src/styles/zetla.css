@@ -3,74 +3,13 @@
    来源：docs/UI/code.html（设计稿）
    M0-5 落地范围：tokens / 图标 .ic / 按钮控件 / TabBar /
    编辑区 / 面板状态条 / 空态 / toast / 验收抽屉 / CM6 配色
-   主题：M1-2 起亮/暗双主题（<html data-theme> 切换，两块 token 对称；
-   color-scheme 同步声明，让原生滚动条/表单控件跟随）
+   主题：规范化设计改造 N1 起拆为双轴 —— <html data-theme> 是风格 ID，
+   <html data-mode> 是亮暗；令牌内核见 styles/tokens.css，主题取值见
+   styles/themes/<id>/theme.css，本文件只保留存量应用外壳样式。
    ============================================================ */
 
-/* ── tokens ─────────────────────────────── */
-:root {
-  --font-ui: 'IBM Plex Sans', 'Segoe UI', sans-serif;
-  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
-  --font-serif: 'Source Serif 4', Georgia, serif;
-  --editor-fs: 13px;
-  --side-w: 258px;
-  --r-sm: 5px;
-  --r-md: 8px;
-  --r-lg: 12px;
-}
-
-[data-theme='dark'] {
-  color-scheme: dark;
-  --bg: #14161a;
-  --bg-2: #191c21;
-  --bg-3: #202429;
-  --bg-4: #262b31;
-  --line: #2b3037;
-  --line-soft: #23272d;
-  --txt: #ebebeb;
-  --txt-2: #ebebeb;
-  --txt-3: #ebebeb;
-  --accent: #5b9dff;
-  --accent-2: #3d7ae0;
-  --accent-soft: rgba(91, 157, 255, 0.15);
-  --ok: #4fc38a;
-  --warn: #e3a54c;
-  --err: #f26a60;
-  --info: #6fa9ff;
-  --editor-bg: #171a1f;
-  --line-hl: rgba(91, 157, 255, 0.075);
-  --sel: rgba(91, 157, 255, 0.24);
-  --paper: #f7f5f0;
-  --paper-ink: #22242a;
-  --shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
-  /* CM6 语法色见 LaTeXEditor.tsx 的 LATEX_HIGHLIGHT（TS 单一来源，随主题切换） */
-}
-
-[data-theme='light'] {
-  color-scheme: light;
-  --bg: #e9ecf0;
-  --bg-2: #f4f6f8;
-  --bg-3: #ffffff;
-  --bg-4: #eef1f4;
-  --line: #d8dee5;
-  --line-soft: #e6eaee;
-  --txt: #353333;
-  --txt-2: #3a3939;
-  --txt-3: #252525;
-  --accent: #2b62cf;
-  --accent-2: #1e4fae;
-  --accent-soft: rgba(43, 98, 207, 0.11);
-  --ok: #218a5c;
-  --warn: #a86a12;
-  --err: #c2382f;
-  --info: #2b62cf;
-  --editor-bg: #fcfdfe;
-  --line-hl: rgba(43, 98, 207, 0.06);
-  --sel: rgba(43, 98, 207, 0.18);
-  --paper: #fbfaf7;
-  --paper-ink: #22242a;
-  --shadow: 0 18px 50px rgba(20, 28, 40, 0.18);
-}
+/* 令牌内核（Primitive → Semantic → Mode 映射），须位于本文件规则之前 */
+@import "./tokens.css";
 
 /* ── base（桌面应用：铺满窗口，禁滚动） ── */
 * {
@@ -1532,7 +1471,7 @@ html[data-platform="darwin"] .darwin-title {
   filter: drop-shadow(0 4px 10px rgba(20, 28, 40, 0.18));
 }
 
-[data-theme='dark'] .empty-mark {
+[data-mode='dark'] .empty-mark {
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.55));
 }
 
@@ -4692,7 +4631,7 @@ body.row-resizing {
   filter: drop-shadow(0 3px 8px rgba(20, 28, 40, 0.18));
 }
 
-[data-theme='dark'] .about-mark {
+[data-mode='dark'] .about-mark {
   filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.5));
 }
 
@@ -4772,7 +4711,7 @@ body.row-resizing {
   box-shadow: 0 0 0 3px rgba(91, 157, 255, 0.07);
 }
 
-[data-theme='light'] .update-card.has-new {
+[data-mode='light'] .update-card.has-new {
   border-color: rgba(43, 98, 207, 0.34);
   box-shadow: 0 0 0 3px rgba(43, 98, 207, 0.06);
 }
@@ -6352,7 +6291,7 @@ body.row-resizing {
   word-break: break-all;
 }
 /* KaTeX 报错红字在暗色下提亮（默认 #cc0000 偏暗） */
-[data-theme="dark"] .fx .katex-error {
+[data-mode="dark"] .fx .katex-error {
   color: #ff6d5f;
 }
 .formula-cat {

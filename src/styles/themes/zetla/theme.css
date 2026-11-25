@@ -1,0 +1,98 @@
+/* ============================================================
+   zetla · 内置风格主题包（N1 第一套）
+   只定义令牌值；Mode 映射与语义层属于内核 tokens.css。
+   取值逐项来自改造前 zetla.css 的亮暗两块 token，
+   保证 N1 视觉与 N0 基线一致。
+   ============================================================ */
+
+[data-theme='zetla'] {
+  /* 形状与字体（与改造前 :root 一致） */
+  --font-ui: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --font-sans: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
+  --font-serif: 'Source Serif 4', Georgia, serif;
+  --radius-control: var(--radius-sm);
+  --radius-panel: var(--radius-md);
+  --control-height: var(--control-h-default);
+  --control-height-sm: var(--control-h-compact);
+
+  /* 内容表面：纸张在亮暗下取值不同（沿用改造前两块），但不受内核 Mode 映射管辖 */
+  --paper: #fbfaf7;
+  --paper-ink: #22242a;
+
+  /* 颜色选项：亮 */
+  --t-bg-light: #e9ecf0;
+  --t-bg-2-light: #f4f6f8;
+  --t-bg-3-light: #ffffff;
+  --t-bg-4-light: #eef1f4;
+  --t-line-light: #d8dee5;
+  --t-line-soft-light: #e6eaee;
+  --t-line-hl-light: rgba(43, 98, 207, 0.06);
+  --t-txt-light: #353333;
+  --t-txt-2-light: #3a3939;
+  --t-txt-3-light: #252525;
+  --t-accent-light: #2b62cf;
+  --t-accent-2-light: #1e4fae;
+  --t-accent-soft-light: rgba(43, 98, 207, 0.11);
+  --t-ok-light: #218a5c;
+  --t-warn-light: #a86a12;
+  --t-err-light: #c2382f;
+  --t-info-light: #2b62cf;
+  --t-sel-light: rgba(43, 98, 207, 0.18);
+  --t-editor-bg-light: #fcfdfe;
+  --t-shadow-light: 0 18px 50px rgba(20, 28, 40, 0.18);
+
+  /* 颜色选项：暗 */
+  --t-bg-dark: #14161a;
+  --t-bg-2-dark: #191c21;
+  --t-bg-3-dark: #202429;
+  --t-bg-4-dark: #262b31;
+  --t-line-dark: #2b3037;
+  --t-line-soft-dark: #23272d;
+  --t-line-hl-dark: rgba(91, 157, 255, 0.075);
+  --t-txt-dark: #ebebeb;
+  --t-txt-2-dark: #ebebeb;
+  --t-txt-3-dark: #ebebeb;
+  --t-accent-dark: #5b9dff;
+  --t-accent-2-dark: #3d7ae0;
+  --t-accent-soft-dark: rgba(91, 157, 255, 0.15);
+  --t-ok-dark: #4fc38a;
+  --t-warn-dark: #e3a54c;
+  --t-err-dark: #f26a60;
+  --t-info-dark: #6fa9ff;
+  --t-sel-dark: rgba(91, 157, 255, 0.24);
+  --t-editor-bg-dark: #171a1f;
+  --t-shadow-dark: 0 18px 50px rgba(0, 0, 0, 0.5);
+
+  /* CM6 默认高亮色：与 DEFAULT_LATEX_HIGHLIGHT 的 12 组逐项一致；
+     用户自定义分组颜色仍由设置层覆盖（用户配置优先） */
+  --t-hl-meta-light: #7a828c;
+  --t-hl-meta-dark: #7e8794;
+  --t-hl-comment-light: #8d959e;
+  --t-hl-comment-dark: #6b7480;
+  --t-hl-string-light: #9a5b0d;
+  --t-hl-string-dark: #e0b169;
+  --t-hl-keyword-light: #2b62cf;
+  --t-hl-keyword-dark: #7fb0ff;
+  --t-hl-heading-light: #1e4fae;
+  --t-hl-heading-dark: #7fb0ff;
+  --t-hl-operator-light: #9a5b0d;
+  --t-hl-operator-dark: #e0b169;
+  --t-hl-bracket-light: #7a828c;
+  --t-hl-bracket-dark: #7e8794;
+  --t-hl-class-light: #0d7a6e;
+  --t-hl-class-dark: #6fd3c4;
+  --t-hl-strong-light: #1b1f24;
+  --t-hl-strong-dark: #e8eaed;
+  --t-hl-emphasis-light: #1b1f24;
+  --t-hl-emphasis-dark: #e8eaed;
+  --t-hl-monospace-light: #1b1f24;
+  --t-hl-monospace-dark: #e8eaed;
+  --t-hl-invalid-light: #c2382f;
+  --t-hl-invalid-dark: #f26a60;
+}
+
+/* 内容表面例外：暗色纸张沿用原 zetla.css 的 #f7f5f0（不进内核 Mode 映射） */
+[data-theme='zetla'][data-mode='dark'] {
+  --paper: #f7f5f0;
+}

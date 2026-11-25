@@ -2,13 +2,15 @@
 // load 启动读取 / setSettings 即时预览（设置页改动立刻生效，不落盘）/ save 落盘并更新
 // persisted：最后一次落盘值 —— 窗口/布局等「旁路自动保存」以它为基底写盘，
 // 避免设置页未保存的预览改动被串写进 config
-// useSettingsEffects 把编辑器设置应用到 CSS 变量（--editor-fs / --editor-ff）
+// useSettingsEffects 把编辑器设置应用到 CSS 变量（--editor-fs / --editor-ff）+ 主题双属性
 import { useEffect } from "react";
 import { create } from "zustand";
 import { configApi } from "@/ipc/invoke";
+import { applyTheme } from "@/core/theme";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_AUX_EXTENSIONS,
+  DEFAULT_STYLE_THEME,
   editorFontStack,
   cloneSettings,
   type AppSettings,
@@ -25,7 +27,7 @@ let fontPersistTimer: number | undefined;
 
 /**
  * M1-2b：主题设置值 → 生效主题。"auto" 取系统偏好（prefers-color-scheme: dark）；
- * <html data-theme> 与 CM6 只认 light/dark，故解析集中在此一处。
+ * <html data-mode> 与 CM6 只认 light/dark，故解析集中在此一处。
  */
 export function resolveTheme(theme: AppTheme): EffectiveTheme {
   if (theme !== "auto") return theme;
@@ -56,7 +58,7 @@ interface SettingsState {
   zoomEditorFont: (deltaY: number) => void;
   /**
    * M1-2：切换明暗主题（菜单栏快捷入口）。运行时立即生效（useSettingsEffects 同步
-   * <html data-theme>），并即时落盘（低频操作，无需防抖；以 persisted 为基底不串写草稿）
+   * <html data-mode>），并即时落盘（低频操作，无需防抖；以 persisted 为基底不串写草稿）
    */
   setTheme: (theme: AppTheme) => void;
   /**
@@ -95,6 +97,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         layout: { ...DEFAULT_SETTINGS.layout, ...(cfg.layout ?? {}) },
         // M1-22：terminal 子对象深合并（旧配置缺 terminal 时补默认值）
         terminal: { ...DEFAULT_SETTINGS.terminal, ...(cfg.terminal ?? {}) },
+        // N1：general 子对象深合并——旧配置缺 styleTheme 时补默认风格（zetla）
+        general: { ...DEFAULT_SETTINGS.general, ...(cfg.general ?? {}) },
         // Zotero 联动 P0：旧配置缺 zotero 段时补默认值，避免整对象回写丢字段
         zotero: { ...DEFAULT_ZOTERO_SETTINGS, ...(cfg.zotero ?? {}) },
       };
@@ -105,6 +109,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       ) {
         next.build.cleanAuxExtensions = [...DEFAULT_AUX_EXTENSIONS];
       }
+      // N1：风格 ID 前端兜底（Rust 已校验，此处防手改 config / 旧版残留空值）
+      const sid = next.general.styleTheme?.trim();
+      next.general.styleTheme = sid && /^[a-z0-9][a-z0-9-]{1,31}$/.test(sid)
+        ? sid
+        : DEFAULT_STYLE_THEME;
       set({ settings: next, persisted: cloneSettings(next), loaded: true });
     } catch (e) {
       console.warn("[settings] 读取配置失败，使用默认值", e);
@@ -171,19 +180,20 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 export function useSettingsEffects(): void {
   const editor = useSettingsStore((s) => s.settings.editor);
   const theme = useSettingsStore((s) => s.settings.general.theme);
+  const styleTheme = useSettingsStore((s) => s.settings.general.styleTheme);
   const setEffectiveTheme = useSettingsStore((s) => s.setEffectiveTheme);
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--editor-fs", `${editor.fontSize}px`);
     root.style.setProperty("--editor-ff", editorFontStack(editor.fontFamily));
   }, [editor.fontFamily, editor.fontSize]);
-  // 主题：<html data-theme> 驱动 zetla.css 双 token 块 + color-scheme（原生滚动条/表单控件）
-  // CM6 编辑器主题由 LaTeXEditor 订阅 effectiveTheme 经 theme prop 切换（非 CSS 层）
-  // M1-2b："auto" = 跟随系统 —— 监听 prefers-color-scheme，系统切换时实时重算生效主题
+  // N1 双轴：data-theme=风格 ID，data-mode=亮暗；applyTheme 注入主题 CSS 并广播
+  // （CSS 令牌决定 UI/终端取色，CM6 仍由 LaTeXEditor 订阅 effectiveTheme 切换）
+  // "auto" = 跟随系统 —— 监听 prefers-color-scheme，系统切换时实时重算生效模式
   useEffect(() => {
     const apply = () => {
       const eff = resolveTheme(theme);
-      document.documentElement.dataset.theme = eff;
+      applyTheme(styleTheme, eff);
       setEffectiveTheme(eff);
     };
     apply();
@@ -191,7 +201,7 @@ export function useSettingsEffects(): void {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
-  }, [theme, setEffectiveTheme]);
+  }, [theme, styleTheme, setEffectiveTheme]);
 }
 
 /** 深拷贝（设置页快照/草稿用；类型定义处实现，此处转发） */
