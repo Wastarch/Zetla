@@ -20,6 +20,8 @@ export interface DialogShellProps {
   footerClassName?: string;
   label?: string;
   onBackdropDown?: MouseEventHandler<HTMLDivElement>;
+  /** 少数弹窗用 click + target 校验关闭遮罩（如 EnvSetupWizard），保留该行为 */
+  onBackdropClick?: MouseEventHandler<HTMLDivElement>;
   onPanelDown?: MouseEventHandler<HTMLDivElement>;
 }
 
@@ -34,6 +36,7 @@ export function DialogShell({
   footerClassName = "modal-foot",
   label,
   onBackdropDown,
+  onBackdropClick,
   onPanelDown,
 }: DialogShellProps) {
   const shell = (outer: string, inner: string, backdrop: boolean) => (
@@ -42,6 +45,7 @@ export function DialogShell({
       role={backdrop ? "dialog" : undefined}
       aria-label={backdrop ? label : undefined}
       onMouseDown={backdrop ? onBackdropDown : undefined}
+      onClick={backdrop ? onBackdropClick : undefined}
     >
       <div
         className={className ? `${inner} ${className}` : inner}

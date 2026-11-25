@@ -7,7 +7,7 @@
 // （列出文件名），避免逐个弹原生框。
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { Icon } from "@/ui/Icon";
+import { MenuItem } from "@/ui/kit";
 import { notify, useProjectStore } from "@/project/useProject";
 import { isRealFileTab, relativePathOf, revealInFileManagerLabel, tabCloseSets } from "./tabCtx";
 import { useBuffersStore } from "./useBuffers";
@@ -18,7 +18,7 @@ export interface TabCtxState {
   path: string;
 }
 
-interface MenuItem {
+interface MenuItemDef {
   label: string;
   icon: string;
   disabled?: boolean;
@@ -94,7 +94,7 @@ export function TabCtxMenu({ ctx, onClose }: { ctx: TabCtxState; onClose: () => 
       .catch((e) => notify(String(e), "err"));
   };
 
-  const items: MenuItem[] = [
+  const items: MenuItemDef[] = [
     {
       label: "关闭",
       icon: "x",
@@ -170,20 +170,18 @@ export function TabCtxMenu({ ctx, onClose }: { ctx: TabCtxState; onClose: () => 
         it.label === "" ? (
           <div key={`sep-${i}`} className="msep" />
         ) : (
-          <button
+          <MenuItem
             key={it.label}
-            type="button"
-            className="mi"
             role="menuitem"
-            disabled={it.disabled}
-            onClick={() => {
+            nativeDisabled={it.disabled}
+            icon={it.icon}
+            onSelect={() => {
               onClose();
               it.onClick();
             }}
           >
-            <Icon name={it.icon} size={14} />
             <span>{it.label}</span>
-          </button>
+          </MenuItem>
         ),
       )}
     </div>

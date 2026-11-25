@@ -5,7 +5,7 @@
 // M1-40：多选感知——右键目标在选中集合内且为多选时，复制/剪切/删除/资源管理器
 //        作用于整组（顶层去重），重命名/打开文件仅单选可用
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon } from "@/ui/Icon";
+import { MenuItem } from "@/ui/kit";
 import { base, useProjectStore } from "./useProject";
 import { filterTopLevel } from "./treeDrop";
 
@@ -223,21 +223,19 @@ export function CtxMenu() {
         it.label === "" ? (
           <div key={`sep-${i}`} className="msep" />
         ) : (
-          <button
+          <MenuItem
             key={it.label}
-            type="button"
-            className="mi"
             role="menuitem"
-            disabled={it.disabled}
-            onClick={() => {
+            nativeDisabled={it.disabled}
+            icon={it.icon}
+            shortcut={it.sc}
+            onSelect={() => {
               closeCtx();
               it.onClick();
             }}
           >
-            <Icon name={it.icon} size={14} />
             <span className={it.danger ? "danger" : undefined}>{it.label}</span>
-            {it.sc && <span className="sc">{it.sc}</span>}
-          </button>
+          </MenuItem>
         ),
       )}
     </div>

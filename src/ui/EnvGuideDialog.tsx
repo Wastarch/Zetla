@@ -6,6 +6,7 @@ import { Icon } from "@/ui/Icon";
 import { useAppStore } from "@/core/store";
 import { markEnvGuideDismissed, pickEngineDir, runEnvCheck } from "@/env/useEnvCheck";
 import { notify } from "@/project/useProject";
+import { Button, DialogShell } from "@/ui/kit";
 
 /** 手动下载入口（M0-15b/c 起由「自动安装」替代，但保留作为兜底） */
 const MANUAL_LINKS: { label: string; url: string; desc: string }[] = [
@@ -51,20 +52,63 @@ export function EnvGuideDialog() {
   const tone = checking ? "checking" : found ? "ok" : "warn";
 
   return (
-    <div className="modal-layer" role="dialog" aria-label="TeX 环境" onMouseDown={close}>
-      <div className="modal env-guide" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal-head">
+    <DialogShell
+      className="modal env-guide"
+      headClassName="modal-head"
+      bodyClassName="modal-body"
+      footerClassName="modal-foot"
+      label="TeX 环境"
+      onBackdropDown={close}
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <Icon name="tex" size={18} style={{ color: "var(--accent)" }} />
           <div>
             <h2>TeX 环境</h2>
             <div className="sub">TeX Distribution</div>
           </div>
-          <button type="button" className="ibtn x" title="关闭" onClick={close}>
+          <Button variant="icon" className="x" type="button" title="关闭" onClick={close}>
             <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body">
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <div className="env-foot-hint">
+            检测顺序：Zetla 独立目录 → 注册表/系统 PATH → 常见安装位置
+          </div>
+          <div className="env-foot-actions">
+            {import.meta.env.DEV && (
+              <Button
+                variant="default"
+                className={`env-debug-btn${debugMock ? " on" : ""}`}
+                type="button"
+                aria-pressed={debugMock}
+                title="调试功能（仅 dev 构建）：模拟未检测到 TeX；再次点击恢复真实检测"
+                disabled={checking}
+                onClick={() => void toggleDebugMock()}
+              >
+                <Icon name="alert" size={13} />
+                {debugMock ? "恢复检测" : "模拟未检测"}
+              </Button>
+            )}
+            {found && (
+              <Button variant="default" type="button" onClick={() => void pickEngineDir()}>
+                <Icon name="folder" size={13} />
+                接管已有安装…
+              </Button>
+            )}
+            <Button variant="default" type="button" disabled={checking} onClick={() => void recheck()}>
+              <Icon name="refresh" size={13} />
+              重新检测
+            </Button>
+            <Button variant="primary" type="button" onClick={close}>
+              {found ? "完成" : "知道了"}
+            </Button>
+          </div>
+        </>
+      }
+    >
           {/* 检测状态卡 */}
           <div className={`env-status ${tone}`}>
             <Icon
@@ -132,9 +176,9 @@ export function EnvGuideDialog() {
                       按平台选用官方安装器：Windows 使用安装包内 Perl；macOS/Linux 需系统已安装 Perl。
                     </span>
                   </div>
-                  <button type="button" className="btn primary env-auto-btn" onClick={openSetup}>
+                  <Button variant="primary" className="env-auto-btn" type="button" onClick={openSetup}>
                     开始安装…
-                  </button>
+                  </Button>
                 </div>
               </section>
 
@@ -151,16 +195,17 @@ export function EnvGuideDialog() {
                         <b>{l.label}</b>
                         <span>{l.desc}</span>
                       </div>
-                      <button
+                      <Button
+                        variant="default"
+                        className="env-card-btn"
                         type="button"
-                        className="btn env-card-btn"
                         onClick={() => {
                           openUrl(l.url).catch((e) => notify(String(e), "err"));
                         }}
                       >
                         <Icon name="external" size={13} />
                         打开官网
-                      </button>
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -172,49 +217,13 @@ export function EnvGuideDialog() {
                   <b>已装好但未被识别？</b>
                   <span>手动指定引擎目录或 TeX 安装根目录（写入 Zetla 配置，不改系统 PATH）。</span>
                 </div>
-                <button type="button" className="btn" onClick={() => void pickEngineDir()}>
+                <Button variant="default" type="button" onClick={() => void pickEngineDir()}>
                   指定/接管已有安装…
-                </button>
+                </Button>
               </div>
             </>
           )}
-        </div>
-
-        <div className="modal-foot">
-          <div className="env-foot-hint">
-            检测顺序：Zetla 独立目录 → 注册表/系统 PATH → 常见安装位置
-          </div>
-          <div className="env-foot-actions">
-            {import.meta.env.DEV && (
-              <button
-                type="button"
-                className={`btn env-debug-btn${debugMock ? " on" : ""}`}
-                aria-pressed={debugMock}
-                title="调试功能（仅 dev 构建）：模拟未检测到 TeX；再次点击恢复真实检测"
-                disabled={checking}
-                onClick={() => void toggleDebugMock()}
-              >
-                <Icon name="alert" size={13} />
-                {debugMock ? "恢复检测" : "模拟未检测"}
-              </button>
-            )}
-            {found && (
-              <button type="button" className="btn" onClick={() => void pickEngineDir()}>
-                <Icon name="folder" size={13} />
-                接管已有安装…
-              </button>
-            )}
-            <button type="button" className="btn" disabled={checking} onClick={() => void recheck()}>
-              <Icon name="refresh" size={13} />
-              重新检测
-            </button>
-            <button type="button" className="btn primary" onClick={close}>
-              {found ? "完成" : "知道了"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </DialogShell>
   );
 }
 

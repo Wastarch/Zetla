@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/ui/Icon";
 import { useProjectStore } from "./useProject";
+import { Button, DialogShell } from "@/ui/kit";
 
 /** 类型快选档位（ext 为空串表示「无后缀」） */
 const EXT_PRESETS: { ext: string; hint: string }[] = [
@@ -84,20 +85,33 @@ export function EntryDialog() {
   }
 
   return (
-    <div className="modal-layer" onMouseDown={close}>
-      <div
-        className="modal sm"
-        onMouseDown={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-label={title}
-      >
-        <div className="modal-head">
+    <DialogShell
+      className="modal sm"
+      headClassName="modal-head"
+      bodyClassName="modal-body entry-body"
+      footerClassName="modal-foot"
+      label={title}
+      onBackdropDown={close}
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <h2>{title}</h2>
-          <button type="button" className="ibtn x" title="关闭" onClick={close}>
+          <Button variant="icon" className="x" type="button" title="关闭" onClick={close}>
             <Icon name="x" />
-          </button>
-        </div>
-        <div className="modal-body entry-body">
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <Button variant="default" type="button" onClick={close}>
+            取消
+          </Button>
+          <Button variant="primary" type="button" onClick={submit}>
+            确定
+          </Button>
+        </>
+      }
+    >
           <label className="entry-label" htmlFor="entry-name">
             {label}
           </label>
@@ -146,17 +160,7 @@ export function EntryDialog() {
               ? "Enter 确认 · Esc 取消 · 可输入任意后缀，重名/非法字符将被拒绝"
               : "Enter 确认 · Esc 取消 · 重名/非法字符将被拒绝"}
           </p>
-        </div>
-        <div className="modal-foot">
-          <button type="button" className="btn" onClick={close}>
-            取消
-          </button>
-          <button type="button" className="btn primary" onClick={submit}>
-            确定
-          </button>
-        </div>
-      </div>
-    </div>
+    </DialogShell>
   );
 }
 

@@ -4,3 +4,8 @@
 .modal.settings {
   width: min(820px, 92vw);
 }
+
+/* 语法高亮弹窗原以内联样式指定宽度；迁移到 DialogShell 后同口径落为布局规则。 */
+.modal.syntax-hl {
+  width: min(620px, 92vw);
+}

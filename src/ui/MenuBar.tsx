@@ -15,6 +15,7 @@ import { useUpdateStore, selectHasUpdate } from "@/modules/updater/updateStore";
 import { useModuleViews } from "@/modules/useModuleList";
 import { moduleRegistry } from "@/core/moduleRegistry";
 import { MENU_GROUPS, toBarItem, type BarItem } from "./menuActions";
+import { MenuItem } from "@/ui/kit";
 import { insertModuleViews } from "./menuOrder";
 import { startNativeMenuBridge } from "./nativeMenuBridge";
 
@@ -404,17 +405,16 @@ export function MenuBar() {
                     it.sep ? (
                       <div key={j} className="msep" />
                     ) : (
-                      <button
+                      <MenuItem
                         key={j}
-                        type="button"
                         role="menuitem"
-                        className={it.enabled === false ? "mi off" : "mi"}
+                        className={it.enabled === false ? "off" : undefined}
                         title={it.enabled === false ? it.hint : undefined}
-                        onClick={() => runItem(it)}
+                        onSelect={() => runItem(it)}
                       >
                         <span>{it.label}</span>
                         {it.sc && <span className="sc">{it.sc}</span>}
-                      </button>
+                      </MenuItem>
                     ),
                   )}
                 </div>

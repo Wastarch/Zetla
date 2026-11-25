@@ -3,6 +3,7 @@
 // 打开中的项目由后端 guard 拒绝，此处仅给出确认/输入。
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/ui/Icon";
+import { Button, DialogShell } from "@/ui/kit";
 import { useProjectStore } from "./useProject";
 
 export function ProjectActionDialog() {
@@ -45,73 +46,73 @@ export function ProjectActionDialog() {
   };
 
   return (
-    <div className="modal-layer" onMouseDown={close}>
-      <div
-        className="modal sm"
-        role="dialog"
-        aria-label={title}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
+    <DialogShell
+      className="modal sm"
+      headClassName="modal-head"
+      bodyClassName="modal-body entry-body"
+      footerClassName="modal-foot"
+      label={title}
+      onBackdropDown={close}
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <h2>{title}</h2>
-          <button type="button" className="ibtn x" title="关闭" onClick={close}>
+          <Button variant="icon" className="x" title="关闭" onClick={close}>
             <Icon name="x" />
-          </button>
-        </div>
-        <div className="modal-body entry-body">
-          {isRename ? (
-            <>
-              <label className="entry-label" htmlFor="project-name">
-                新项目名（将重命名项目文件夹）
-              </label>
-              <input
-                id="project-name"
-                ref={inputRef}
-                className="entry-input"
-                value={value}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(e) => setValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    submit();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    close();
-                  }
-                }}
-              />
-              <p className="entry-hint">
-                将重命名项目文件夹并更新最近项目。打开中的项目不可重命名。
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="entry-hint" style={{ marginTop: 4 }}>
-                确定删除项目「<b>{action.name}</b>」？
-              </p>
-              <p className="entry-hint" style={{ color: "var(--err)" }}>
-                此操作会删除整个项目文件夹，且不可撤销（不进回收站）。打开中的项目不可删除。
-              </p>
-            </>
-          )}
-        </div>
-        <div className="modal-foot">
-          <button type="button" className="btn" onClick={close}>
-            取消
-          </button>
-          <button
-            type="button"
-            className={isRename ? "btn primary" : "btn danger"}
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <Button onClick={close}>取消</Button>
+          <Button
+            variant={isRename ? "primary" : "danger"}
             onClick={submit}
             disabled={isRename && !value.trim()}
           >
             {isRename ? "重命名" : "删除"}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      {isRename ? (
+        <>
+          <label className="entry-label" htmlFor="project-name">
+            新项目名（将重命名项目文件夹）
+          </label>
+          <input
+            id="project-name"
+            ref={inputRef}
+            className="entry-input"
+            value={value}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submit();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                close();
+              }
+            }}
+          />
+          <p className="entry-hint">
+            将重命名项目文件夹并更新最近项目。打开中的项目不可重命名。
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="entry-hint" style={{ marginTop: 4 }}>
+            确定删除项目「<b>{action.name}</b>」？
+          </p>
+          <p className="entry-hint" style={{ color: "var(--err)" }}>
+            此操作会删除整个项目文件夹，且不可撤销（不进回收站）。打开中的项目不可删除。
+          </p>
+        </>
+      )}
+    </DialogShell>
   );
 }
 
