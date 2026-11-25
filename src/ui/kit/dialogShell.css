@@ -1,0 +1,6 @@
+/* N2 · kit：DialogShell 结构与通用视觉仍由 zetla.css 提供，此处只承接原设置弹窗的
+   内联布局宽度（原设置弹窗以内联样式写 width: min(820px, 92vw)）。
+   宽度属于布局变体，不是主题视觉令牌；此处不写颜色/圆角/高度/时长。 */
+.modal.settings {
+  width: min(820px, 92vw);
+}

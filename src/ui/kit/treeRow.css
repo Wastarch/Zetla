@@ -1,0 +1,2 @@
+/* N2 · kit：TreeRow 仅输出 .tree-row[data-depth] 结构；视觉由 N5 统一后补。
+   当前不写裸值，避免与项目树 .tnode / 大纲 .outline-item 的既有样式冲突。 */

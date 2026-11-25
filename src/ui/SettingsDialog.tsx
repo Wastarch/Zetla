@@ -26,6 +26,7 @@ import { countNoteLines, parseNotes } from "@/modules/updater/notes";
 import type { UpdateProgress } from "@/modules/updater/types";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { Icon } from "@/ui/Icon";
+import { Button, DialogShell } from "@/ui/kit";
 import { SyntaxHighlightDialog } from "@/ui/SyntaxHighlightDialog";
 import { RecipePane } from "@/ui/RecipePane";
 import { SnippetsPane, resetSnippetsDraft } from "@/ui/SnippetsPane";
@@ -365,57 +366,78 @@ export function SettingsDialog({ host = "modal", tabPane }: SettingsHostProps) {
 
   if (!isTab && pane === null) return null;
 
+  // N2 · 底部结构交给 DialogShell 的 footer 插槽；按钮改用 kit 的 Button（输出同名 class）
+  const dialogFooter = (
+    <>
+      <div className="hint">
+        设置即时生效（存于
+        <span className="settings-config-path" title={configPath}>
+          {compactPath(configPath)}
+        </span>
+        ）
+      </div>
+      <div style={{ marginLeft: "auto", display: "flex", gap: 9 }}>
+        <Button onClick={cancel}>取消</Button>
+        <Button variant="primary" onClick={() => void save()}>
+          保存设置
+        </Button>
+      </div>
+    </>
+  );
+
   return (
     <>
-      <div
-        className={isTab ? "set-tab-shell" : "modal-layer"}
-        role={isTab ? undefined : "dialog"}
-        aria-label={isTab ? undefined : "偏好设置"}
-        onMouseDown={isTab ? undefined : cancel}
-      >
-      <div
-        className={isTab ? "set-tab-panel" : "modal settings"}
-        style={isTab ? undefined : { width: "min(820px, 92vw)" }}
-        onMouseDown={isTab ? undefined : (e) => e.stopPropagation()}
-      >
-        <div className="modal-head set-head">
-          <Icon name="sliders" size={18} style={{ color: "var(--accent)" }} />
-          <div className="set-head-title">
-            <h2>偏好设置</h2>
-            <div className="sub">Zetla Preferences</div>
-          </div>
-          {/* 弹窗 ⇄ Tab 形态互切：让设置既能临时弹窗改，也能常驻标签页对照编辑 */}
-          {isTab ? (
-            <button
-              type="button"
-              className="mini-btn set-host-toggle"
-              title="改为弹窗显示（关闭当前标签页）"
-              onClick={openAsModal}
+      <DialogShell
+        embedded={isTab}
+        className={isTab ? undefined : "settings"}
+        label="偏好设置"
+        footer={dialogFooter}
+        onBackdropDown={isTab ? undefined : cancel}
+        onPanelDown={isTab ? undefined : (e) => e.stopPropagation()}
+        head={
+          <>
+            <Icon name="sliders" size={18} style={{ color: "var(--accent)" }} />
+            <div className="set-head-title">
+              <h2>偏好设置</h2>
+              <div className="sub">Zetla Preferences</div>
+            </div>
+            {/* 弹窗 ⇄ Tab 形态互切：让设置既能临时弹窗改，也能常驻标签页对照编辑 */}
+            {isTab ? (
+              <Button
+                variant="mini"
+                className="set-host-toggle"
+                title="改为弹窗显示（关闭当前标签页）"
+                onClick={openAsModal}
+              >
+                <Icon name="panel-left" size={13} />
+                弹窗显示
+              </Button>
+            ) : (
+              <Button
+                variant="mini"
+                className="set-host-toggle"
+                title="作为标签页固定在编辑区，可边改设置边看效果"
+                onClick={openAsTab}
+              >
+                <Icon name="layout" size={13} />
+                标签页显示
+              </Button>
+            )}
+            <Button
+              variant="icon"
+              className="x"
+              title={isTab ? "关闭设置标签页" : "关闭"}
+              onClick={
+                isTab
+                  ? () => void useBuffersStore.getState().closeBuffer(SETTINGS_BUFFER_PATH)
+                  : cancel
+              }
             >
-              <Icon name="panel-left" size={13} />
-              弹窗显示
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="mini-btn set-host-toggle"
-              title="作为标签页固定在编辑区，可边改设置边看效果"
-              onClick={openAsTab}
-            >
-              <Icon name="layout" size={13} />
-              标签页显示
-            </button>
-          )}
-          <button
-            type="button"
-            className="ibtn x"
-            title={isTab ? "关闭设置标签页" : "关闭"}
-            onClick={isTab ? () => void useBuffersStore.getState().closeBuffer(SETTINGS_BUFFER_PATH) : cancel}
-          >
-            <Icon name="x" />
-          </button>
-        </div>
-        <div className="modal-body">
+              <Icon name="x" />
+            </Button>
+          </>
+        }
+      >
           {/* M1-22：字体族建议列表（编辑器/终端两处 input 复用；仍可自由输入任意字体名） */}
           <datalist id="zetla-font-options">
             {FONT_OPTIONS.map((f) => (
@@ -1316,29 +1338,7 @@ export function SettingsDialog({ host = "modal", tabPane }: SettingsHostProps) {
               </div>
             )}
           </div>
-        </div>
-        <div className="modal-foot">
-          <div className="hint">
-            设置即时生效（存于
-            <span
-              className="settings-config-path"
-              title={configPath}
-            >
-              {compactPath(configPath)}
-            </span>
-            ）
-          </div>
-          <div style={{ marginLeft: "auto", display: "flex", gap: 9 }}>
-            <button type="button" className="btn" onClick={cancel}>
-              取消
-            </button>
-            <button type="button" className="btn primary" onClick={() => void save()}>
-              保存设置
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+      </DialogShell>
     {showHighlight && <SyntaxHighlightDialog onClose={() => setShowHighlight(false)} />}
     </>
   );
