@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "@/core/store";
 import { useSettingsEffects, useSettingsStore } from "@/core/settings";
+import { onThemeFallback } from "@/core/theme";
 import { checkEnvOnStartup } from "@/env/useEnvCheck";
 import { EditorWorkspace } from "@/editor/EditorWorkspace";
 import { Sidebar } from "@/project/Sidebar";
@@ -19,7 +20,7 @@ import { TemplateWizard } from "@/template/TemplateWizard";
 import { TemplateLibraryDialog } from "@/template/TemplateLibraryDialog";
 import { TemplateCraftDialog } from "@/template/TemplateCraftDialog";
 import { WelcomeScreen } from "@/project/WelcomeScreen";
-import { useProjectStore } from "@/project/useProject";
+import { useProjectStore, notify } from "@/project/useProject";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { ProjectSettingsDialog } from "@/ui/ProjectSettingsDialog";
 import { MenuBar } from "@/ui/MenuBar";
@@ -109,6 +110,16 @@ function App() {
       void discardSessionStagedImages({ keepIfEditing: true });
     };
   }, [root]);
+  // N3：主题 id 缺失/非法时统一提示。必须先于 useSettingsEffects 注册，
+  // 否则启动回退（在 useSettingsEffects 的 effect 里发生）会早于监听错过事件。
+  useEffect(
+    () =>
+      onThemeFallback(({ requested, fallbackId, reason }) => {
+        const label = reason === "missing" ? "不存在" : "非法";
+        notify(`风格主题「${requested}」${label}，已切换到 ${fallbackId}`, "err");
+      }),
+    [],
+  );
   useSettingsEffects();
   useAutosave();
   // M0-13：窗口几何/布局/上次项目（settings 加载完成后统一恢复）

@@ -62,6 +62,11 @@ interface SettingsState {
    */
   setTheme: (theme: AppTheme) => void;
   /**
+   * N3：风格主题 id 在注册表中不存在时，把运行时值与持久化值一并修回实际 id。
+   * 下拉只给注册表选项，正常路径不存在用户手输的非法 id；此处兜手改 config / 旧版残留。
+   */
+  repairStyleTheme: (id: string) => void;
+  /**
    * M1-2b：生效主题（"auto" 时为系统偏好解析值；运行时态不落盘，
    * 由 useSettingsEffects 在设置/系统偏好变化时写入，LaTeXEditor/MenuBar 订阅）
    */
@@ -166,6 +171,25 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       void get().persist({ general: { ...st.persisted.general, theme } });
     }
   },
+  repairStyleTheme: (id) => {
+    const st = get();
+    if (
+      st.settings.general.styleTheme === id &&
+      st.persisted.general.styleTheme === id
+    ) {
+      return;
+    }
+    set((s) => ({
+      settings: {
+        ...s.settings,
+        general: { ...s.settings.general, styleTheme: id },
+      },
+    }));
+    // 以 persisted 为基底旁路写盘，不把设置页其他草稿字段带进去
+    if (st.loaded) {
+      void get().persist({ general: { ...st.persisted.general, styleTheme: id } });
+    }
+  },
   // 生效主题由 useSettingsEffects 统一写入（值不变时不触发订阅者重渲染）
   setEffectiveTheme: (t) => set((s) => (s.effectiveTheme === t ? s : { effectiveTheme: t })),
   // M1-15a：注册表镜像（同时写 settings 与 persisted，防 persist 回写旧值）
@@ -182,6 +206,7 @@ export function useSettingsEffects(): void {
   const theme = useSettingsStore((s) => s.settings.general.theme);
   const styleTheme = useSettingsStore((s) => s.settings.general.styleTheme);
   const setEffectiveTheme = useSettingsStore((s) => s.setEffectiveTheme);
+  const repairStyleTheme = useSettingsStore((s) => s.repairStyleTheme);
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--editor-fs", `${editor.fontSize}px`);
@@ -193,7 +218,9 @@ export function useSettingsEffects(): void {
   useEffect(() => {
     const apply = () => {
       const eff = resolveTheme(theme);
-      applyTheme(styleTheme, eff);
+      const applied = applyTheme(styleTheme, eff);
+      // 未知/非法 id：applyTheme 已回退并广播提示，这里把配置与运行时值修回真实 id
+      if (applied !== styleTheme) repairStyleTheme(applied);
       setEffectiveTheme(eff);
     };
     apply();
@@ -201,7 +228,7 @@ export function useSettingsEffects(): void {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
-  }, [theme, styleTheme, setEffectiveTheme]);
+  }, [theme, styleTheme, setEffectiveTheme, repairStyleTheme]);
 }
 
 /** 深拷贝（设置页快照/草稿用；类型定义处实现，此处转发） */

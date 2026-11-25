@@ -1,41 +1,100 @@
-// N1 · 主题应用内核（雏形）：把「风格 ID + 亮暗模式」落到 DOM 与主题 CSS。
-// 后续 N3 ThemeRegistry 通过 registerThemeCss 注入内置/导入主题，applyTheme 接口不变。
-import zetlaThemeCss from "@/styles/themes/zetla/theme.css?inline";
-import { DEFAULT_STYLE_THEME, type EffectiveTheme } from "@/types/settings";
+// N3 · 主题应用内核：ThemeRegistry（内置/用户同构）+ DOM 写入 + 变更/回退事件。
+// 纯判定逻辑在 core/themeRegistry.ts（可被 node 单测直接 import）；本文件只做浏览器侧接线。
+import { builtinThemes } from "@/styles/themes/index";
+import {
+  findTheme,
+  isValidThemeId,
+  listThemes as listFromRegistry,
+  resolveActiveTheme as resolveFromRegistry,
+  setBuiltinThemes,
+  setUserThemes,
+  type ThemeResolution,
+} from "@/core/themeRegistry";
+import type { EffectiveTheme } from "@/types/settings";
+import type { ThemeDescriptor } from "@/types/theme";
+
+setBuiltinThemes(builtinThemes);
 
 /** 主题变更事件：applyTheme 每次成功后触发一次（CM6 / xterm / 其他消费者订阅） */
 export const THEME_CHANGE_EVENT = "zetla:theme-change";
+/** 主题缺失/非法回退事件：only-once per requested id，供全局 toast 订阅 */
+export const THEME_FALLBACK_EVENT = "zetla:theme-fallback";
+/** 注入的主题 <style> 选择器：反复 apply 不得叠加多个节点 */
+export const THEME_STYLE_SELECTOR = "style[data-zetla-theme]";
 
 export interface ThemeChangeDetail {
   styleTheme: string;
   mode: EffectiveTheme;
 }
 
-/** 风格 ID 规则（与主题包校验一致；N1 只识别内置 zetla，N3 扩注册表） */
-const STYLE_ID_RE = /^[a-z0-9][a-z0-9-]{1,31}$/;
-const themeCss = new Map<string, string>([[DEFAULT_STYLE_THEME, zetlaThemeCss]]);
-let styleEl: HTMLStyleElement | null = null;
-
-/** N3 ThemeRegistry 用：注册主题 CSS；重复注册以最后为准 */
-export function registerThemeCss(id: string, css: string): void {
-  if (STYLE_ID_RE.test(id)) themeCss.set(id, css);
+export interface ThemeFallbackDetail {
+  requested: string;
+  fallbackId: string;
+  reason: string;
 }
 
-/** 剔除非法/未知 ID，回退默认风格（N3 接入用户主题后扩展已知集合） */
+let styleEl: HTMLStyleElement | null = null;
+let lastFallbackRequest: string | null = null;
+
+/** 注册表查询：内置在前，用户在后（N4 注入后自动可见） */
+export function listThemes(): ThemeDescriptor[] {
+  return listFromRegistry();
+}
+
+/** N4 接入 IPC 后由导入命令调用，N3 阶段仅提供扩展口 */
+export function reloadUserThemes(): ThemeDescriptor[] {
+  return listThemes();
+}
+
+/** 兼容 N1 的按 CSS 注册入口；N4 会改用 setUserThemes(完整 descriptor) */
+export function registerThemeCss(id: string, css: string): void {
+  if (!isValidThemeId(id)) return;
+  const others = listThemes().filter((t) => t.source === "user" && t.id !== id);
+  setUserThemes([
+    ...others,
+    {
+      schemaVersion: 1,
+      id,
+      name: id,
+      version: "1.0.0",
+      modes: ["light", "dark"],
+      source: "user",
+      css,
+      removable: true,
+    },
+  ]);
+}
+
+/** 只解析 id，不写 DOM；设置页/测试可用 */
+export function resolveActiveTheme(
+  id: string | null | undefined,
+): ThemeResolution {
+  return resolveFromRegistry(id);
+}
+
+/** N1 兼容别名：只取解析后的 id */
 export function resolveStyleTheme(id: string | undefined | null): string {
-  return id && STYLE_ID_RE.test(id) && themeCss.has(id) ? id : DEFAULT_STYLE_THEME;
+  return resolveActiveTheme(id).id;
 }
 
 /**
  * 应用主题：注入主题 CSS（位于 zetla.css 之后）并写双属性，最后广播一次事件。
- * 只操作 DOM 属性，不改 React 状态；设置 store 负责持久化。
+ * 只操作 DOM 属性，不改 React 状态；设置 store 负责持久化与回退修复。
  */
-export function applyTheme(styleTheme: string | undefined | null, mode: EffectiveTheme): string {
-  const id = resolveStyleTheme(styleTheme);
+export function applyTheme(
+  styleTheme: string | undefined | null,
+  mode: EffectiveTheme,
+): string {
+  const requested = typeof styleTheme === "string" ? styleTheme.trim() : "";
+  const resolved = resolveActiveTheme(requested);
+  const id = resolved.id;
   const root = document.documentElement;
-  const css = themeCss.get(id) ?? "";
+  const css = findTheme(id)?.css ?? "";
 
-  const changed = root.dataset.theme !== id || root.dataset.mode !== mode || styleEl?.textContent !== css;
+  const changed =
+    root.dataset.theme !== id ||
+    root.dataset.mode !== mode ||
+    styleEl?.textContent !== css;
   if (!styleEl || !styleEl.isConnected) {
     styleEl = document.createElement("style");
     styleEl.id = "zetla-theme-css";
@@ -46,6 +105,23 @@ export function applyTheme(styleTheme: string | undefined | null, mode: Effectiv
 
   root.dataset.theme = id;
   root.dataset.mode = mode;
+
+  // 同一个非法 id 只提示一次；用户改成别的 id 后可再次提示
+  if (resolved.fallback && lastFallbackRequest !== requested) {
+    lastFallbackRequest = requested;
+    window.dispatchEvent(
+      new CustomEvent<ThemeFallbackDetail>(THEME_FALLBACK_EVENT, {
+        detail: {
+          requested: resolved.fallback.requested,
+          fallbackId: id,
+          reason: resolved.fallback.reason,
+        },
+      }),
+    );
+  } else if (!resolved.fallback) {
+    lastFallbackRequest = null;
+  }
+
   // 仅在真正变化时广播一次（StrictMode 下 effect 双跑不产生重复事件/重复 CM6 重建）
   if (changed) {
     window.dispatchEvent(
@@ -62,4 +138,11 @@ export function onThemeChange(cb: (detail: ThemeChangeDetail) => void): () => vo
   const handler = (e: Event) => cb((e as CustomEvent<ThemeChangeDetail>).detail);
   window.addEventListener(THEME_CHANGE_EVENT, handler);
   return () => window.removeEventListener(THEME_CHANGE_EVENT, handler);
+}
+
+/** 订阅主题回退提示；返回取消订阅函数 */
+export function onThemeFallback(cb: (detail: ThemeFallbackDetail) => void): () => void {
+  const handler = (e: Event) => cb((e as CustomEvent<ThemeFallbackDetail>).detail);
+  window.addEventListener(THEME_FALLBACK_EVENT, handler);
+  return () => window.removeEventListener(THEME_FALLBACK_EVENT, handler);
 }

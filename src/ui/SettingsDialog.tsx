@@ -17,6 +17,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { APP_VERSION } from "@/version";
 import { useAppStore, type SettingsPane } from "@/core/store";
 import { cloneSettings, useSettingsStore } from "@/core/settings";
+import { listThemes } from "@/core/theme";
 import { useBuffersStore, SETTINGS_BUFFER_PATH } from "@/editor/useBuffers";
 import { notify } from "@/project/useProject";
 import { useModuleList } from "@/modules/useModuleList";
@@ -197,6 +198,8 @@ export function SettingsDialog({ host = "modal", tabPane }: SettingsHostProps) {
   const setSettings = useSettingsStore((s) => s.setSettings);
   const draft = useSettingsStore((s) => s.settings);
   const env = useAppStore((s) => s.env);
+  // N3：风格主题选项来自注册表（内置包 + 后续用户导入包），不在 UI 硬编码 id
+  const themeOptions = useMemo(() => listThemes(), []);
 
   // 打开时快照（条件渲染保证每次打开重建；「取消」回滚到此时）
   const snapshotRef = useRef<AppSettings>(cloneSettings(useSettingsStore.getState().settings));
@@ -937,6 +940,27 @@ export function SettingsDialog({ host = "modal", tabPane }: SettingsHostProps) {
                     <option value="light">亮色</option>
                     <option value="dark">暗色</option>
                     <option value="auto">跟随系统</option>
+                  </select>
+                </Fld>
+                <Fld
+                  label="风格主题"
+                  hint="字体、密度、圆角、边框与配色由主题统一决定"
+                  tip="下拉项来自已安装主题包；导入第三方主题在设置页完成"
+                >
+                  <select
+                    value={draft.general.styleTheme}
+                    onChange={(e) =>
+                      update((d) => ({
+                        ...d,
+                        general: { ...d.general, styleTheme: e.target.value },
+                      }))
+                    }
+                  >
+                    {themeOptions.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
                   </select>
                 </Fld>
                 <Fld
