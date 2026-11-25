@@ -125,8 +125,8 @@ fn valid_selector(selector: &str, id: &str) -> bool {
 
 fn allowed_token(name: &str) -> bool {
     [
-        "--t-", "--font-", "--radius-", "--control-h-", "--row-", "--panel-head-", "--border-",
-        "--shadow-", "--motion-", "--paper", "--hl-",
+        "--t-", "--font-", "--radius-", "--control-h-", "--control-height", "--row-",
+        "--panel-head-", "--border-", "--shadow-", "--motion-", "--paper", "--hl-",
     ]
     .iter()
     .any(|p| name.starts_with(p))
@@ -570,6 +570,12 @@ mod tests {
         assert!(validate_css("[data-theme='other'] { --t-bg-light: #fff; }", id).is_err());
         assert!(validate_css("[data-theme='demo'] { --t-bg-light: #fff; } --x: 1;", id).is_err());
         assert!(validate_css("[data-theme='demo'] { --t-bg-light: #fff; ", id).is_err());
+        // N6.1：语义密度令牌（§3.2 必填清单要求写语义名）可被导入校验接受
+        assert!(validate_css(
+            "[data-theme='demo'] { --control-height: var(--control-h-default); --control-height-sm: var(--control-h-compact); }",
+            id
+        )
+        .is_ok());
     }
 
     #[test]

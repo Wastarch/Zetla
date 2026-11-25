@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "neumorph",
+  "name": "新拟态 软陶",
+  "author": "Zetla",
+  "version": "1.0.0",
+  "modes": ["light", "dark"]
+}

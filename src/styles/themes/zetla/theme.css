@@ -34,6 +34,7 @@
   --t-accent-light: #2b62cf;
   --t-accent-2-light: #1e4fae;
   --t-accent-soft-light: rgba(43, 98, 207, 0.11);
+  --t-accent-ink-light: #ffffff;
   --t-ok-light: #218a5c;
   --t-warn-light: #a86a12;
   --t-err-light: #c2382f;
@@ -67,6 +68,7 @@
   --t-accent-dark: #5b9dff;
   --t-accent-2-dark: #3d7ae0;
   --t-accent-soft-dark: rgba(91, 157, 255, 0.15);
+  --t-accent-ink-dark: #ffffff;
   --t-ok-dark: #4fc38a;
   --t-warn-dark: #e3a54c;
   --t-err-dark: #f26a60;

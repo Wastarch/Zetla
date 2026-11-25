@@ -39,7 +39,7 @@ for (const mode of ["light", "dark"]) {
 // 2) Mode 映射覆盖全部语义色令牌，且不含 paper
 const semantic = [
   "bg", "bg-2", "bg-3", "bg-4", "line", "line-soft", "line-hl", "txt", "txt-2", "txt-3",
-  "accent", "accent-2", "accent-soft", "ok", "warn", "err", "info", "sel", "editor-bg", "shadow",
+  "accent", "accent-2", "accent-soft", "accent-ink", "ok", "warn", "err", "info", "sel", "editor-bg", "shadow",
   // N6 · 成对光影与控制描边（Mode 块仍只允许 var(--t-*) 映射）
   "edge-control", "edge-control-hover", "edge-control-accent", "edge-panel",
   "shadow-raised", "shadow-inset", "shadow-panel", "shadow-focus",

@@ -1320,13 +1320,13 @@ html[data-platform="darwin"] .darwin-title {
 .btn.primary {
   background: var(--accent);
   border-color: transparent;
-  color: #fff;
+  color: var(--accent-ink);
   font-weight: 500;
 }
 
 .btn.primary:hover {
   background: var(--accent-2);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 /* M1-15d：危险操作按钮（删除项目） */
