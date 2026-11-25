@@ -200,8 +200,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     })),
 }));
 
-/** 编辑器行列 CSS 变量同步（字号/字体族）+ 明暗主题同步，App 根部调用 */
-export function useSettingsEffects(): void {
+/** 编辑器行列 CSS 变量同步（字号/字体族）+ 明暗主题同步，App 根部调用。
+ *  themesReady=false 时暂缓应用主题：用户主题要经 IPC 扫描后才进注册表，
+ *  否则启动瞬间会把合法的导入主题误判为缺失并弹回退提示。 */
+export function useSettingsEffects(themesReady = true): void {
   const editor = useSettingsStore((s) => s.settings.editor);
   const theme = useSettingsStore((s) => s.settings.general.theme);
   const styleTheme = useSettingsStore((s) => s.settings.general.styleTheme);
@@ -216,6 +218,7 @@ export function useSettingsEffects(): void {
   // （CSS 令牌决定 UI/终端取色，CM6 仍由 LaTeXEditor 订阅 effectiveTheme 切换）
   // "auto" = 跟随系统 —— 监听 prefers-color-scheme，系统切换时实时重算生效模式
   useEffect(() => {
+    if (!themesReady) return;
     const apply = () => {
       const eff = resolveTheme(theme);
       const applied = applyTheme(styleTheme, eff);
@@ -228,7 +231,7 @@ export function useSettingsEffects(): void {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
-  }, [theme, styleTheme, setEffectiveTheme, repairStyleTheme]);
+  }, [theme, styleTheme, setEffectiveTheme, repairStyleTheme, themesReady]);
 }
 
 /** 深拷贝（设置页快照/草稿用；类型定义处实现，此处转发） */

@@ -1,6 +1,7 @@
 // N3 · 主题应用内核：ThemeRegistry（内置/用户同构）+ DOM 写入 + 变更/回退事件。
 // 纯判定逻辑在 core/themeRegistry.ts（可被 node 单测直接 import）；本文件只做浏览器侧接线。
 import { builtinThemes } from "@/styles/themes/index";
+import { themeApi } from "@/ipc/invoke";
 import {
   findTheme,
   isValidThemeId,
@@ -17,6 +18,8 @@ setBuiltinThemes(builtinThemes);
 
 /** 主题变更事件：applyTheme 每次成功后触发一次（CM6 / xterm / 其他消费者订阅） */
 export const THEME_CHANGE_EVENT = "zetla:theme-change";
+/** 用户主题列表变化（导入/移除/启动扫描完成）；设置页据此刷新下拉 */
+export const THEMES_CHANGED_EVENT = "zetla:themes-changed";
 /** 主题缺失/非法回退事件：only-once per requested id，供全局 toast 订阅 */
 export const THEME_FALLBACK_EVENT = "zetla:theme-fallback";
 /** 注入的主题 <style> 选择器：反复 apply 不得叠加多个节点 */
@@ -41,8 +44,27 @@ export function listThemes(): ThemeDescriptor[] {
   return listFromRegistry();
 }
 
-/** N4 接入 IPC 后由导入命令调用，N3 阶段仅提供扩展口 */
-export function reloadUserThemes(): ThemeDescriptor[] {
+/** 内置主题 id 列表，供 Rust 端复核导入/移除时的内置冲突 */
+export function builtinThemeIds(): string[] {
+  return listThemes()
+    .filter((t) => t.source === "builtin")
+    .map((t) => t.id);
+}
+
+/**
+ * N4：从 config_dir/Zetla/themes 重新扫描用户包并刷新注册表。
+ * 非 Tauri 预览环境 IPC 会失败，此时保留内置主题即可，不能让主题功能整体崩掉。
+ * 返回刷新后的完整列表（内置在前），并广播一次列表变化事件。
+ */
+export async function reloadUserThemes(): Promise<ThemeDescriptor[]> {
+  let users: ThemeDescriptor[] = [];
+  try {
+    users = await themeApi.listUserThemes();
+  } catch (e) {
+    console.warn("[theme] 用户主题扫描失败，仅使用内置主题", e);
+  }
+  setUserThemes(users);
+  window.dispatchEvent(new Event(THEMES_CHANGED_EVENT));
   return listThemes();
 }
 

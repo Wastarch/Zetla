@@ -4214,6 +4214,38 @@ body.row-resizing {
   gap: 20px;
 }
 
+/* N4 · 主题导入管理：设置页外观分组（令牌化，不引裸视觉值） */
+.theme-manage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 260px;
+}
+.theme-manage-bar {
+  display: flex;
+  gap: 6px;
+}
+.theme-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.theme-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--txt-2);
+  font-size: 11px;
+}
+.theme-manage-row em {
+  margin-left: 6px;
+  color: var(--txt-3);
+  font-style: normal;
+}
+
 .fld .lbl {
   display: flex;
   flex-direction: column;

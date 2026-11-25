@@ -93,7 +93,7 @@ eq(settingsDialog.includes("listThemes()"), true, "设置页从注册表取选�
 eq(settingsDialog.includes("themeOptions.map"), true, "下拉由 themeOptions 渲染");
 const app = read("src/App.tsx");
 eq(
-  app.indexOf("onThemeFallback(") < app.indexOf("useSettingsEffects();"),
+  app.indexOf("onThemeFallback(") < app.indexOf("useSettingsEffects("),
   true,
   "App 中回退提示监听先于主题 effect 注册",
 );

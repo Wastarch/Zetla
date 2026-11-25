@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "@/core/store";
 import { useSettingsEffects, useSettingsStore } from "@/core/settings";
-import { onThemeFallback } from "@/core/theme";
+import { onThemeFallback, reloadUserThemes } from "@/core/theme";
 import { checkEnvOnStartup } from "@/env/useEnvCheck";
 import { EditorWorkspace } from "@/editor/EditorWorkspace";
 import { Sidebar } from "@/project/Sidebar";
@@ -120,7 +120,13 @@ function App() {
       }),
     [],
   );
-  useSettingsEffects();
+  // N4：先把 config_dir/Zetla/themes 的用户包扫进注册表，再允许应用主题。
+  // 顺序颠倒会把合法的导入 id 当成缺失主题回退并误报 toast（原生模块加载是异步的）。
+  const [themesReady, setThemesReady] = useState(false);
+  useEffect(() => {
+    void reloadUserThemes().finally(() => setThemesReady(true));
+  }, []);
+  useSettingsEffects(themesReady);
   useAutosave();
   // M0-13：窗口几何/布局/上次项目（settings 加载完成后统一恢复）
   useWindowMemory();

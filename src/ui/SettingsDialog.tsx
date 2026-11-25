@@ -17,7 +17,12 @@ import { getVersion } from "@tauri-apps/api/app";
 import { APP_VERSION } from "@/version";
 import { useAppStore, type SettingsPane } from "@/core/store";
 import { cloneSettings, useSettingsStore } from "@/core/settings";
-import { listThemes } from "@/core/theme";
+import {
+  builtinThemeIds,
+  listThemes,
+  reloadUserThemes,
+  THEMES_CHANGED_EVENT,
+} from "@/core/theme";
 import { useBuffersStore, SETTINGS_BUFFER_PATH } from "@/editor/useBuffers";
 import { notify } from "@/project/useProject";
 import { useModuleList } from "@/modules/useModuleList";
@@ -25,14 +30,15 @@ import { openEnvGuide } from "@/env/useEnvCheck";
 import { useUpdateStore } from "@/modules/updater/updateStore";
 import { countNoteLines, parseNotes } from "@/modules/updater/notes";
 import type { UpdateProgress } from "@/modules/updater/types";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirm, open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { Icon } from "@/ui/Icon";
 import { Button, DialogShell } from "@/ui/kit";
 import { SyntaxHighlightDialog } from "@/ui/SyntaxHighlightDialog";
 import { RecipePane } from "@/ui/RecipePane";
 import { SnippetsPane, resetSnippetsDraft } from "@/ui/SnippetsPane";
 import { flushSnippets, hasDirtySnippets } from "@/ui/snippetsPaneBridge";
-import { configApi } from "@/ipc/invoke";
+import { configApi, themeApi } from "@/ipc/invoke";
+import { DEFAULT_THEME_ID, type ThemeDescriptor } from "@/types/theme";
 import {
   DEFAULT_AUX_EXTENSIONS,
   LIVE_PREVIEW_DELAY_PRESETS,
@@ -198,8 +204,15 @@ export function SettingsDialog({ host = "modal", tabPane }: SettingsHostProps) {
   const setSettings = useSettingsStore((s) => s.setSettings);
   const draft = useSettingsStore((s) => s.settings);
   const env = useAppStore((s) => s.env);
-  // N3：风格主题选项来自注册表（内置包 + 后续用户导入包），不在 UI 硬编码 id
-  const themeOptions = useMemo(() => listThemes(), []);
+  // N3/N4：风格主题选项来自注册表（内置包 + 用户导入包），不在 UI 硬编码 id。
+  // 导入/移除后注册表会广播变化；这里用 state 而非 useMemo([])，保证不关闭弹窗也能刷新。
+  const [themeOptions, setThemeOptions] = useState<ThemeDescriptor[]>(() => listThemes());
+  const [themeBusy, setThemeBusy] = useState(false);
+  useEffect(() => {
+    const onChange = () => setThemeOptions(listThemes());
+    window.addEventListener(THEMES_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(THEMES_CHANGED_EVENT, onChange);
+  }, []);
 
   // 打开时快照（条件渲染保证每次打开重建；「取消」回滚到此时）
   const snapshotRef = useRef<AppSettings>(cloneSettings(useSettingsStore.getState().settings));
@@ -225,6 +238,57 @@ export function SettingsDialog({ host = "modal", tabPane }: SettingsHostProps) {
       setSettings(next);
     },
     [setSettings],
+  );
+
+  // N4：导入主题包 —— 选文件 → Rust 校验+落盘 → 刷新注册表 → 自动选中并旁路落盘
+  const importTheme = useCallback(async () => {
+    try {
+      const picked = await openFileDialog({
+        multiple: false,
+        title: "导入 Zetla 主题包",
+        filters: [{ name: "Zetla 主题包", extensions: ["zetla-theme", "zip"] }],
+      });
+      if (!picked || typeof picked !== "string") return;
+      setThemeBusy(true);
+      const installed = await themeApi.importTheme(picked, builtinThemeIds());
+      await reloadUserThemes();
+      update((d) => ({
+        ...d,
+        general: { ...d.general, styleTheme: installed.id },
+      }));
+      // 以 persisted 为基底旁路写盘：重启后仍生效，且不串写设置页其他草稿
+      useSettingsStore.getState().repairStyleTheme(installed.id);
+      notify(`主题「${installed.name}」已导入并启用`, "ok");
+    } catch (e) {
+      notify(`导入主题失败：${String(e)}`, "err");
+    } finally {
+      setThemeBusy(false);
+    }
+  }, [update]);
+
+  // N4：移除用户主题（内置主题 UI 不显示移除按钮，Rust 端再拒一次）
+  const removeTheme = useCallback(
+    async (t: ThemeDescriptor) => {
+      if (t.source !== "user") return;
+      if (!confirm(`确定移除主题「${t.name}」？`)) return;
+      try {
+        await themeApi.removeTheme(t.id, builtinThemeIds());
+        await reloadUserThemes();
+        if (useSettingsStore.getState().settings.general.styleTheme === t.id) {
+          update((d) => ({
+            ...d,
+            general: { ...d.general, styleTheme: DEFAULT_THEME_ID },
+          }));
+          useSettingsStore.getState().repairStyleTheme(DEFAULT_THEME_ID);
+          notify(`主题「${t.name}」已移除，已切回默认主题`, "ok");
+        } else {
+          notify(`主题「${t.name}」已移除`, "ok");
+        }
+      } catch (e) {
+        notify(`移除主题失败：${String(e)}`, "err");
+      }
+    },
+    [update],
   );
 
   // M1-9c：自定义清理辅助文件的后缀编辑
@@ -945,23 +1009,53 @@ export function SettingsDialog({ host = "modal", tabPane }: SettingsHostProps) {
                 <Fld
                   label="风格主题"
                   hint="字体、密度、圆角、边框与配色由主题统一决定"
-                  tip="下拉项来自已安装主题包；导入第三方主题在设置页完成"
+                  tip="内置与导入主题同列；导入包只接受令牌声明，非法包会被拒绝且不落盘"
                 >
-                  <select
-                    value={draft.general.styleTheme}
-                    onChange={(e) =>
-                      update((d) => ({
-                        ...d,
-                        general: { ...d.general, styleTheme: e.target.value },
-                      }))
-                    }
-                  >
-                    {themeOptions.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="theme-manage">
+                    <select
+                      value={draft.general.styleTheme}
+                      onChange={(e) =>
+                        update((d) => ({
+                          ...d,
+                          general: { ...d.general, styleTheme: e.target.value },
+                        }))
+                      }
+                    >
+                      {themeOptions.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="theme-manage-bar">
+                      <Button variant="mini" disabled={themeBusy} onClick={() => void importTheme()}>
+                        {themeBusy ? "导入中…" : "导入主题…"}
+                      </Button>
+                      <Button variant="mini" disabled={themeBusy} onClick={() => void reloadUserThemes()}>
+                        刷新列表
+                      </Button>
+                    </div>
+                    {themeOptions.some((t) => t.source === "user") && (
+                      <div className="theme-manage-list">
+                        {themeOptions
+                          .filter((t) => t.source === "user")
+                          .map((t) => (
+                            <div className="theme-manage-row" key={t.id}>
+                              <span>
+                                {t.name} <em>{t.id}</em>
+                              </span>
+                              <Button
+                                variant="mini"
+                                disabled={themeBusy}
+                                onClick={() => void removeTheme(t)}
+                              >
+                                移除
+                              </Button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
                 </Fld>
                 <Fld
                   label="LaTeX 语法高亮"

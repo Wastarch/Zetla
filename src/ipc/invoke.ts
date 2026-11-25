@@ -31,6 +31,7 @@ import type {
   TikzImageAsset,
   TikzSourceCandidate,
 } from "@/types/diagram";
+import type { ThemeDescriptor } from "@/types/theme";
 import type {
   ZoteroBinding,
   ZoteroHealth,
@@ -221,6 +222,20 @@ export const configApi = {
     call<ProjectEntry[]>("pin_project", { path, pinned }),
   archiveProject: (path: string, archived: boolean) =>
     call<ProjectEntry[]>("archive_project", { path, archived }),
+};
+
+// ── 主题包导入通道（N4）───────────────────────────────────────
+// 用户包在 config_dir/Zetla/themes/，与内置包返回同一 ThemeDescriptor 形状。
+// builtinIds 由前端注册表传入，让 Rust 端也能复核内置 id 冲突（防绕过 UI）。
+export const themeApi = {
+  /** 扫描用户主题目录；损坏或缺文件的包自动跳过 */
+  listUserThemes: () => call<ThemeDescriptor[]>("list_user_themes"),
+  /** 导入 .zetla-theme / .zip；失败返回含具体校验原因的 Err */
+  importTheme: (path: string, builtinIds: string[]) =>
+    call<ThemeDescriptor>("import_theme", { path, builtinIds }),
+  /** 移除用户主题；内置主题由 UI 与 Rust 双重拒绝 */
+  removeTheme: (id: string, builtinIds: string[]) =>
+    call<void>("remove_theme", { id, builtinIds }),
 };
 
 // ── Zotero 联动（P0：只读连接地基）────────────────────────────
