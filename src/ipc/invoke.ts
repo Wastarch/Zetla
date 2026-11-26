@@ -7,6 +7,9 @@ import type {
   EntryKind,
   BuildArtifact,
   FileDoc,
+  GitDetect,
+  GitMutation,
+  GitStatusRaw,
   ImportImageResult,
   ProjectConfig,
   ProjectEntry,
@@ -412,6 +415,23 @@ export const terminalApi = {
     call<void>("terminal_resize", { id, rows, cols }),
   /** 显式关闭会话（杀子进程） */
   killTerminal: (id: number) => call<void>("terminal_kill", { id }),
+};
+
+// ── Git 客户端集成（G0：命令签名与 Rust 一一对应）─────────────
+export const gitApi = {
+  /** 能力探测；未安装 git 返回 available=false（不抛异常） */
+  detect: () => call<GitDetect>("git_detect"),
+  /** porcelain v2 -z 原文（解析交给 statusModel.ts 纯函数） */
+  status: (root: string) => call<GitStatusRaw>("git_status", { root }),
+  stage: (root: string, paths: string[]) =>
+    call<GitMutation>("git_stage", { root, paths }),
+  unstage: (root: string, paths: string[]) =>
+    call<GitMutation>("git_unstage", { root, paths }),
+  /** untracked=true 走 git clean -f -d；其余走 git restore --worktree */
+  discard: (root: string, paths: string[], untracked: boolean) =>
+    call<GitMutation>("git_discard", { root, paths, untracked }),
+  commit: (root: string, message: string, amend: boolean) =>
+    call<GitMutation>("git_commit", { root, message, amend }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────

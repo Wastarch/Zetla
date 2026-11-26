@@ -9917,3 +9917,75 @@ body.row-resizing {
   border-radius: 4px;
   animation: tree-flash-in 1.15s ease-out both;
 }
+
+/* Git 客户端集成 · G0：源代码管理侧栏骨架（只读状态，G1 接动作按钮） */
+.git-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+.git-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+}
+.git-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-ab {
+  margin-left: auto;
+  color: var(--txt-3);
+  font-size: 10px;
+}
+.git-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: var(--txt-3);
+  cursor: pointer;
+}
+.git-refresh:hover { color: var(--accent); }
+.git-clean {
+  padding: 14px 12px;
+  font-size: 11px;
+  color: var(--txt-3);
+}
+.git-group-title {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 10px 4px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--txt-3);
+}
+.git-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.git-row:hover { background: var(--accent-soft); }
+.git-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-code {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}

@@ -9,6 +9,7 @@ import { registerTableModule } from "@/modules/table/tableModule";
 import { registerSnippetsModule } from "@/modules/snippets/snippetsModule";
 import { registerFigureModule } from "@/modules/figure/figureModule";
 import { registerDiagramModule } from "@/modules/diagram/diagramModule";
+import { registerGitModule } from "@/modules/git/gitModule";
 
 export function useModuleRuntime(): void {
   useEffect(() => {
@@ -31,6 +32,9 @@ export function useModuleRuntime(): void {
 
     // 绘图模块（M2 起）：自带侧栏视图「绘图」，活动栏图标/视图菜单由协议自动接入
     registerDiagramModule();
+
+    // Git 客户端集成 · G0：自带侧栏视图「源代码管理」，默认关闭，需本机 Git
+    registerGitModule();
 
     // 设置页覆盖值 → 注册表：
     // - 配置未加载完成前传 null（各模块走 defaultEnabled）

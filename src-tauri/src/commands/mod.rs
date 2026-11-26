@@ -9,6 +9,8 @@ pub mod core;
 pub mod drag_out;
 pub mod envsetup;
 pub mod fsdoc;
+// Git 客户端集成 · G0：git CLI 命令层（porcelain v2 / 参数数组 / stdin message）
+pub mod git;
 pub mod image;
 // M2 · 图片插入 TikZ · P2：暂存图 manifest / 转正 / 安静清理
 pub mod image_staging;

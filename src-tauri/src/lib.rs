@@ -178,6 +178,13 @@ pub fn run() {
             commands::updater::apply_update_and_exit,
             // U4：deb/rpm 引导 —— 交给系统安装器打开已下载的包（不提权、不退出）
             commands::updater::open_downloaded_package,
+            // Git 客户端集成 · G0：能力探测 / porcelain v2 状态 / 暂存 / 丢弃 / 提交
+            commands::git::git_detect,
+            commands::git::git_status,
+            commands::git::git_stage,
+            commands::git::git_unstage,
+            commands::git::git_discard,
+            commands::git::git_commit,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

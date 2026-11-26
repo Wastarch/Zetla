@@ -1,0 +1,70 @@
+// Git 客户端集成 · G0：与 Rust commands/git.rs 一一对应的协议类型（camelCase）。
+// 解析后的视图模型由 modules/git/statusModel.ts 纯函数产出，不在这里塞 UI 状态。
+
+/** git_detect 的结果；未安装 git 时以 available=false + error 返回，不抛异常 */
+export interface GitDetect {
+  available: boolean;
+  /** "git version 2.47.0.windows.1" 原文 */
+  version: string | null;
+  /** 实际命中的可执行文件路径 */
+  path: string | null;
+  /** 未检测到时的引导文案 */
+  error: string | null;
+}
+
+/** git_status：`git status --porcelain=v2 --branch -z` 原文（NUL 分隔记录） */
+export interface GitStatusRaw {
+  root: string;
+  porcelain: string;
+}
+
+/** 改盘/暂存类命令的回执；mutating=true 时前端应发 git:mutated 触发外部重读 */
+export interface GitMutation {
+  root: string;
+  paths: string[];
+  mutating: boolean;
+}
+
+/** Rust 命令失败时 Tauri 抛出的结构化错误对象 */
+export interface GitErrorPayload {
+  message: string;
+  command: string;
+  exitCode: number | null;
+  stderr: string;
+}
+
+/** porcelain v2 单条变更记录（XY 两位状态码原样保留） */
+export interface GitStatusEntry {
+  path: string;
+  /** 重命名/复制的原路径（仅 2 类记录） */
+  oldPath: string | null;
+  /** 索引状态字符（X） */
+  index: string;
+  /** 工作区状态字符（Y） */
+  worktree: string;
+  /** 是否 unmerged 冲突（XY 见 git 文档：DD/AU/UD/UA/DU/AA/UU） */
+  conflict: boolean;
+  /** 是否未跟踪（? 记录） */
+  untracked: boolean;
+}
+
+/** 分支与 ahead/behind（来自 # branch.* 头行） */
+export interface GitBranchInfo {
+  branch: string | null;
+  /** "HEAD detached at <sha>" 时为 true，branch 为短哈希或 null */
+  detached: boolean;
+  oid: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+}
+
+/** 前端消费的完整状态快照 */
+export interface GitStatusSnapshot extends GitBranchInfo {
+  root: string;
+  staged: GitStatusEntry[];
+  changes: GitStatusEntry[];
+  conflicts: GitStatusEntry[];
+  untracked: GitStatusEntry[];
+  clean: boolean;
+}
