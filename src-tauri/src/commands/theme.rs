@@ -5,11 +5,10 @@
 // 因此导入包必须静态拒绝普通属性、远程 url、脚本与 zip slip。
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use zip::write::SimpleFileOptions;
-use zip::{ZipArchive, ZipWriter};
+use zip::ZipArchive;
 
 use super::config::{config_path, DEFAULT_STYLE_THEME};
 
@@ -436,6 +435,10 @@ pub fn remove_theme(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // 仅测试构造 zip 时用；生产代码只读，不引入这三个符号
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
 
     fn tmp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir()
