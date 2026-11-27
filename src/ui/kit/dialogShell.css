@@ -15,3 +15,19 @@
 .modal {
   box-shadow: var(--shadow-panel);
 }
+
+/* N7 · 入场：只有 transform/opacity，不触发重排；embedded 形态不加动画避免 Tab 切换闪动。 */
+@keyframes zetla-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-enter-offset)) scale(var(--motion-enter-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+div.modal {
+  animation: zetla-dialog-enter var(--motion-enter) var(--motion-ease) both;
+}

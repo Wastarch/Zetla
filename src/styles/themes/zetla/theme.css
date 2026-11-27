@@ -16,6 +16,16 @@
   --control-height: var(--control-h-default);
   --control-height-sm: var(--control-h-compact);
 
+  /* N7 动效：zetla 保持 N1 冻结的内核默认，入场/微交互时长零变化 */
+  --motion-duration-instant: 80ms;
+  --motion-duration-quick: 120ms;
+  --motion-duration-base: 180ms;
+  --motion-duration-smooth: 280ms;
+  --motion-easing-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-scale-press: 0.97;
+  --motion-enter-offset: 6px;
+  --motion-enter-scale: 0.98;
+
   /* 内容表面：纸张在亮暗下取值不同（沿用改造前两块），但不受内核 Mode 映射管辖 */
   --paper: #fbfaf7;
   --paper-ink: #22242a;

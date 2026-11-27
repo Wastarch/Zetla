@@ -22,3 +22,25 @@
 .ibtn:focus-visible {
   box-shadow: var(--shadow-focus);
 }
+
+/* N7 · 微交互：只做 transform/opacity，不改布局；
+   用 button.<class> 提高特异性，压过 zetla.css 的 transition: all 旧规则。 */
+button.btn,
+button.mini-btn,
+button.ibtn {
+  transition: transform var(--motion-micro) var(--motion-ease),
+    box-shadow var(--motion-micro) var(--motion-ease),
+    opacity var(--motion-micro) var(--motion-ease);
+}
+
+button.btn:active,
+button.mini-btn:active,
+button.ibtn:active {
+  transform: scale(var(--motion-scale-press));
+}
+
+button.btn:disabled,
+button.mini-btn:disabled,
+button.ibtn:disabled {
+  transform: none;
+}

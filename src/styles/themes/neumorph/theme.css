@@ -27,6 +27,16 @@
   --control-height: var(--control-h-default);
   --control-height-sm: var(--control-h-compact);
 
+  /* N7 动效：软陶材质更从容，与 zetla 的入场/微交互时长明显不同 */
+  --motion-duration-instant: 100ms;
+  --motion-duration-quick: 200ms;
+  --motion-duration-base: 320ms;
+  --motion-duration-smooth: 460ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-scale-press: 0.94;
+  --motion-enter-offset: 10px;
+  --motion-enter-scale: 0.96;
+
   /* 内容表面：纸张不随 Mode 映射反转 */
   --paper: #fbfaf7;
   --paper-ink: #22242a;

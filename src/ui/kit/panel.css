@@ -3,3 +3,19 @@
 .logpanel {
   box-shadow: var(--shadow-inset);
 }
+
+/* N7 · 入场：与弹窗共用主题时长/缓动，只动 transform/opacity。 */
+@keyframes zetla-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-enter-offset));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+div.logpanel {
+  animation: zetla-panel-enter var(--motion-enter) var(--motion-ease) both;
+}

@@ -126,6 +126,7 @@ const kitCssPaths = [
   "src/ui/kit/panel.css",
   "src/ui/kit/menuItem.css",
   "src/ui/kit/treeRow.css",
+  "src/ui/kit/activityRail.css",
 ];
 let kitCss = "";
 for (const p of kitCssPaths) {
@@ -142,6 +143,31 @@ for (const token of [
 eq(/var\(--edge-control\)/.test(zetlaCss), true, "zetla.css 控制描边走 --edge-control");
 eq(/var\(--edge-panel\)/.test(zetlaCss), true, "zetla.css 弹窗描边走 --edge-panel");
 eq(/var\(--shadow-panel\)/.test(zetlaCss), true, "zetla.css 弹窗阴影走 --shadow-panel");
+
+// 9) N7 动效令牌：组件只消费语义层；zetla 保持内核默认，reduced-motion 高特异性兜底
+const motionKeys = [
+  "motion-duration-instant", "motion-duration-quick", "motion-duration-base",
+  "motion-duration-smooth", "motion-easing-standard", "motion-scale-press",
+  "motion-enter-offset", "motion-enter-scale",
+];
+for (const key of motionKeys) {
+  // rootVars 只取 :root 首块（media reduce 的 0.01ms 不能当默认值）
+  eq(rootVars.has(key), true, `内核含 --${key}`);
+  eq(packVars.get(key), rootVars.get(key), `zetla 包 --${key} 与内核默认一致`);
+}
+for (const key of ["motion-enter", "motion-micro", "motion-ease"]) {
+  eq(rootVars.has(key), true, `内核语义层含 --${key}`);
+  eq(new RegExp(`var\\(--${key}\\)`).test(kitCss), true, `kit CSS 消费 --${key}`);
+}
+eq(/\b\d+(?:\.\d+)?(?:ms|s)\b/.test(kitCss), false, "kit CSS 无裸时长");
+eq(/var\(--motion-scale-press\)/.test(kitCss), true, "kit CSS 微交互走 --motion-scale-press");
+const reduceBlock = tokens.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+eq(reduceBlock.includes(":root[data-theme]"), true, "reduced-motion 用 :root[data-theme] 压过主题包选择器");
+for (const key of ["instant", "quick", "base", "smooth"]) {
+  eq(reduceBlock.includes(`--motion-duration-${key}: 0.01ms`), true, `reduce 下 --motion-duration-${key}=0.01ms`);
+}
+eq(reduceBlock.includes("transition-duration: 0.01ms !important"), true, "reduce 全量兜底含 transition-duration");
+eq(reduceBlock.includes("animation-duration: 0.01ms !important"), true, "reduce 全量兜底含 animation-duration");
 
 console.log(`\n${total - failures}/${total} 通过`);
 if (failures > 0) process.exit(1);

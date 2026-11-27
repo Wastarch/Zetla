@@ -37,13 +37,15 @@
   color: var(--txt-3);
   cursor: pointer;
   box-shadow: var(--shadow-raised);
-  transition: color 0.14s, background 0.14s, box-shadow 0.14s;
+  transition: transform var(--motion-micro) var(--motion-ease),
+    box-shadow var(--motion-micro) var(--motion-ease),
+    opacity var(--motion-micro) var(--motion-ease);
 }
 
-/* .ic 基准 15px，活动栏统一放大一档 */
+/* .ic 基准 15px，活动栏统一放大一档；尺寸是布局常量，走内核令牌避免裸值。 */
 .activity-btn .ic {
-  width: 17px;
-  height: 17px;
+  width: var(--activity-icon-size);
+  height: var(--activity-icon-size);
 }
 
 .activity-btn:hover {
@@ -64,14 +66,19 @@
   left: -6px;
   top: 50%;
   transform: translateY(-50%);
-  width: 2px;
-  height: 16px;
-  border-radius: 0 2px 2px 0;
+  width: var(--activity-marker-width);
+  height: var(--activity-marker-height);
+  border-radius: var(--activity-marker-radius);
   background: var(--accent);
 }
 
 .activity-btn:focus-visible {
   box-shadow: var(--shadow-focus);
+}
+
+/* N7 · 微交互：只动 transform/opacity */
+button.activity-btn:active {
+  transform: scale(var(--motion-scale-press));
 }
 
 .activity-gap {

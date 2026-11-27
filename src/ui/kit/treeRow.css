@@ -11,3 +11,11 @@
 .tree-row.outline-item:hover {
   box-shadow: var(--shadow-raised);
 }
+
+/* N7 · 树行刻意不做 transform 动画（大量行会抬升 GPU 层），
+   只让既有光影/不透明度过渡走主题时长，属性不含重排。 */
+.tree-row.tnode,
+.tree-row.outline-item {
+  transition: box-shadow var(--motion-micro) var(--motion-ease),
+    opacity var(--motion-micro) var(--motion-ease);
+}

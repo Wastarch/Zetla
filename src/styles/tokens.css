@@ -27,13 +27,26 @@
   --row-height: 24px;
   --panel-head-height: 36px;
 
-  /* ── Primitive：动效选项（N7 才接入组件；此处先冻结取值） ── */
+  /* ── Primitive：动效选项（N7 接入组件；主题包可覆盖 --motion-*） ── */
   --motion-duration-instant: 80ms;
   --motion-duration-quick: 120ms;
   --motion-duration-base: 180ms;
   --motion-duration-smooth: 280ms;
   --motion-easing-standard: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-scale-press: 0.97;
+  --motion-enter-offset: 6px;
+  --motion-enter-scale: 0.98;
+
+  /* ── N7 语义层：组件只消费语义令牌，不直接读 Primitive ── */
+  --motion-enter: var(--motion-duration-base);
+  --motion-micro: var(--motion-duration-quick);
+  --motion-ease: var(--motion-easing-standard);
+
+  /* ── N6.1a 活动栏布局常量（activityRail.css 不写裸尺寸） ── */
+  --activity-icon-size: 17px;
+  --activity-marker-width: 2px;
+  --activity-marker-height: 16px;
+  --activity-marker-radius: 0 2px 2px 0;
 
   /* ── 存量过渡别名：N1 不改业务逻辑，保持 zetla.css 现有引用可用 ── */
   --r-sm: var(--radius-sm);
@@ -231,10 +244,22 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root {
+  /* 主题块 [data-theme='x'] 特异性为 (0,1,0)；用 :root[data-theme] (0,2,0) 才压得过主题包覆盖 */
+  :root[data-theme] {
     --motion-duration-instant: 0.01ms;
     --motion-duration-quick: 0.01ms;
     --motion-duration-base: 0.01ms;
     --motion-duration-smooth: 0.01ms;
+    --motion-scale-press: 1;
+    --motion-enter-scale: 1;
+  }
+  /* 存量 zetla.css / 第三方规则仍含裸时长，统一兜底为瞬时 */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -134,5 +134,18 @@ eq(zetlaPack.includes("--t-accent-ink-light: #ffffff"), true, "zetla 包 accent-
 eq(zetlaPack.includes("--t-accent-ink-dark: #ffffff"), true, "zetla 包 accent-ink 暗 = 白字（视觉零变化）");
 eq(varValues.get("t-accent-ink-dark") === "#15171c", true, "neumorph 暗 accent-ink = 深墨（设计稿 accent-ink）");
 
+// 9) N7 动效：两套内置主题时长/缓动/缩放都不同（画廊 SA 可辨）
+const zetlaMotion = new Map(
+  [...zetlaPack.matchAll(/--(motion-[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]),
+);
+for (const key of [
+  "motion-duration-instant", "motion-duration-quick", "motion-duration-base",
+  "motion-duration-smooth", "motion-easing-standard", "motion-scale-press",
+]) {
+  eq(zetlaMotion.has(key) && varValues.has(key), true, `两主题均声明 --${key}`);
+  eq(zetlaMotion.get(key) !== varValues.get(key), true,
+    `--${key} 两主题不同（zetla=${zetlaMotion.get(key)} / neumorph=${varValues.get(key)}）`);
+}
+
 console.log(`\n${total - failures}/${total} 通过`);
 if (failures > 0) process.exit(1);
