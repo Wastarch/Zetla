@@ -6,6 +6,7 @@
 //   ③ 全部命令 async 丢线程池（terminal.rs 0xCFFFFFFF 教训），GIT_TERMINAL_PROMPT=0 禁交互凭据；
 //   ④ 输出上限保护，错误结构化（message / command / exitCode / stderr）；
 //   ⑤ status 返回 porcelain v2 -z 原文，解析交给前端纯函数 statusModel.ts（可 Node 单测）。
+use encoding_rs::Encoding;
 use serde::Serialize;
 use std::env;
 use std::ffi::OsString;
@@ -45,6 +46,13 @@ pub struct GitMutation {
     pub paths: Vec<String>,
     /// 是否改盘（供前端发 git:mutated 走 externalReload 链路）
     pub mutating: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitIdentity {
+    pub name: Option<String>,
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,13 +117,15 @@ pub(crate) fn find_git(app: &AppHandle) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// 执行 git 子进程：cwd=项目根、参数数组、stdin 可选、禁交互凭据、输出封顶、错误结构化。
-fn exec(
+/// 执行 git 子进程，返回 stdout 原始字节：cwd=项目根、参数数组、stdin 可选、
+/// 禁交互凭据、输出封顶、错误结构化。注入全局 `-c` 关掉中文路径八进制转义与颜色。
+/// 字节原样返回是关键：diff 正文是文件原始字节（可能 GBK），不能在此处 lossy 解码。
+fn exec_bytes(
     app: &AppHandle,
     root: &Path,
     args: &[&str],
     stdin: Option<&str>,
-) -> Result<String, GitError> {
+) -> Result<Vec<u8>, GitError> {
     let exe = find_git(app)
         .ok_or_else(|| git_error("未检测到 git，请先安装 Git 并重启应用", "git"))?;
     if !root.is_dir() {
@@ -126,6 +136,7 @@ fn exec(
     }
     let mut cmd = Command::new(exe);
     cmd.current_dir(root)
+        .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
         .args(args)
         .env("PATH", augmented_path(app))
         // 绝不弹凭据输入框：Tauri UI 线程会被交互提示拖死，失败信息交给用户去内置终端处理
@@ -167,7 +178,19 @@ fn exec(
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
+}
+
+/// 文本类命令（status / version / config / commit 回执等）的便捷包装。
+/// 注意：diff 正文禁止走这里——请用 exec_bytes + 按文件编码解码。
+fn exec(
+    app: &AppHandle,
+    root: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
+) -> Result<String, GitError> {
+    let bytes = exec_bytes(app, root, args, stdin)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// 路径白名单：相对项目根、无 .. / 绝对路径 / NUL；symlink 越界检查以最近存在祖先的规范路径为准
@@ -333,6 +356,116 @@ pub async fn git_commit(
     })
 }
 
+/// 把 git diff 原始字节解码为前端可渲染文本：元信息行（含 UTF-8 路径）按 UTF-8，
+/// hunk 内正文按文件原始编码（GBK/UTF-8 由 fsdoc 的 chardetng 探测链决定）。
+/// 状态机保证 hunk 内以 `+++`/`---` 开头的内容行不会被误判成元信息。
+fn decode_diff_bytes(raw: &[u8], enc: &'static Encoding) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_hunk = false;
+    for seg in raw.split_inclusive(|&b| b == b'\n') {
+        let trimmed = seg
+            .strip_suffix(b"\n")
+            .and_then(|s| s.strip_suffix(b"\r"))
+            .unwrap_or_else(|| seg.strip_suffix(b"\n").unwrap_or(seg));
+        if trimmed.starts_with(b"diff --git")
+            || trimmed.starts_with(b"index ")
+            || trimmed.starts_with(b"new file")
+            || trimmed.starts_with(b"deleted file")
+            || trimmed.starts_with(b"rename ")
+            || trimmed.starts_with(b"similarity ")
+            || trimmed.starts_with(b"dissimilarity ")
+            || trimmed.starts_with(b"old mode")
+            || trimmed.starts_with(b"new mode")
+            || trimmed.starts_with(b"Binary files")
+        {
+            in_hunk = false;
+            out.push_str(&String::from_utf8_lossy(seg));
+        } else if trimmed.starts_with(b"@@") {
+            in_hunk = true;
+            out.push_str(&String::from_utf8_lossy(seg));
+        } else if in_hunk {
+            // 正文：文件原始字节，绝不再走 lossy
+            out.push_str(&enc.decode(seg).0);
+        } else {
+            // --- a/… / +++ b/… 头行：路径由 git 以 UTF-8 输出
+            out.push_str(&String::from_utf8_lossy(seg));
+        }
+    }
+    out
+}
+
+/// 取 diff 的「新侧」原始字节用于编码探测：工作区视角读磁盘文件，暂存视角读 index blob；
+/// 文件已删除时回退 HEAD blob，都取不到则空（调用方按 UTF-8 处理）。
+fn diff_target_bytes(app: &AppHandle, root: &Path, path: &str, staged: bool) -> Vec<u8> {
+    let disk = if staged {
+        exec_bytes(app, root, &["show", &format!(":{path}")], None).ok()
+    } else {
+        fs::read(root.join(path)).ok()
+    };
+    if let Some(bytes) = disk {
+        if !bytes.is_empty() {
+            return bytes;
+        }
+    }
+    exec_bytes(app, root, &["show", &format!("HEAD:{path}")], None).unwrap_or_default()
+}
+
+/// 单文件统一 diff：`--cached` = 暂存区视角，否则工作区视角。
+/// 未跟踪文件 git diff 为空，由前端按文件内容合成新增行（那条链路已用 read_file 的编码探测）。
+#[tauri::command(async)]
+pub async fn git_diff_file(
+    app: AppHandle,
+    root: String,
+    path: String,
+    staged: bool,
+) -> Result<String, GitError> {
+    let paths = validate_paths(Path::new(&root), &[path])?;
+    let mut args: Vec<&str> = vec!["diff", "--no-ext-diff", "--no-color"];
+    if staged {
+        args.push("--cached");
+    }
+    args.push("--");
+    args.push(paths[0].as_str());
+    let raw = exec_bytes(&app, Path::new(&root), &args, None)?;
+    let hint = diff_target_bytes(&app, Path::new(&root), &paths[0], staged);
+    let enc = if hint.is_empty() {
+        encoding_rs::UTF_8
+    } else {
+        crate::commands::fsdoc::detect_encoding(&hint)
+    };
+    Ok(decode_diff_bytes(&raw, enc))
+}
+
+/// 提交身份探测：git config --get 未配置时退出码为 1 且 stderr 为空 → 视作 None（非错误）。
+#[tauri::command(async)]
+pub async fn git_identity(app: AppHandle, root: String) -> Result<GitIdentity, GitError> {
+    let read = |key: &str| -> Result<Option<String>, GitError> {
+        match exec(&app, Path::new(&root), &["config", "--get", key], None) {
+            Ok(v) => {
+                let v = v.trim().to_string();
+                Ok(if v.is_empty() { None } else { Some(v) })
+            }
+            Err(e) if e.exit_code == Some(1) && e.stderr.is_empty() => Ok(None),
+            Err(e) => Err(e),
+        }
+    };
+    Ok(GitIdentity {
+        name: read("user.name")?,
+        email: read("user.email")?,
+    })
+}
+
+/// 中止进行中的合并（G1 冲突横幅按钮，二次确认由前端负责）。
+#[tauri::command(async)]
+pub async fn git_abort_merge(app: AppHandle, root: String) -> Result<GitMutation, GitError> {
+    exec(&app, Path::new(&root), &["merge", "--abort"], None)?;
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        mutating: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,5 +488,26 @@ mod tests {
         let good = vec!["src/main.tex".to_string(), "images/图 1.png".to_string()];
         assert_eq!(validate_paths(&root, &good).unwrap(), good);
         assert!(validate_paths(&root, &[]).is_err());
+    }
+
+    #[test]
+    fn decodes_gbk_diff_body_by_detected_encoding() {
+        let gbk = encoding_rs::GBK;
+        let (body, _, _) = gbk.encode("中文行 & 公式 $x^2$");
+        let mut raw = b"diff --git a/main.tex b/main.tex\n--- a/main.tex\n+++ b/main.tex\n@@ -1 +1 @@\n-".to_vec();
+        raw.extend_from_slice(&body);
+        raw.push(b'\n');
+        let text = decode_diff_bytes(&raw, gbk);
+        assert!(text.contains("中文行 & 公式 $x^2$"), "GBK 正文按探测编码解码：{text}");
+        assert!(text.contains("+++ b/main.tex"), "元信息行保持 UTF-8");
+    }
+
+    #[test]
+    fn decodes_utf8_diff_and_keeps_plus_prefix_body() {
+        let mut raw = b"--- a/x.tex\n+++ b/x.tex\n@@ -1 +1 @@\n+++ ".to_vec();
+        raw.extend_from_slice("这是新增的加号行".as_bytes());
+        raw.push(b'\n');
+        let text = decode_diff_bytes(&raw, encoding_rs::UTF_8);
+        assert!(text.contains("+++ 这是新增的加号行"), "hunk 内 +++ 开头的内容不被当元信息：{text}");
     }
 }

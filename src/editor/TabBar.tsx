@@ -152,13 +152,16 @@ export function TabBar({ onFind }: TabBarProps) {
                 : b.kind === "figure" ? "image"
                   : b.kind === "diagram" ? "draw"
                     : b.kind === "settings" ? "sliders"
-                      : "tex";
+                      : b.kind === "diff" ? "branch"
+                        : "tex";
           const title =
             b.kind === "diagram"
               ? "绘图工作台（TikZ）"
-              : b.kind === "settings"
-                ? "偏好设置（可在设置页头切回弹窗）"
-                : b.path;
+                : b.kind === "settings"
+                  ? "偏好设置（可在设置页头切回弹窗）"
+                  : b.kind === "diff"
+                    ? `差异审阅：${b.diff?.path ?? ""}（${b.diff?.staged ? "已暂存" : "未暂存"}）`
+                    : b.path;
           const cls = [
             "tab",
             active ? "active" : "",

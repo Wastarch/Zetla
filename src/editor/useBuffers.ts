@@ -11,6 +11,7 @@ import { sameTextIgnoringEol } from "./externalReload";
 import { reorderByDrop } from "./bufferOrder";
 import type { SettingsPane } from "@/core/store";
 import type { FileDoc } from "@/types";
+import type { DiffPayload } from "@/types/diff";
 
 /** 正在写盘的缓冲路径（防止手动保存与自动保存并发互踩） */
 const savingPaths = new Set<string>();
@@ -55,10 +56,12 @@ function scheduleLivePreview(path: string): void {
 
 /** 偏好设置伪 buffer 路径（单例；设置页可「作为标签页显示」常驻编辑区） */
 export const SETTINGS_BUFFER_PATH = "settings://preferences";
+/** Diff 审阅伪 buffer 路径（单例；点击别的变更文件复用同一标签并替换载荷） */
+export const DIFF_BUFFER_PATH = "diff://view";
 
 /** 缓冲类型：`text`=普通文本文档（LaTeX 等，可编辑/可保存）；`image`/`pdf`=只读查看器，不持有文本；
- *  `figure`/`diagram`/`settings`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
-export type BufferKind = "text" | "image" | "pdf" | "figure" | "diagram" | "settings";
+ *  `figure`/`diagram`/`settings`/`diff`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
+export type BufferKind = "text" | "image" | "pdf" | "figure" | "diagram" | "settings" | "diff";
 
 /** 一个打开的文档（标签页） */
 export interface EditorBuffer {
@@ -80,6 +83,8 @@ export interface EditorBuffer {
   kind: BufferKind;
   /** 仅 settings 伪 buffer 使用：该 Tab 停留的设置页签（与弹窗位置互不干扰） */
   pane?: SettingsPane;
+  /** 仅 diff 伪 buffer 使用：当前展示的文件差异载荷 */
+  diff?: DiffPayload;
 }
 
 /** 轻量反馈（toast） */
@@ -136,6 +141,8 @@ export interface BuffersState {
   openFigure: () => void;
   /** 打开绘图工作台 Tab（单例伪 buffer `diagram://editor`；永不脏、不落盘）；M2·F1-1 */
   openDiagram: () => void;
+  /** 打开/刷新差异 Tab（单例伪 buffer `diff://view`；永不脏、不落盘） */
+  openDiff: (payload: DiffPayload) => void;
   /** 打开偏好设置 Tab（单例伪 buffer `settings://preferences`；永不脏、不落盘）。
    *  可指定进入的页签；已存在则仅激活（并更新停留页签）。 */
   openSettingsTab: (pane?: SettingsPane) => void;
@@ -285,6 +292,32 @@ export const useBuffersStore = create<BuffersState>((set, get) => ({
       kind: "diagram",
     };
     set((s) => ({ buffers: [...s.buffers, buf], activePath: path }));
+  },
+
+  // 差异 Tab：单例；再次打开别的文件只替换载荷并激活（不新建标签）。
+  openDiff: (payload) => {
+    const existing = get().buffers.find((b) => b.kind === "diff");
+    if (existing) {
+      set((s) => ({
+        activePath: existing.path,
+        buffers: s.buffers.map((b) =>
+          b.kind === "diff" ? { ...b, diff: payload } : b,
+        ),
+      }));
+      return;
+    }
+    const buf: EditorBuffer = {
+      path: DIFF_BUFFER_PATH,
+      name: "差异审阅",
+      content: "",
+      savedContent: "",
+      encoding: "utf-8",
+      eol: "lf",
+      mounted: false,
+      kind: "diff",
+      diff: payload,
+    };
+    set((s) => ({ buffers: [...s.buffers, buf], activePath: buf.path }));
   },
 
   // 偏好设置 Tab：与 openDiagram 同构的单例伪 buffer。

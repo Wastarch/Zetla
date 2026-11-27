@@ -185,6 +185,10 @@ pub fn run() {
             commands::git::git_unstage,
             commands::git::git_discard,
             commands::git::git_commit,
+            // G1：单文件 diff / 提交身份探测 / 中止合并
+            commands::git::git_diff_file,
+            commands::git::git_identity,
+            commands::git::git_abort_merge,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

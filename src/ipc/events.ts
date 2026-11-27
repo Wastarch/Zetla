@@ -41,6 +41,8 @@ export const BusEvents = {
   moduleEnabled: "module:enabled",
   moduleDisabled: "module:disabled",
   editorGotoLine: "editor:goto-line",
+  /** Git 改盘/暂存动作完成（payload = GitMutatedPayload，见 types/git.ts） */
+  gitMutated: "git:mutated",
 } as const;
 
 /**

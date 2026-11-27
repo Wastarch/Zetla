@@ -59,6 +59,20 @@ export interface GitBranchInfo {
   behind: number;
 }
 
+/** 提交身份探测（git config --get user.name / user.email） */
+export interface GitIdentity {
+  name: string | null;
+  email: string | null;
+}
+
+/** git:mutated 总线负载（改盘时前端走 externalReload / 项目树刷新） */
+export interface GitMutatedPayload {
+  root: string;
+  action: "stage" | "unstage" | "discard" | "commit" | "resolve" | "abort";
+  mutating: boolean;
+  paths: string[];
+}
+
 /** 前端消费的完整状态快照 */
 export interface GitStatusSnapshot extends GitBranchInfo {
   root: string;

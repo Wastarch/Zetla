@@ -8,6 +8,7 @@ import type {
   BuildArtifact,
   FileDoc,
   GitDetect,
+  GitIdentity,
   GitMutation,
   GitStatusRaw,
   ImportImageResult,
@@ -432,6 +433,13 @@ export const gitApi = {
     call<GitMutation>("git_discard", { root, paths, untracked }),
   commit: (root: string, message: string, amend: boolean) =>
     call<GitMutation>("git_commit", { root, message, amend }),
+  /** 单文件统一 diff；staged=true 看暂存区 */
+  diffFile: (root: string, path: string, staged: boolean) =>
+    call<string>("git_diff_file", { root, path, staged }),
+  /** user.name / user.email 探测（未配置返回 null，不抛错） */
+  identity: (root: string) => call<GitIdentity>("git_identity", { root }),
+  /** 中止合并（冲突横幅） */
+  abortMerge: (root: string) => call<GitMutation>("git_abort_merge", { root }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────
