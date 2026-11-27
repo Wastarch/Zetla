@@ -1,0 +1,79 @@
+/* N6.1a · kit：ActivityRail 竖排图标活动栏。
+   输出 .activity / .activity-btn / .activity-gap 既有类名；
+   zetla 下所有光影令牌为 none、控制高度为 32px、圆角为 5px，视觉与 N5 基线一致。
+   软材质主题只写令牌即可把按钮变凸起、选中变内凹，无需改组件。 */
+
+.activity {
+  flex: none;
+  width: 44px; /* 布局常量，与 App.tsx ACTIVITY_W 同步；不归主题 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 0 8px;
+  background: var(--bg);
+  border-right: 1px solid var(--edge-panel);
+}
+
+.activity-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  margin-bottom: 2px;
+}
+
+.activity-btn {
+  position: relative;
+  width: var(--control-height);
+  height: var(--control-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--txt-3);
+  cursor: pointer;
+  box-shadow: var(--shadow-raised);
+  transition: color 0.14s, background 0.14s, box-shadow 0.14s;
+}
+
+/* .ic 基准 15px，活动栏统一放大一档 */
+.activity-btn .ic {
+  width: 17px;
+  height: 17px;
+}
+
+.activity-btn:hover {
+  color: var(--txt);
+  background: var(--bg-3);
+}
+
+.activity-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-inset);
+}
+
+/* 选中态：贴活动栏左缘的竖条 */
+.activity-btn.active::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+}
+
+.activity-btn:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+.activity-gap {
+  flex: 1 1 auto;
+}

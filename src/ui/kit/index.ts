@@ -4,3 +4,8 @@ export { DialogShell, type DialogShellProps } from "./DialogShell";
 export { Panel, type PanelProps } from "./Panel";
 export { MenuItem, type MenuItemProps } from "./MenuItem";
 export { TreeRow, type TreeRowProps } from "./TreeRow";
+export {
+  ActivityRail,
+  type ActivityRailProps,
+  type ActivityRailItem,
+} from "./ActivityRail";

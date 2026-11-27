@@ -2533,66 +2533,7 @@ html[data-platform="darwin"] .darwin-title {
   padding: 2px 0;
 }
 
-/* ── 活动栏（M1-5a · 类 VSCode：左侧竖排图标，切换侧栏视图） ── */
-.activity {
-  flex: none;
-  width: 44px; /* 与 App.tsx 的 ACTIVITY_W 保持一致 */
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 0 8px;
-  background: var(--bg);
-  border-right: 1px solid var(--line);
-}
-
-.activity-btn {
-  position: relative;
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--txt-3);
-  cursor: pointer;
-  transition: color 0.14s, background 0.14s;
-}
-
-/* .ic 基准 15px，活动栏图标放大一档 */
-.activity-btn .ic {
-  width: 17px;
-  height: 17px;
-}
-
-.activity-btn:hover {
-  color: var(--txt);
-  background: var(--bg-3);
-}
-
-.activity-btn.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-/* 选中态：贴活动栏左缘的竖条 */
-.activity-btn.active::before {
-  content: '';
-  position: absolute;
-  left: -6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 2px;
-  height: 16px;
-  border-radius: 0 2px 2px 0;
-  background: var(--accent);
-}
-
-.activity-gap {
-  flex: 1 1 auto;
-}
+/* ── 活动栏样式已迁至 src/ui/kit/activityRail.css（N6.1a） ── */
 
 /* ── 侧栏（M0-6 · 来自设计稿 sidebar） ──── */
 .sidebar {
