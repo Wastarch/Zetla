@@ -464,20 +464,44 @@ impl Default for LayoutConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GeneralConfig {
     pub restore_last_project: bool,
     pub remember_window: bool,
     pub restore_layout: bool,
-    /// M1-2b：主题（"light" / "dark" / "auto"=跟随系统；缺省与非法值均按 light）
+    /// M1-2b：亮暗模式（"light" / "dark" / "auto"=跟随系统；缺省与非法值均按 light）
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// N1：风格主题 ID（data-theme 的值）。Rust 不维护风格白名单——
+    /// 新增/导入主题只改前端注册表与主题包，不需要改 Rust 或发版。
+    #[serde(default = "default_style_theme")]
+    pub style_theme: String,
 }
 
 /// 主题缺省值（旧配置无 theme 字段时走亮色）
 fn default_theme() -> String {
     "light".to_string()
+}
+
+/// N1：默认风格主题（旧配置无 styleTheme 字段时补此值）
+pub const DEFAULT_STYLE_THEME: &str = "zetla";
+fn default_style_theme() -> String {
+    DEFAULT_STYLE_THEME.to_string()
+}
+
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        // theme 保持原有派生的空串（normalize 会补 light）；styleTheme 必须有值，
+        // 否则 write→read 经 normalize 后与内存对象不等（写盘读回往返测试）
+        Self {
+            restore_last_project: false,
+            remember_window: false,
+            restore_layout: false,
+            theme: String::new(),
+            style_theme: default_style_theme(),
+        }
+    }
 }
 
 /// M0-15a：Zetla 代装的 TeX（检测优先用、编译时注入子进程 PATH）
@@ -1140,10 +1164,23 @@ pub fn normalize(mut cfg: AppConfig) -> AppConfig {
     if !PDF_ZOOMS.contains(&cfg.pdf.default_zoom.as_str()) {
         cfg.pdf.default_zoom = "fit-width".to_string();
     }
-    // M1-2b：主题白名单（"auto"=跟随系统；非法值回退 light，避免前端 data-theme 落空）
+    // M1-2b：亮暗模式白名单（"auto"=跟随系统；非法值回退 light，避免前端 data-mode 落空）
     if !THEMES.contains(&cfg.general.theme.as_str()) {
         cfg.general.theme = "light".to_string();
     }
+    // N1：风格 ID 只做格式校验，不做白名单——合法性由前端 ThemeRegistry 判定，
+    // 这样导入第三方主题无需改 Rust。id 正则：^[a-z0-9][a-z0-9-]{1,31}$
+    let sid = cfg.general.style_theme.trim();
+    let valid_style_id = sid.len() >= 2
+        && sid.len() <= 32
+        && sid.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && b == b'-')
+        });
+    cfg.general.style_theme = if valid_style_id {
+        sid.to_string()
+    } else {
+        DEFAULT_STYLE_THEME.to_string()
+    };
     // M0-13c：会话标签页归一化（去空白/去重/截断；active_file 必须在列表内）
     cfg.session = normalize_session(cfg.session);
     // M1-10：公式配置归一化（收藏去重/截断；自定义校验/去重/截断）
@@ -1579,6 +1616,41 @@ mod tests {
         let mut bad = AppConfig::default();
         bad.general.theme = "blue".to_string();
         assert_eq!(normalize(bad).general.theme, "light");
+    }
+
+    #[test]
+    fn style_theme_default_validate_and_no_whitelist() {
+        // N1：旧配置缺 styleTheme → zetla；camelCase 往返；非法/空 id 回退；
+        // THEMES 只管亮暗模式，不含风格 ID（新增主题不改 Rust）
+        let raw = json!({
+            "schemaVersion": 1,
+            "editor": { "fontFamily": "IBM Plex Mono", "fontSize": 13, "lineWrapping": true, "mouseWheelZoom": true },
+            "autosave": { "enabled": true, "intervalSeconds": 30, "pauseWhileCompiling": true },
+            "build": { "saveBeforeCompile": true },
+            "pdf": { "defaultZoom": "fit-width" },
+            "general": { "restoreLastProject": true }
+        });
+        let parsed: AppConfig = serde_json::from_value(raw).unwrap();
+        assert_eq!(parsed.general.style_theme, DEFAULT_STYLE_THEME);
+
+        let mut cfg = AppConfig::default();
+        cfg.general.style_theme = "editorial".to_string();
+        let text = serde_json::to_string(&cfg).unwrap();
+        assert!(text.contains("\"styleTheme\":\"editorial\""));
+        assert_eq!(
+            serde_json::from_str::<AppConfig>(&text).unwrap().general.style_theme,
+            "editorial"
+        );
+        // 合法自定义 id 不被 Rust 白名单拒绝
+        assert_eq!(normalize(cfg).general.style_theme, "editorial");
+        let long_id = "x".repeat(33);
+        for bad in ["", " ", "Z", "a", "bad_id", "-lead", "../x", long_id.as_str()] {
+            let mut b = AppConfig::default();
+            b.general.style_theme = bad.to_string();
+            assert_eq!(normalize(b).general.style_theme, DEFAULT_STYLE_THEME);
+        }
+        assert!(!THEMES.contains(&"zetla"));
+        assert!(!THEMES.contains(&"editorial"));
     }
 
     #[test]

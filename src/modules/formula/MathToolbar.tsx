@@ -9,6 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useComposeStore } from "./composeStore";
 import { Chevron } from "@/ui/Chevron";
+import { MenuItem } from "@/ui/kit";
 
 interface DropItem {
   label: string;
@@ -77,19 +78,17 @@ function Drop({ label, items }: { label: string; items: DropItem[] }) {
       {open && (
         <div ref={ref} className="math-drop" style={{ left: pos.x, top: pos.y }} role="menu">
           {items.map((it) => (
-            <button
+            <MenuItem
               key={it.label}
-              type="button"
               role="menuitem"
-              className="mi"
-              onClick={() => {
+              shortcut={it.hint}
+              onSelect={() => {
                 setOpen(false);
                 it.run();
               }}
             >
               <span>{it.label}</span>
-              {it.hint && <span className="sc">{it.hint}</span>}
-            </button>
+            </MenuItem>
           ))}
         </div>
       )}

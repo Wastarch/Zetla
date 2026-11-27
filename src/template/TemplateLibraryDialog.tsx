@@ -7,6 +7,7 @@ import { templateApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import { notify, useProjectStore } from "@/project/useProject";
 import type { TemplateManifest, TemplateMeta } from "@/types";
+import { Button, DialogShell } from "@/ui/kit";
 
 /** 分类展示名（内置模板 manifest 的 category → 中文标签） */
 const CAT_LABELS: Record<string, string> = {
@@ -243,19 +244,18 @@ export function TemplateLibraryDialog() {
   );
 
   return (
-    <div
-      className="modal-layer"
-      onMouseDown={(e) => {
+    <DialogShell
+      className="modal tl-modal"
+      headClassName="modal-head"
+      bodyClassName="modal-body tl-body"
+      footerClassName="modal-foot"
+      label="模板库"
+      onBackdropDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
-    >
-      <div
-        className="modal tl-modal"
-        role="dialog"
-        aria-label="模板库"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <Icon name="book" size={18} style={{ color: "var(--accent)" }} />
           <div>
             <h2>模板库</h2>
@@ -263,12 +263,44 @@ export function TemplateLibraryDialog() {
               内置 {builtin.length} · 用户 {user.length}
             </div>
           </div>
-          <button type="button" className="ibtn x" title="关闭" onClick={close}>
+          <Button variant="icon" className="x" type="button" title="关闭" onClick={close}>
             <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body tl-body">
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <div style={{ display: "flex", gap: 8 }}>
+            <Button
+              variant="default"
+              type="button"
+              disabled={busy}
+              onClick={() => void doImport()}
+              title="从 .zip 模板包导入（需包含 manifest.json）"
+            >
+              导入 zip…
+            </Button>
+          </div>
+          <div style={{ marginLeft: "auto", display: "flex", gap: 9 }}>
+            <Button variant="default" type="button" onClick={close}>
+              关闭
+            </Button>
+            <Button
+              variant="primary"
+              type="button"
+              disabled={!selected || busy}
+              onClick={() => {
+                const id = selected;
+                close();
+                openWizard(undefined, id);
+              }}
+            >
+              用此模板新建
+            </Button>
+          </div>
+        </>
+      }
+    >
           {/* 左：分类导航 */}
             <aside className="tl-cats">
                 <div className="tl-cat-group">
@@ -370,14 +402,14 @@ export function TemplateLibraryDialog() {
 
                       {selectedMeta.isUser && (
                         <div className="tl-danger-row">
-                          <button
+                          <Button
+                            variant="danger"
                             type="button"
-                            className="btn danger"
                             disabled={busy}
                             onClick={() => void doDelete()}
                           >
                             删除模板
-                          </button>
+                          </Button>
                         </div>
                       )}
                     </>
@@ -387,40 +419,7 @@ export function TemplateLibraryDialog() {
               </div>
             </div>
           </div>
-        </div>
-
-        <div className="modal-foot">
-          <div style={{ display: "flex", gap: 8 }}>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() => void doImport()}
-              title="从 .zip 模板包导入（需包含 manifest.json）"
-            >
-              导入 zip…
-            </button>
-          </div>
-          <div style={{ marginLeft: "auto", display: "flex", gap: 9 }}>
-            <button type="button" className="btn" onClick={close}>
-              关闭
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              disabled={!selected || busy}
-              onClick={() => {
-                const id = selected;
-                close();
-                openWizard(undefined, id);
-              }}
-            >
-              用此模板新建
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </DialogShell>
   );
 }
 

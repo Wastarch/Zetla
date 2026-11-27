@@ -14,6 +14,7 @@
     "package:inno": "node scripts/package-inno.mjs",
     "release:manifest": "node scripts/update-manifest.mjs",
     "release:sha": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sha256.ps1",
+    "check:tokens": "node scripts/check-theme-tokens.mjs",
     "postinstall": "patch-package"
   },
   "dependencies": {

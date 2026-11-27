@@ -4,7 +4,8 @@
 //   - 再点当前视图图标：折叠侧栏（图标保留高亮记忆，展开时回到原视图）
 //   - 底部「收起/展开侧栏」按钮：纯显隐切换
 // M1-8：内置 4 项之后追加「模块自带视图」（LatexModule.view，如表格）；模块停用即消失。
-import { Icon } from "@/ui/Icon";
+// N6.1a：渲染改用 kit ActivityRail；所有图标来源归一为 ActivityRailItem[]。
+import { ActivityRail, type ActivityRailItem } from "@/ui/kit";
 import { useAppStore, type SidebarView } from "@/core/store";
 import { useModuleViews } from "@/modules/useModuleList";
 
@@ -45,37 +46,29 @@ export function ActivityBar() {
     })),
   ];
 
-  return (
-    <nav className="activity" aria-label="侧栏视图">
-      {items.map((it) => {
-        const active = visible && view === it.view;
-        const hint = it.hint ? `（${it.hint}）` : "";
-        return (
-          <button
-            key={it.view}
-            type="button"
-            className={active ? "activity-btn active" : "activity-btn"}
-            title={`${it.label}${hint}${active ? " · 点击折叠" : ""}`}
-            aria-pressed={active}
-            onClick={() => select(it.view)}
-          >
-            <Icon name={it.icon} size={18} />
-          </button>
-        );
-      })}
+  const railItems: ActivityRailItem[] = items.map((it) => {
+    const active = visible && view === it.view;
+    const hint = it.hint ? `（${it.hint}）` : "";
+    return {
+      id: it.view,
+      icon: it.icon,
+      label: it.label,
+      hint: it.hint || undefined,
+      title: `${it.label}${hint}${active ? " · 点击折叠" : ""}`,
+      active,
+      onSelect: () => select(it.view),
+    };
+  });
 
-      <div className="activity-gap" />
+  const footerItem: ActivityRailItem = {
+    id: "__sidebar-toggle",
+    icon: "panel-left",
+    label: visible ? "折叠侧栏" : "展开侧栏",
+    active: undefined,
+    onSelect: toggle,
+  };
 
-      <button
-        type="button"
-        className="activity-btn"
-        title={visible ? "折叠侧栏" : "展开侧栏"}
-        onClick={toggle}
-      >
-        <Icon name="panel-left" size={17} />
-      </button>
-    </nav>
-  );
+  return <ActivityRail items={railItems} footerItem={footerItem} />;
 }
 
 export default ActivityBar;

@@ -25,6 +25,8 @@ pub mod snippets;
 pub mod synctex;
 pub mod template;
 pub mod terminal;
+// N4 · 主题包导入通道（用户主题包静态校验 + zip slip 防护）
+pub mod theme;
 pub mod tikz_export;
 // M2 · 绘图模块：项目内 TikZ 来源扫描（v1：.tikz / .tex / .ltx）
 pub mod tikz_source;

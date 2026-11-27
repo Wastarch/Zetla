@@ -11,6 +11,7 @@ import { Icon } from "@/ui/Icon";
 import { DEFAULT_AUX_EXTENSIONS } from "@/types";
 import type { BuildArtifact } from "@/types/project";
 import { OUTLINE_HEAD_H, clampBuildFilesHeight } from "./outlineLayout";
+import { TreeRow } from "@/ui/kit";
 import {
   artifactKind,
   formatArtifactSize,
@@ -173,7 +174,7 @@ export function BuildFilesPanel() {
               {items.map((a) => {
                 const kind = artifactKind(a.name);
                 return (
-                  <div
+                  <TreeRow
                     key={a.path}
                     className={`outline-item build-artifact ba-${kind}`}
                     title={`${a.path}\n${formatArtifactSize(a.size)} · ${formatArtifactTime(a.modified)}`}
@@ -184,7 +185,7 @@ export function BuildFilesPanel() {
                     <span className="outline-file">
                       {formatArtifactSize(a.size)} · {formatArtifactTime(a.modified)}
                     </span>
-                  </div>
+                  </TreeRow>
                 );
               })}
             </div>

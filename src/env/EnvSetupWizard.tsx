@@ -12,6 +12,7 @@ import { runEnvCheck } from "@/env/useEnvCheck";
 import { notify } from "@/project/useProject";
 import { startCompile } from "@/compile/useCompile";
 import type { TexInstallProgress, TexInstallResult } from "@/types";
+import { Button, DialogShell } from "@/ui/kit";
 
 type Step = 1 | 2 | 3 | 4;
 
@@ -262,35 +263,37 @@ export function EnvSetupWizard() {
   const closeDisabled = installing || cancelling;
 
   return (
-    <div
-      className="modal-layer"
-      role="dialog"
-      aria-label="安装 TeX 环境"
-      onClick={(e) => {
+    <DialogShell
+      className="modal env-setup"
+      headClassName="modal-head"
+      bodyClassName="modal-body"
+      footerClassName="modal-foot"
+      label="安装 TeX 环境"
+      onBackdropClick={(e) => {
         // 只响应直接落在遮罩上的完整点击：onMouseDown 会在「按下」瞬间触发，
         // 从弹窗内按下、拖到背景释放也会误触，故改为 onClick 且校验 target。
         if (e.target === e.currentTarget) requestClose();
       }}
-    >
-      <div className="modal env-setup">
-        <div className="modal-head">
+      head={
+        <>
           <Icon name="tex" size={18} style={{ color: "var(--accent)" }} />
           <div>
             <h2>安装 TeX 环境</h2>
             <div className="sub">TeX Setup</div>
           </div>
-          <button
+          <Button
             type="button"
-            className="ibtn x"
+            variant="icon"
+            className="x"
             title={closeDisabled ? "安装进行中，如需中止请点击下方「取消安装」" : "关闭"}
             disabled={closeDisabled}
             onClick={requestClose}
           >
             <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body">
+          </Button>
+        </>
+      }
+    >
           <div className="setup-steps" aria-label="安装步骤">
             {STEPS.map((s) => (
               <div
@@ -405,10 +408,10 @@ export function EnvSetupWizard() {
                   placeholder={`${defaultInstallDir}（留空使用默认）`}
                   onChange={(e) => setInstallDir(e.target.value)}
                 />
-                <button type="button" className="btn" onClick={() => void pickInstallDir()}>
+                <Button type="button" variant="default" onClick={() => void pickInstallDir()}>
                   <Icon name="folder" size={13} />
                   选择…
-                </button>
+                </Button>
               </div>
               <div className="setup-help">
                 留空安装到 <code>{defaultInstallDir}</code>；
@@ -454,14 +457,15 @@ export function EnvSetupWizard() {
                 <span className="setup-progress-src-label">当前源</span>
                 <code title={mirror ?? undefined}>{mirror ?? "正在测速…"}</code>
                 {progress?.stage === "download" && (
-                  <button
+                  <Button
                     type="button"
-                    className="btn setup-src-switch"
+                    variant="default"
+                    className="setup-src-switch"
                     onClick={() => void switchMirror()}
                   >
                     <Icon name="sync" size={12} />
                     换一个源
-                  </button>
+                  </Button>
                 )}
               </div>
               <div className="setup-note">
@@ -514,9 +518,8 @@ export function EnvSetupWizard() {
               )}
             </div>
           )}
-        </div>
-
-        <div className="modal-foot">
+      footer={
+        <>
           <div className="setup-foot-hint">
             {step === 2 && "按平台选择安装器 · 不改系统 PATH"}
             {step === 3 && "可随时取消，取消后会清理本次新建的目录"}
@@ -526,94 +529,94 @@ export function EnvSetupWizard() {
           <div className="env-foot-actions">
             {step === 1 && (
               <>
-                <button type="button" className="btn" onClick={() => void recheck()} disabled={checking}>
+                <Button type="button" variant="default" onClick={() => void recheck()} disabled={checking}>
                   <Icon name="refresh" size={13} />
                   重新检测
-                </button>
+                </Button>
                 {!found ? (
-                  <button type="button" className="btn primary" onClick={() => setStep(2)}>
+                  <Button type="button" variant="primary" onClick={() => setStep(2)}>
                     下一步
                     <Icon name="chev" size={13} />
-                  </button>
+                  </Button>
                 ) : (
-                  <button type="button" className="btn primary" onClick={requestClose}>
+                  <Button type="button" variant="primary" onClick={requestClose}>
                     完成
-                  </button>
+                  </Button>
                 )}
               </>
             )}
 
             {step === 2 && (
               <>
-                <button type="button" className="btn" onClick={() => setStep(1)}>
+                <Button type="button" variant="default" onClick={() => setStep(1)}>
                   <Icon name="chev" size={13} style={{ transform: "rotate(180deg)" }} />
                   上一步
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="btn"
+                  variant="default"
                   disabled={adopting}
                   onClick={() => void adoptExisting()}
                 >
                   <Icon name="folder" size={13} />
                   {adopting ? "正在校验…" : "使用已有安装…"}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="btn primary"
+                  variant="primary"
                   onClick={() => void startInstall()}
                 >
                   <Icon name="sync" size={13} />
                   开始安装
-                </button>
+                </Button>
               </>
             )}
 
             {step === 3 && (
-              <button
+              <Button
                 type="button"
-                className="btn"
+                variant="default"
                 disabled={cancelling}
                 onClick={() => void cancelInstall()}
               >
                 <Icon name="stop" size={13} />
                 {cancelling ? "正在取消…" : "取消安装"}
-              </button>
+              </Button>
             )}
 
             {step === 4 && (
               <>
                 {result?.ok && project && (
-                  <button type="button" className="btn" onClick={closeAndCompile}>
+                  <Button type="button" variant="default" onClick={closeAndCompile}>
                     <Icon name="play" size={13} />
                     编译当前项目
-                  </button>
+                  </Button>
                 )}
                 {!result?.ok && !result?.cancelled && (
-                  <button type="button" className="btn" onClick={backToGuide}>
+                  <Button type="button" variant="default" onClick={backToGuide}>
                     手动安装
-                  </button>
+                  </Button>
                 )}
                 {!result?.ok && (
-                  <button type="button" className="btn" onClick={() => setStep(2)}>
+                  <Button type="button" variant="default" onClick={() => setStep(2)}>
                     重新选择
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
                   type="button"
-                  className="btn primary"
+                  variant="primary"
                   onClick={() =>
                     result?.ok ? requestClose() : useAppStore.getState().setEnvSetupOpen(false)
                   }
                 >
                   完成
-                </button>
+                </Button>
               </>
             )}
           </div>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    </DialogShell>
   );
 }
 

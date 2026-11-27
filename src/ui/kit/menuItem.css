@@ -1,0 +1,31 @@
+/* N6 · kit：MenuItem 光影层。
+   菜单槽默认内凹、悬停/选中转凸起；zetla 下两类令牌均为 none，
+   既有 .mi 颜色/快捷键/禁用规则保持不变。 */
+.mi {
+  box-shadow: var(--shadow-inset);
+}
+
+.mi:hover,
+.mi.on {
+  box-shadow: var(--shadow-raised);
+}
+
+.mi:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+/* N7 · 微交互：只动 transform/opacity，禁用项不缩放。 */
+button.mi {
+  transition: transform var(--motion-micro) var(--motion-ease),
+    box-shadow var(--motion-micro) var(--motion-ease),
+    opacity var(--motion-micro) var(--motion-ease);
+}
+
+button.mi:active {
+  transform: scale(var(--motion-scale-press));
+}
+
+button.mi[disabled],
+button.mi.off {
+  transform: none;
+}

@@ -1,0 +1,146 @@
+/* ============================================================
+   neumorph · 新拟态 软陶（N6.1 第二套内置风格主题包）
+   真源：docs/dev/规范化设计改造/ui/新拟态完整主题.html
+   映射：light = 浅灰软陶（clay-light），dark = 深色软陶（clay-dark）；
+   设计稿淡紫变体（lavender）不进双模式主题包，仅留在设计稿评审。
+   规则：只写令牌值；选择器仅 [data-theme='neumorph']（+ 纸张 data-mode 例外）；
+   软材质 = 描边 transparent + 成对光影接管；--dg-* 画布令牌不参与。
+   ============================================================ */
+
+[data-theme='neumorph'] {
+  /* 形状与密度：层级保持 compact(28) < default(36) < panel-head(44)，row(26) ≤ compact */
+  --font-ui: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Consolas, 'Liberation Mono', monospace;
+  --font-serif: 'Source Serif 4', Georgia, serif;
+  --font-heading: var(--font-sans);
+  --font-body: var(--font-sans);
+  --radius-sm: 10px;
+  --radius-md: 18px;
+  --radius-lg: 26px;
+  --radius-control: 10px;
+  --radius-panel: 18px;
+  --control-h-compact: 28px;
+  --control-h-default: 36px;
+  --row-height: 26px;
+  --panel-head-height: 44px;
+  --control-height: var(--control-h-default);
+  --control-height-sm: var(--control-h-compact);
+
+  /* N7 动效：软陶材质更从容，与 zetla 的入场/微交互时长明显不同 */
+  --motion-duration-instant: 100ms;
+  --motion-duration-quick: 200ms;
+  --motion-duration-base: 320ms;
+  --motion-duration-smooth: 460ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-scale-press: 0.94;
+  --motion-enter-offset: 10px;
+  --motion-enter-scale: 0.96;
+
+  /* 内容表面：纸张不随 Mode 映射反转 */
+  --paper: #fbfaf7;
+  --paper-ink: #22242a;
+
+  /* 颜色选项：亮（浅灰软陶） */
+  --t-bg-light: #e0e5ec;
+  --t-bg-2-light: #e3e7ee;
+  --t-bg-3-light: #e8ecf2;
+  --t-bg-4-light: #eaeef4;
+  --t-line-light: #c3c9d4;
+  --t-line-soft-light: #d5dae3;
+  --t-line-hl-light: rgba(124, 110, 230, 0.06);
+  --t-txt-light: #4a5262;
+  --t-txt-2-light: #5a6273;
+  --t-txt-3-light: #8a93a5;
+  --t-accent-light: #7c6ee6;
+  --t-accent-2-light: #6455d6;
+  --t-accent-soft-light: rgba(124, 110, 230, 0.1);
+  --t-accent-ink-light: #ffffff;
+  --t-ok-light: #4f8f63;
+  --t-warn-light: #b36c38;
+  --t-err-light: #c25f5f;
+  --t-info-light: #3d84b8;
+  --t-sel-light: rgba(124, 110, 230, 0.16);
+  --t-editor-bg-light: #e4e9f0;
+  --t-shadow-light: 10px 10px 24px var(--t-dark-light), -10px -10px 24px var(--t-light-light);
+
+  /* 颜色选项：暗（深色软陶） */
+  --t-bg-dark: #2b2f37;
+  --t-bg-2-dark: #2e323b;
+  --t-bg-3-dark: #333841;
+  --t-bg-4-dark: #383e48;
+  --t-line-dark: #3a404b;
+  --t-line-soft-dark: #333944;
+  --t-line-hl-dark: rgba(157, 140, 245, 0.07);
+  --t-txt-dark: #ccd2de;
+  --t-txt-2-dark: #d4dae4;
+  --t-txt-3-dark: #8b93a3;
+  --t-accent-dark: #9d8cf5;
+  --t-accent-2-dark: #b6a7ff;
+  --t-accent-soft-dark: rgba(157, 140, 245, 0.14);
+  --t-accent-ink-dark: #15171c;
+  --t-ok-dark: #8ecfa0;
+  --t-warn-dark: #e8ac7a;
+  --t-err-dark: #e49191;
+  --t-info-dark: #7cc4e8;
+  --t-sel-dark: rgba(157, 140, 245, 0.2);
+  --t-editor-bg-dark: #262a32;
+  --t-shadow-dark: 10px 10px 24px var(--t-dark-dark), -10px -10px 24px var(--t-light-dark);
+
+  /* N6.0 成对光色：同色系亮侧/暗侧（设计稿 --t-light / --t-dark） */
+  --t-light-light: #ffffff;
+  --t-light-dark: #383d47;
+  --t-dark-light: #b4bac7;
+  --t-dark-dark: #1e2128;
+
+  /* 软材质：描边全部让位给成对光影 */
+  --t-edge-control-light: transparent;
+  --t-edge-control-hover-light: transparent;
+  --t-edge-control-accent-light: transparent;
+  --t-edge-panel-light: transparent;
+  --t-edge-control-dark: transparent;
+  --t-edge-control-hover-dark: transparent;
+  --t-edge-control-accent-dark: transparent;
+  --t-edge-panel-dark: transparent;
+
+  /* N6.0 四类光影：控件 raised-sm / 凹槽 inset-sm / 弹窗 raised-lg / 焦点 accent 环 */
+  --t-shadow-raised-light: 3px 3px 7px var(--t-dark-light), -3px -3px 7px var(--t-light-light);
+  --t-shadow-raised-dark: 3px 3px 7px var(--t-dark-dark), -3px -3px 7px var(--t-light-dark);
+  --t-shadow-inset-light: inset 3px 3px 6px var(--t-dark-light), inset -3px -3px 6px var(--t-light-light);
+  --t-shadow-inset-dark: inset 3px 3px 6px var(--t-dark-dark), inset -3px -3px 6px var(--t-light-dark);
+  --t-shadow-panel-light: 10px 10px 24px var(--t-dark-light), -10px -10px 24px var(--t-light-light);
+  --t-shadow-panel-dark: 10px 10px 24px var(--t-dark-dark), -10px -10px 24px var(--t-light-dark);
+  --t-shadow-focus-light: 0 0 0 2px var(--t-accent-light);
+  --t-shadow-focus-dark: 0 0 0 2px var(--t-accent-dark);
+
+  /* CM6 默认高亮色：12 组（设计稿 7 组 + 其余由文字/强调色延伸），用户自定义配置仍优先 */
+  --t-hl-meta-light: #8a93a5;
+  --t-hl-meta-dark: #8b93a3;
+  --t-hl-comment-light: #9aa2b1;
+  --t-hl-comment-dark: #798293;
+  --t-hl-string-light: #5f9e6e;
+  --t-hl-string-dark: #8ecfa0;
+  --t-hl-keyword-light: #7b6ed6;
+  --t-hl-keyword-dark: #b9a3f0;
+  --t-hl-heading-light: #6455d6;
+  --t-hl-heading-dark: #b6a7ff;
+  --t-hl-operator-light: #c47a4a;
+  --t-hl-operator-dark: #e8ac7a;
+  --t-hl-bracket-light: #6b7280;
+  --t-hl-bracket-dark: #9aa3b5;
+  --t-hl-class-light: #b0649a;
+  --t-hl-class-dark: #e79ac8;
+  --t-hl-strong-light: #4a5262;
+  --t-hl-strong-dark: #ccd2de;
+  --t-hl-emphasis-light: #4a5262;
+  --t-hl-emphasis-dark: #ccd2de;
+  --t-hl-monospace-light: #4a5262;
+  --t-hl-monospace-dark: #ccd2de;
+  --t-hl-invalid-light: #c25f5f;
+  --t-hl-invalid-dark: #e49191;
+}
+
+/* 内容表面例外：暗色纸张（不进内核 Mode 映射） */
+[data-theme='neumorph'][data-mode='dark'] {
+  --paper: #f5f2ec;
+}

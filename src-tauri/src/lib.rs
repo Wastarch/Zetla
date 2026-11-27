@@ -50,6 +50,10 @@ pub fn run() {
             commands::config::load_app_config,
             commands::config::save_app_config,
             commands::config::get_app_config_path,
+            // N4 · 主题包导入通道（用户主题扫描 / 导入 / 移除）
+            commands::theme::list_user_themes,
+            commands::theme::import_theme,
+            commands::theme::remove_theme,
             // 持久层（M0-2）
             commands::fsdoc::read_file,
             commands::fsdoc::write_file,

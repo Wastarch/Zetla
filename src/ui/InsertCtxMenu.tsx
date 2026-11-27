@@ -2,6 +2,7 @@
 // 复用项目树右键菜单的 .ctx/.mi 样式（zetla.css）；自绘原因：WebView 无原生 contextmenu。
 // 口径对齐 project/CtxMenu.tsx：视口夹取 + 点击栏外/Esc/失焦关闭。
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { MenuItem } from "@/ui/kit";
 
 export interface CtxAction {
   label: string;
@@ -71,22 +72,21 @@ export function InsertCtxMenu({
       role="menu"
     >
       {actions.map((a) => (
-        <button
+        <MenuItem
           key={a.label}
-          type="button"
-          role="menuitem"
-          className={a.primary ? `mi primary${a.className ? ` ${a.className}` : ""}` : `mi${a.className ? ` ${a.className}` : ""}`}
+          className={[a.primary ? "primary" : "", a.className].filter(Boolean).join(" ") || undefined}
           style={a.style}
-          disabled={a.disabled}
           title={a.hint}
-          onClick={() => {
+          nativeDisabled={a.disabled}
+          role="menuitem"
+          shortcut={a.sc}
+          onSelect={() => {
             onClose();
             a.onClick();
           }}
         >
           <span>{a.label}</span>
-          {a.sc && <span className="sc">{a.sc}</span>}
-        </button>
+        </MenuItem>
       ))}
     </div>
   );

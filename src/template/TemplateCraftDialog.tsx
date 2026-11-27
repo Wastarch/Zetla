@@ -10,6 +10,7 @@ import { templateApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import { base, notify, useProjectStore } from "@/project/useProject";
 import type { TemplateAnalysis, TemplateVar } from "@/types";
+import { Button, DialogShell } from "@/ui/kit";
 
 /** 与 Rust BOUND_CMDS 一致：这些 key 的变量会自动回填到同名命令 */
 const BOUND_KEYS = ["title", "author", "date"] as const;
@@ -194,30 +195,29 @@ function CraftDialog() {
     step === 1 ? Boolean(name.trim()) && files.size > 0 : step === 2 ? varsValid : true;
 
   return (
-    <div
-      className="modal-layer"
-      onMouseDown={(e) => {
+    <DialogShell
+      className="modal wizard"
+      headClassName="modal-head"
+      bodyClassName="modal-body"
+      footerClassName="modal-foot"
+      label="根据本项目制作模板"
+      onBackdropDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
-    >
-      <div
-        className="modal wizard"
-        role="dialog"
-        aria-label="根据本项目制作模板"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <Icon name="book" size={18} style={{ color: "var(--accent)" }} />
           <div>
             <h2>根据本项目制作模板</h2>
             <div className="sub">{root ? base(root) : ""}</div>
           </div>
-          <button type="button" className="ibtn x" title="关闭" onClick={close}>
+          <Button type="button" variant="icon" className="x" title="关闭" onClick={close}>
             <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body">
+          </Button>
+        </>
+      }
+    >
           <div className="craft-steps">
             {STEP_TITLES.map((t, i) => (
               <span key={t} className={step === i + 1 ? "step on" : "step"}>
@@ -344,19 +344,20 @@ function CraftDialog() {
                     placeholder="默认值"
                     onChange={(e) => setVar(i, { default: e.target.value })}
                   />
-                  <button
+                  <Button
                     type="button"
-                    className="ibtn x"
+                    variant="icon"
+                    className="x"
                     title="移除此变量"
                     onClick={() => setVars((s) => s.filter((_, j) => j !== i))}
                   >
                     <Icon name="x" />
-                  </button>
+                  </Button>
                 </div>
               ))}
-              <button type="button" className="btn" onClick={addCustomVar}>
+              <Button type="button" variant="default" onClick={addCustomVar}>
                 添加自定义变量
-              </button>
+              </Button>
               <p className="craft-hint">
                 title / author / date
                 变量在生成时会自动回填：对应命令（如 \title{"{"}…{"}"}）的花括号内容替换为
@@ -380,9 +381,9 @@ function CraftDialog() {
                     spellCheck={false}
                     onChange={(e) => setExportPath(e.target.value)}
                   />
-                  <button type="button" className="btn" onClick={() => void pickExportPath()}>
+                  <Button type="button" variant="default" onClick={() => void pickExportPath()}>
                     选择…
-                  </button>
+                  </Button>
                 </div>
               </div>
               <div className="fw-field wiz-col-full">
@@ -406,45 +407,44 @@ function CraftDialog() {
               </div>
             </div>
           )}
-        </div>
-
-        <div className="modal-foot">
+      footer={
+        <>
           {step > 1 && (
-            <button
+            <Button
               type="button"
-              className="btn"
+              variant="default"
               disabled={busy}
               onClick={() => setStep((s) => s - 1)}
             >
               上一步
-            </button>
+            </Button>
           )}
-          <button type="button" className="btn" onClick={close} disabled={busy}>
+          <Button type="button" variant="default" onClick={close} disabled={busy}>
             取消
-          </button>
+          </Button>
           {step < 3 ? (
-            <button
+            <Button
               type="button"
-              className="btn primary"
+              variant="primary"
               disabled={!canNext}
               onClick={() => setStep((s) => s + 1)}
             >
               下一步
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
               type="button"
-              className="btn primary"
+              variant="primary"
               disabled={busy || (!exportPath.trim() && !install)}
               title={!exportPath.trim() && !install ? "请选择导出位置或勾选安装" : undefined}
               onClick={() => void submit()}
             >
               {busy ? "生成中…" : "制作模板"}
-            </button>
+            </Button>
           )}
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    </DialogShell>
   );
 }
 

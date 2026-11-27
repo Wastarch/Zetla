@@ -4,6 +4,7 @@
 // （M1-40 逻辑：逐项删除、关闭受影响缓冲、刷新树）。取消零副作用。
 import { useEffect } from "react";
 import { Icon } from "@/ui/Icon";
+import { Button, DialogShell } from "@/ui/kit";
 import { relativePathOf } from "@/editor/tabCtx";
 import { useProjectStore } from "./useProject";
 
@@ -37,49 +38,50 @@ export function DeleteAskDialog() {
   };
 
   return (
-    <div className="modal-layer" onMouseDown={close}>
-      <div
-        className="modal sm"
-        role="dialog"
-        aria-label="删除"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
+    <DialogShell
+      className="modal sm"
+      headClassName="modal-head"
+      bodyClassName="modal-body entry-body"
+      footerClassName="modal-foot"
+      label="删除"
+      onBackdropDown={close}
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <h2>删除</h2>
-          <button type="button" className="ibtn x" title="关闭" onClick={close}>
+          <Button variant="icon" className="x" title="关闭" onClick={close}>
             <Icon name="x" />
-          </button>
-        </div>
-        <div className="modal-body entry-body">
-          <p className="entry-hint" style={{ marginTop: 4 }}>
-            {names.length === 1 ? (
-              <>
-                确定删除「<b>{names[0]}</b>」吗？
-              </>
-            ) : (
-              <>确定删除以下 {names.length} 项吗？</>
-            )}
-          </p>
-          {names.length > 1 && (
-            <ul className="entry-hint" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-              {names.slice(0, 8).map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-              {names.length > 8 && <li>… 等共 {names.length} 项</li>}
-            </ul>
-          )}
-          <p className="entry-hint">此操作不可撤销（不进回收站）。</p>
-        </div>
-        <div className="modal-foot">
-          <button type="button" className="btn" onClick={close}>
-            取消
-          </button>
-          <button type="button" className="btn danger" onClick={submit}>
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <Button onClick={close}>取消</Button>
+          <Button variant="danger" onClick={submit}>
             删除
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <p className="entry-hint" style={{ marginTop: 4 }}>
+        {names.length === 1 ? (
+          <>
+            确定删除「<b>{names[0]}</b>」吗？
+          </>
+        ) : (
+          <>确定删除以下 {names.length} 项吗？</>
+        )}
+      </p>
+      {names.length > 1 && (
+        <ul className="entry-hint" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+          {names.slice(0, 8).map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+          {names.length > 8 && <li>… 等共 {names.length} 项</li>}
+        </ul>
+      )}
+      <p className="entry-hint">此操作不可撤销（不进回收站）。</p>
+    </DialogShell>
   );
 }
 

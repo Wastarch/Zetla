@@ -15,6 +15,7 @@ import { useAppStore } from "@/core/store";
 import { useSettingsStore } from "@/core/settings";
 import { base as fileBase } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
+import { MenuItem } from "@/ui/kit";
 import { usePdfDoc } from "./usePdfDoc";
 import { usePdfFind } from "./pdfFind";
 import { openExternal, resolveDestPage, type PageLink } from "./pdfNav";
@@ -586,39 +587,34 @@ export function PdfPreview({
           </button>
           {menu === "fit" && (
             <div className="pv-menu">
-              <button
-                type="button"
-                className="mi"
-                onClick={() => {
+              <MenuItem
+                onSelect={() => {
                   setZoom({ kind: "fit-width" });
                   setMenu(null);
                 }}
               >
                 适合宽度
-              </button>
-              <button
-                type="button"
-                className="mi"
-                onClick={() => {
+              </MenuItem>
+              <MenuItem
+                onSelect={() => {
                   setZoom({ kind: "fit-page" });
                   setMenu(null);
                 }}
               >
                 适合页面
-              </button>
+              </MenuItem>
               <div className="pv-menu-sep" />
               {ZOOM_PRESETS.map((z) => (
-                <button
+                <MenuItem
                   key={z}
-                  type="button"
-                  className={`mi${zoom.kind === "custom" && Math.abs(zoom.scale - z) < 0.005 ? " on" : ""}`}
-                  onClick={() => {
+                  active={zoom.kind === "custom" && Math.abs(zoom.scale - z) < 0.005}
+                  onSelect={() => {
                     setZoom({ kind: "custom", scale: z });
                     setMenu(null);
                   }}
                 >
                   {Math.round(z * 100)}%
-                </button>
+                </MenuItem>
               ))}
               <div className="pv-menu-sep" />
               <form
@@ -671,14 +667,9 @@ export function PdfPreview({
                   ["翻页 · 双页", true, "double"],
                 ] as const
               ).map(([label, p, l]) => (
-                <button
-                  key={label}
-                  type="button"
-                  className={`mi${paged === p && layout === l ? " on" : ""}`}
-                  onClick={() => setView(p, l)}
-                >
+                <MenuItem key={label} active={paged === p && layout === l} onSelect={() => setView(p, l)}>
                   {label}
-                </button>
+                </MenuItem>
               ))}
             </div>
           )}
