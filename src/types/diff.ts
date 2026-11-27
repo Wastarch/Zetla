@@ -11,4 +11,6 @@ export interface DiffPayload {
   untracked: boolean;
   /** 统一 diff 原文（GBK 正文已由 Rust 按文件探测编码解码） */
   text: string;
+  /** G2：来自 Git Graph 的「提交视角」diff（git diff <first-parent> <oid>）；缺省为工作区/暂存区视角 */
+  commit?: string;
 }

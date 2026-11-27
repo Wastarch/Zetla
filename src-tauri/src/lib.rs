@@ -189,6 +189,10 @@ pub fn run() {
             commands::git::git_diff_file,
             commands::git::git_identity,
             commands::git::git_abort_merge,
+            // G2：Git Graph 提交历史 / 详情 / 提交视角 diff
+            commands::git::git_log_page,
+            commands::git::git_show_commit,
+            commands::git::git_diff_commit,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

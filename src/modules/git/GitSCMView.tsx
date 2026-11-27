@@ -278,6 +278,15 @@ export default function GitSCMView() {
             ↑{snapshot.ahead} ↓{snapshot.behind}
           </span>
         )}
+        <button
+          type="button"
+          className="git-graph-open"
+          title="打开 Git Graph 提交历史"
+          onClick={() => useBuffersStore.getState().openGitGraph()}
+        >
+          <Icon name="graph" />
+          <span>Graph</span>
+        </button>
         <button type="button" className="git-refresh" title="刷新状态" onClick={refresh}>
           <Icon name="refresh" />
         </button>

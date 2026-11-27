@@ -24,8 +24,9 @@ import { findPanelBridge } from "./findStore";
 // M2·F1-1：绘图工作台挂在 diagram://editor 伪 buffer 上。
 // 懒加载：F1-3 起 Tab 内会引入 vendored tikz-editor 引擎，避免打进主 bundle。
 const DiagramTab = lazy(() => import("@/modules/diagram/DiagramTab"));
-// Git 客户端集成 · G1：差异标签页懒加载（git 模块未启用时不进主 bundle）
+// Git 客户端集成 · G1/G2：差异与提交历史标签页懒加载（git 模块未启用时不进主 bundle）
 const DiffTab = lazy(() => import("@/diff/DiffTab"));
+const GitGraphTab = lazy(() => import("@/modules/git/GitGraphTab"));
 
 export function EditorWorkspace() {
   const buffers = useBuffersStore((s) => s.buffers);
@@ -218,6 +219,10 @@ export function EditorWorkspace() {
                 ) : b.kind === "diff" ? (
                   <Suspense fallback={<div className="side-loading">加载差异…</div>}>
                     <DiffTab />
+                  </Suspense>
+                ) : b.kind === "git-graph" ? (
+                  <Suspense fallback={<div className="side-loading">加载 Git Graph…</div>}>
+                    <GitGraphTab />
                   </Suspense>
                 ) : (
                   <LaTeXEditor

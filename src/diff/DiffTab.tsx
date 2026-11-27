@@ -22,7 +22,13 @@ export default function DiffTab() {
     <div className="diff-pane">
       <div className="diff-pane-head">
         <span>{payload.path}</span>
-        <span className="diff-pane-view">{payload.staged ? "已暂存" : "未暂存"}</span>
+        <span className="diff-pane-view">
+          {payload.commit
+            ? `提交 ${payload.commit.slice(0, 7)}`
+            : payload.staged
+              ? "已暂存"
+              : "未暂存"}
+        </span>
       </div>
       <div className="diff-pane-body">
         {lines.length === 0 ? (

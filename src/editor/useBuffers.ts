@@ -58,10 +58,20 @@ function scheduleLivePreview(path: string): void {
 export const SETTINGS_BUFFER_PATH = "settings://preferences";
 /** Diff 审阅伪 buffer 路径（单例；点击别的变更文件复用同一标签并替换载荷） */
 export const DIFF_BUFFER_PATH = "diff://view";
+/** Git Graph 伪 buffer 路径（单例提交历史视图；永不脏、不落盘） */
+export const GIT_GRAPH_BUFFER_PATH = "git-graph://view";
 
 /** 缓冲类型：`text`=普通文本文档（LaTeX 等，可编辑/可保存）；`image`/`pdf`=只读查看器，不持有文本；
- *  `figure`/`diagram`/`settings`/`diff`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
-export type BufferKind = "text" | "image" | "pdf" | "figure" | "diagram" | "settings" | "diff";
+ *  `figure`/`diagram`/`settings`/`diff`/`git-graph`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
+export type BufferKind =
+  | "text"
+  | "image"
+  | "pdf"
+  | "figure"
+  | "diagram"
+  | "settings"
+  | "diff"
+  | "git-graph";
 
 /** 一个打开的文档（标签页） */
 export interface EditorBuffer {
@@ -143,6 +153,8 @@ export interface BuffersState {
   openDiagram: () => void;
   /** 打开/刷新差异 Tab（单例伪 buffer `diff://view`；永不脏、不落盘） */
   openDiff: (payload: DiffPayload) => void;
+  /** 打开提交历史 Tab（单例伪 buffer `git-graph://view`；永不脏、不落盘） */
+  openGitGraph: () => void;
   /** 打开偏好设置 Tab（单例伪 buffer `settings://preferences`；永不脏、不落盘）。
    *  可指定进入的页签；已存在则仅激活（并更新停留页签）。 */
   openSettingsTab: (pane?: SettingsPane) => void;
@@ -316,6 +328,26 @@ export const useBuffersStore = create<BuffersState>((set, get) => ({
       mounted: false,
       kind: "diff",
       diff: payload,
+    };
+    set((s) => ({ buffers: [...s.buffers, buf], activePath: buf.path }));
+  },
+
+  // Git Graph Tab：与 openDiagram 同构的单例伪 buffer（内部自己管分页与过滤状态）。
+  openGitGraph: () => {
+    const existing = get().buffers.find((b) => b.kind === "git-graph");
+    if (existing) {
+      set({ activePath: existing.path });
+      return;
+    }
+    const buf: EditorBuffer = {
+      path: GIT_GRAPH_BUFFER_PATH,
+      name: "Git Graph",
+      content: "",
+      savedContent: "",
+      encoding: "utf-8",
+      eol: "lf",
+      mounted: false,
+      kind: "git-graph",
     };
     set((s) => ({ buffers: [...s.buffers, buf], activePath: buf.path }));
   },

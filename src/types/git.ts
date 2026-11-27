@@ -73,6 +73,60 @@ export interface GitMutatedPayload {
   paths: string[];
 }
 
+/** G2：git_log_page 原文（RS 分隔记录、NUL 分隔字段；解析见 modules/git/logModel.ts） */
+export interface GitLogRaw {
+  root: string;
+  raw: string;
+  hasMore: boolean;
+}
+
+/** 一条提交（Graph 行） */
+export interface GitLogEntry {
+  oid: string;
+  /** 父提交 oid 列表（顺序敏感：第一个是第一父，决定 lane 复用） */
+  parents: string[];
+  author: string;
+  /** Unix 秒 */
+  timestamp: number;
+  /** 原始装饰串（`HEAD -> refs/heads/main, tag: refs/tags/v1`），由 parseDecorations 拆分 */
+  decorations: string;
+  subject: string;
+}
+
+/** G2：git_show_commit 原文 */
+export interface GitShowRaw {
+  root: string;
+  /** `<oid>\n<author>\n<email>\n<ts>\n<完整消息>` */
+  meta: string;
+  /** `added\tdeleted\tpath\0` 连续记录 */
+  numstat: string;
+}
+
+/** commit 详情中的变更文件 */
+export interface GitCommitFile {
+  path: string;
+  /** 二进制文件为 null */
+  added: number | null;
+  deleted: number | null;
+  binary: boolean;
+}
+
+/** commit 详情（logModel 解析产物） */
+export interface GitCommitDetail {
+  oid: string;
+  author: string;
+  email: string;
+  timestamp: number;
+  message: string;
+  files: GitCommitFile[];
+}
+
+/** 装饰徽章（HEAD / 本地分支 / 远程分支 / 标签） */
+export interface GitRefBadge {
+  kind: "head" | "branch" | "remote" | "tag";
+  name: string;
+}
+
 /** 前端消费的完整状态快照 */
 export interface GitStatusSnapshot extends GitBranchInfo {
   root: string;

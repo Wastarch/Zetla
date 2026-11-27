@@ -55,6 +55,27 @@ pub struct GitIdentity {
     pub email: Option<String>,
 }
 
+/// G2：`git log --format=...%x1e` 原文（记录 RS 分隔、字段 NUL 分隔，解析在前端 logModel.ts）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLogRaw {
+    pub root: String,
+    pub raw: String,
+    /// 是否还有更早的提交（按 skip 续拉）
+    pub has_more: bool,
+}
+
+/// G2：`git show -s` 元信息 + `git show --numstat -z` 原文（解析在前端 logModel.ts）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitShowRaw {
+    pub root: String,
+    /// `<oid>\n<author>\n<email>\n<ts>\n<完整消息>`（消息可含多行）
+    pub meta: String,
+    /// `added\tdeleted\tpath\0` 连续记录；二进制为 `-\t-\tpath\0`
+    pub numstat: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitError {
@@ -480,6 +501,181 @@ pub async fn git_abort_merge(app: AppHandle, root: String) -> Result<GitMutation
     })
 }
 
+// ── G2：提交历史 / 详情 / 提交视角 diff ─────────────────────────────
+
+/// 拒绝 ref 注入：只允许 4–64 位十六进制 oid（前端拿到的是 log 返回的完整哈希）
+fn validate_oid(oid: &str) -> Result<(), GitError> {
+    if oid.len() < 4
+        || oid.len() > 64
+        || !oid.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(git_error(
+            "拒绝非法提交哈希（仅允许 4–64 位十六进制）",
+            "validate_oid",
+        ));
+    }
+    Ok(())
+}
+
+/// log 参数构造（纯函数）：`--topo-order --date-order --decorate=full` + 分页 + 分支范围。
+/// 多取 1 条用于判定 hasMore，由 `trim_log_records` 裁掉。
+fn log_args(
+    scope: &str,
+    include_remote: bool,
+    skip: usize,
+    limit: usize,
+    has_head: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "log".to_string(),
+        "--topo-order".to_string(),
+        "--date-order".to_string(),
+        "--decorate=full".to_string(),
+        "--format=%H%x00%P%x00%an%x00%at%x00%D%x00%s%x1e".to_string(),
+        "--skip".to_string(),
+        skip.to_string(),
+        "--max-count".to_string(),
+        (limit + 1).to_string(),
+    ];
+    match scope {
+        "all" if include_remote => args.push("--all".to_string()),
+        "all" => {
+            args.push("--branches".to_string());
+            args.push("--tags".to_string());
+            if has_head {
+                args.push("HEAD".to_string());
+            }
+        }
+        _ => {
+            // scope=head 且无 HEAD 由命令层提前返回空页，不会走到这里
+            args.push("HEAD".to_string());
+        }
+    }
+    args
+}
+
+/// 裁掉多取的第 limit+1 条记录，返回（裁剪后原文, 是否还有更早提交）
+fn trim_log_records(raw: &str, limit: usize) -> (String, bool) {
+    let total = raw.matches('\u{1e}').count();
+    if total <= limit {
+        return (raw.to_string(), false);
+    }
+    let mut seen = 0usize;
+    for (i, ch) in raw.char_indices() {
+        if ch == '\u{1e}' {
+            seen += 1;
+            if seen == limit {
+                return (raw[..i + ch.len_utf8()].to_string(), true);
+            }
+        }
+    }
+    (raw.to_string(), false)
+}
+
+/// 分页提交历史。skip = 已加载条数，limit = 页大小（钳到 1..=1000）。
+/// unborn HEAD 下 scope=head 直接返回空页（git log HEAD 会 EXIT=128）；
+/// scope=all 去掉 HEAD 参数，`--branches --tags` 在空仓库下返回空但成功。
+#[tauri::command(async)]
+pub async fn git_log_page(
+    app: AppHandle,
+    root: String,
+    skip: usize,
+    limit: usize,
+    scope: String,
+    include_remote: bool,
+) -> Result<GitLogRaw, GitError> {
+    let limit = limit.clamp(1, 1000);
+    let root_path = Path::new(&root);
+    let has_head = exec_bytes(&app, root_path, &["rev-parse", "--verify", "HEAD"], None).is_ok();
+    if !has_head && scope != "all" {
+        return Ok(GitLogRaw {
+            root,
+            raw: String::new(),
+            has_more: false,
+        });
+    }
+    let args = log_args(&scope, include_remote, skip, limit, has_head);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let raw = exec(&app, root_path, &refs, None)?;
+    let (raw, has_more) = trim_log_records(&raw, limit);
+    Ok(GitLogRaw { root, raw, has_more })
+}
+
+/// commit 详情原文：元信息（多行消息）+ numstat。merge 提交按 `--first-parent` 取差异，避免空输出。
+#[tauri::command(async)]
+pub async fn git_show_commit(
+    app: AppHandle,
+    root: String,
+    oid: String,
+) -> Result<GitShowRaw, GitError> {
+    validate_oid(&oid)?;
+    let root_path = Path::new(&root);
+    let meta = exec(
+        &app,
+        root_path,
+        &["show", "-s", "--format=%H%n%an%n%ae%n%at%n%B", &oid],
+        None,
+    )?;
+    let numstat = exec(
+        &app,
+        root_path,
+        &[
+            "show", "--format=", "--numstat", "-z", "--no-renames", "-m",
+            "--first-parent", &oid,
+        ],
+        None,
+    )?;
+    Ok(GitShowRaw { root, meta, numstat })
+}
+
+/// 单文件「提交视角」diff：base = 第一父提交（根提交用空 tree），target = oid。
+/// 正文仍走 decode_diff_bytes：新侧 blob 的字节用于编码探测，GBK 不乱码。
+#[tauri::command(async)]
+pub async fn git_diff_commit(
+    app: AppHandle,
+    root: String,
+    oid: String,
+    path: String,
+) -> Result<String, GitError> {
+    validate_oid(&oid)?;
+    let paths = validate_paths(Path::new(&root), &[path])?;
+    let root_path = Path::new(&root);
+    let parents = exec(&app, root_path, &["show", "-s", "--format=%P", &oid], None)?;
+    let parent = parents.split_whitespace().next().unwrap_or("").to_string();
+    let base = if parent.is_empty() {
+        let empty_tree = exec_bytes(
+            &app,
+            root_path,
+            &["hash-object", "-t", "tree", "--stdin"],
+            Some(""),
+        )?;
+        String::from_utf8_lossy(&empty_tree).trim().to_string()
+    } else {
+        parent
+    };
+    let raw = exec_bytes(
+        &app,
+        root_path,
+        &[
+            "diff", &base, &oid, "--no-ext-diff", "--no-color", "--", &paths[0],
+        ],
+        None,
+    )?;
+    let hint = exec_bytes(&app, root_path, &["show", &format!("{oid}:{}", paths[0])], None)
+        .ok()
+        .filter(|b| !b.is_empty())
+        .or_else(|| {
+            exec_bytes(&app, root_path, &["show", &format!("{base}:{}", paths[0])], None).ok()
+        })
+        .unwrap_or_default();
+    let enc = if hint.is_empty() {
+        encoding_rs::UTF_8
+    } else {
+        crate::commands::fsdoc::detect_encoding(&hint)
+    };
+    Ok(decode_diff_bytes(&raw, enc))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,5 +725,41 @@ mod tests {
         raw.push(b'\n');
         let text = decode_diff_bytes(&raw, encoding_rs::UTF_8);
         assert!(text.contains("+++ 这是新增的加号行"), "hunk 内 +++ 开头的内容不被当元信息：{text}");
+    }
+
+    #[test]
+    fn log_args_cover_scope_and_pagination() {
+        let all = log_args("all", true, 200, 200, true);
+        assert!(all.iter().any(|a| a == "--all"));
+        assert!(all.iter().any(|a| a == "--decorate=full"));
+        assert!(all.iter().any(|a| a == "201"), "limit+1 判 hasMore");
+        assert!(all.iter().any(|a| a == "--skip"));
+        let local = log_args("all", false, 0, 50, true);
+        assert!(local.iter().any(|a| a == "--branches"));
+        assert!(!local.iter().any(|a| a == "--all"));
+        assert!(local.iter().any(|a| a == "HEAD"));
+        let unborn = log_args("all", false, 0, 50, false);
+        assert!(!unborn.iter().any(|a| a == "HEAD"), "空仓库不能带 HEAD");
+        let head = log_args("head", false, 0, 50, true);
+        assert!(head.iter().any(|a| a == "HEAD"));
+    }
+
+    #[test]
+    fn trim_log_records_detects_more_and_keeps_rs() {
+        let raw = "a\x1e\nb\x1e\n".to_string();
+        assert_eq!(trim_log_records(&raw, 2), (raw.clone(), false));
+        assert_eq!(
+            trim_log_records(&raw, 1),
+            ("a\x1e".to_string(), true),
+            "裁到第一条 RS 后，仍留 RS 供前端 split"
+        );
+    }
+
+    #[test]
+    fn validate_oid_rejects_ref_injection() {
+        assert!(validate_oid("0123456789abcdef").is_ok());
+        for bad in ["HEAD", "--all", "abc", "", "zzzzzzzz", "1234567890abcdef\n"] {
+            assert!(validate_oid(bad).is_err(), "bad oid: {bad}");
+        }
     }
 }

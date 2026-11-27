@@ -9,7 +9,9 @@ import type {
   FileDoc,
   GitDetect,
   GitIdentity,
+  GitLogRaw,
   GitMutation,
+  GitShowRaw,
   GitStatusRaw,
   ImportImageResult,
   ProjectConfig,
@@ -440,6 +442,21 @@ export const gitApi = {
   identity: (root: string) => call<GitIdentity>("git_identity", { root }),
   /** 中止合并（冲突横幅） */
   abortMerge: (root: string) => call<GitMutation>("git_abort_merge", { root }),
+  /** G2：分页提交历史；scope="head" 仅当前 HEAD  ancestry，"all" 全部分支/标签 */
+  logPage: (
+    root: string,
+    skip: number,
+    limit: number,
+    scope: "head" | "all",
+    includeRemote: boolean,
+  ) =>
+    call<GitLogRaw>("git_log_page", { root, skip, limit, scope, includeRemote }),
+  /** G2：commit 详情原文（多行消息 + numstat，解析在 logModel.ts） */
+  showCommit: (root: string, oid: string) =>
+    call<GitShowRaw>("git_show_commit", { root, oid }),
+  /** G2：单文件提交视角 diff（第一父 → 该提交），正文已按文件编码解码 */
+  diffCommit: (root: string, oid: string, path: string) =>
+    call<string>("git_diff_commit", { root, oid, path }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────

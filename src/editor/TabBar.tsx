@@ -153,15 +153,20 @@ export function TabBar({ onFind }: TabBarProps) {
                   : b.kind === "diagram" ? "draw"
                     : b.kind === "settings" ? "sliders"
                       : b.kind === "diff" ? "branch"
-                        : "tex";
+                        : b.kind === "git-graph" ? "graph"
+                          : "tex";
           const title =
             b.kind === "diagram"
               ? "绘图工作台（TikZ）"
                 : b.kind === "settings"
                   ? "偏好设置（可在设置页头切回弹窗）"
                   : b.kind === "diff"
-                    ? `差异审阅：${b.diff?.path ?? ""}（${b.diff?.staged ? "已暂存" : "未暂存"}）`
-                    : b.path;
+                    ? b.diff?.commit
+                      ? `差异审阅：${b.diff.path}（提交 ${b.diff.commit.slice(0, 7)}）`
+                      : `差异审阅：${b.diff?.path ?? ""}（${b.diff?.staged ? "已暂存" : "未暂存"}）`
+                    : b.kind === "git-graph"
+                      ? "Git Graph（提交历史）"
+                      : b.path;
           const cls = [
             "tab",
             active ? "active" : "",
@@ -203,7 +208,8 @@ export function TabBar({ onFind }: TabBarProps) {
                       b.kind === "text" ||
                       b.kind === "figure" ||
                       b.kind === "diagram" ||
-                      b.kind === "settings"
+                      b.kind === "settings" ||
+                      b.kind === "git-graph"
                         ? "var(--accent)"
                         : "var(--txt-3)",
                     opacity: 0.75,
