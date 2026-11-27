@@ -293,6 +293,18 @@ pub async fn git_stage(
     })
 }
 
+/// 取消暂存的命令选择（纯函数，便于单测）：
+/// - 有 HEAD：`git restore --staged`（对新增 A 与修改 M 都正确，A→?、M→未暂存）。
+/// - unborn HEAD（仓库零提交）：`restore --staged` 会报 `fatal: could not resolve 'HEAD'`；
+///   改用 `git rm --cached`（只移出 index、保留工作区文件，A→?），语义一致。
+fn unstage_args(has_head: bool) -> Vec<&'static str> {
+    if has_head {
+        vec!["restore", "--staged", "--"]
+    } else {
+        vec!["rm", "--cached", "--"]
+    }
+}
+
 #[tauri::command(async)]
 pub async fn git_unstage(
     app: AppHandle,
@@ -300,9 +312,11 @@ pub async fn git_unstage(
     paths: Vec<String>,
 ) -> Result<GitMutation, GitError> {
     let paths = validate_paths(Path::new(&root), &paths)?;
-    let mut args: Vec<&str> = vec!["restore", "--staged", "--"];
+    let root_path = Path::new(&root);
+    let has_head = exec_bytes(&app, root_path, &["rev-parse", "--verify", "HEAD"], None).is_ok();
+    let mut args = unstage_args(has_head);
     args.extend(paths.iter().map(String::as_str));
-    exec(&app, Path::new(&root), &args, None)?;
+    exec(&app, root_path, &args, None)?;
     Ok(GitMutation {
         root,
         paths,
@@ -488,6 +502,12 @@ mod tests {
         let good = vec!["src/main.tex".to_string(), "images/图 1.png".to_string()];
         assert_eq!(validate_paths(&root, &good).unwrap(), good);
         assert!(validate_paths(&root, &[]).is_err());
+    }
+
+    #[test]
+    fn unstage_uses_rm_cached_when_head_unborn() {
+        assert_eq!(unstage_args(false), vec!["rm", "--cached", "--"]);
+        assert_eq!(unstage_args(true), vec!["restore", "--staged", "--"]);
     }
 
     #[test]
