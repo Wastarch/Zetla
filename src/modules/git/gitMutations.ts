@@ -4,7 +4,7 @@ import { bus } from "@/core/bus";
 import { BusEvents } from "@/ipc/events";
 import { shouldReloadOnExternalChange } from "@/editor/externalReload";
 import { useBuffersStore } from "@/editor/useBuffers";
-import { useProjectStore } from "@/project/useProject";
+import { notify, useProjectStore } from "@/project/useProject";
 import type { GitMutatedPayload, GitMutation } from "@/types/git";
 
 /** 相对路径拼绝对（用于与缓冲 path 做规范化匹配；pathKey 不区分斜杠方向） */
@@ -31,10 +31,28 @@ export function publishGitMutation(
 
   if (!result.mutating) return;
   const buffers = useBuffersStore.getState();
-  for (const rel of result.paths) {
-    const abs = absoluteOf(root, rel);
-    const buf = buffers.buffers.find((b) => shouldReloadOnExternalChange(b, abs));
-    if (buf) void buffers.reloadExternalFile(buf.path);
+
+  if (action === "checkout") {
+    // 分支切换改变整个工作区，但回执 paths 为空：全量重读所有已打开的干净文本缓冲。
+    // reloadExternalFile 自带脏守卫（content!==savedContent 直接跳过），脏缓冲保持用户内容。
+    const opened = buffers.buffers.filter((b) => b.kind === "text");
+    let skippedDirty = 0;
+    for (const buf of opened) {
+      if (buf.content !== buf.savedContent) {
+        skippedDirty++;
+        continue;
+      }
+      void buffers.reloadExternalFile(buf.path);
+    }
+    if (skippedDirty > 0) {
+      notify(`已切换分支，${skippedDirty} 个未保存文件保持原内容，请手动处理`);
+    }
+  } else {
+    for (const rel of result.paths) {
+      const abs = absoluteOf(root, rel);
+      const buf = buffers.buffers.find((b) => shouldReloadOnExternalChange(b, abs));
+      if (buf) void buffers.reloadExternalFile(buf.path);
+    }
   }
   void useProjectStore.getState().refresh(true);
 }

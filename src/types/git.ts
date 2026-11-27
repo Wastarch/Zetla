@@ -68,9 +68,23 @@ export interface GitIdentity {
 /** git:mutated 总线负载（改盘时前端走 externalReload / 项目树刷新） */
 export interface GitMutatedPayload {
   root: string;
-  action: "stage" | "unstage" | "discard" | "commit" | "resolve" | "abort";
+  action: "stage" | "unstage" | "discard" | "commit" | "resolve" | "abort" | "checkout";
   mutating: boolean;
   paths: string[];
+}
+
+/** G3：git_branches 原文（`%(HEAD) %(refname:short)` 行分隔；解析在 branchModel.ts） */
+export interface GitBranchesRaw {
+  root: string;
+  raw: string;
+}
+
+/** G3：解析后的一个本地分支 */
+export interface GitBranchItem {
+  name: string;
+  current: boolean;
+  /** 名称是否为 detached HEAD 伪分支（不列入可切换项） */
+  detached: boolean;
 }
 
 /** G2：git_log_page 原文（RS 分隔记录、NUL 分隔字段；解析见 modules/git/logModel.ts） */

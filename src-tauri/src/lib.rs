@@ -197,6 +197,10 @@ pub fn run() {
             commands::git::git_log_page,
             commands::git::git_show_commit,
             commands::git::git_diff_commit,
+            // Git 客户端集成 · G3：分支列表 / checkout / 新建分支
+            commands::git::git_branches,
+            commands::git::git_checkout_ref,
+            commands::git::git_branch_create,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

@@ -8,7 +8,9 @@ import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { useProjectStore, notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
+import { InsertCtxMenu } from "@/ui/InsertCtxMenu";
 import { detectGit, gitErrorText } from "./gitClient";
+import { publishGitMutation } from "./gitMutations";
 import { laneColor, layoutGraph } from "./graphLayout";
 import { parseCommitDetail, parseDecorations, parseLog } from "./logModel";
 import type {
@@ -67,6 +69,9 @@ export default function GitGraphTab() {
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // G3：分支徽章右键 → 切换到此分支（本地分支）
+  const [branchCtx, setBranchCtx] = useState<{ x: number; y: number; name: string } | null>(null);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
 
   const generationRef = useRef(0);
   const loadingRef = useRef(false);
@@ -203,6 +208,21 @@ export default function GitGraphTab() {
       });
     } catch (err) {
       notify(gitErrorText(err), "err");
+    }
+  };
+
+  // G3：Graph 内本地分支徽章右键 → checkout；成功后发 git:mutated（本组件的订阅会重绘图）
+  const checkoutBranch = async (name: string) => {
+    if (!root || checkoutBusy) return;
+    setCheckoutBusy(true);
+    try {
+      const result = await gitApi.checkoutRef(root, name);
+      publishGitMutation(root, "checkout", result);
+      notify(`已切换到 ${name}`);
+    } catch (err) {
+      notify(gitErrorText(err), "err");
+    } finally {
+      setCheckoutBusy(false);
     }
   };
 
@@ -343,8 +363,21 @@ export default function GitGraphTab() {
                         {badges.map((badge, j) => (
                           <span
                             key={`${badge.kind}-${badge.name}-${j}`}
-                            className={`graph-badge ${badge.kind}`}
-                            title={badgeTitle(badge)}
+                            className={`graph-badge ${badge.kind}${badge.kind === "branch" ? " checkoutable" : ""}`}
+                            title={
+                              badge.kind === "branch"
+                                ? `本地分支：${badge.name} · 右键切换到此分支`
+                                : badgeTitle(badge)
+                            }
+                            onContextMenu={
+                              badge.kind === "branch"
+                                ? (e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setBranchCtx({ x: e.clientX, y: e.clientY, name: badge.name });
+                                  }
+                                : undefined
+                            }
                           >
                             {badge.name}
                           </span>
@@ -370,6 +403,23 @@ export default function GitGraphTab() {
             </div>
           )}
         </div>
+      )}
+
+      {branchCtx && (
+        <InsertCtxMenu
+          x={branchCtx.x}
+          y={branchCtx.y}
+          onClose={() => setBranchCtx(null)}
+          actions={[
+            {
+              label: `切换到 ${branchCtx.name}`,
+              primary: true,
+              hint: "切换工作区到该分支（未保存文件保持原内容）",
+              disabled: checkoutBusy,
+              onClick: () => void checkoutBranch(branchCtx.name),
+            },
+          ]}
+        />
       )}
 
       {selected && (

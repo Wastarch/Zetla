@@ -7,6 +7,7 @@ import type {
   EntryKind,
   BuildArtifact,
   FileDoc,
+  GitBranchesRaw,
   GitDetect,
   GitIdentity,
   GitLogRaw,
@@ -472,6 +473,14 @@ export const gitApi = {
   /** G2：单文件提交视角 diff（第一父 → 该提交），正文已按文件编码解码 */
   diffCommit: (root: string, oid: string, path: string) =>
     call<string>("git_diff_commit", { root, oid, path }),
+  /** G3：本地分支列表原文（解析在 branchModel.ts） */
+  branches: (root: string) => call<GitBranchesRaw>("git_branches", { root }),
+  /** G3：切换分支或 detached 到提交哈希（ref 经后端白名单校验） */
+  checkoutRef: (root: string, refr: string) =>
+    call<GitMutation>("git_checkout_ref", { root, refr }),
+  /** G3：新建分支并切换（名称经 git check-ref-format 校验） */
+  branchCreate: (root: string, name: string) =>
+    call<GitMutation>("git_branch_create", { root, name }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────

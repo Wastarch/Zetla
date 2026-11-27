@@ -10082,6 +10082,7 @@ body.row-resizing {
 }
 .graph-badge.head { background: var(--accent); color: var(--paper); border-color: var(--accent); }
 .graph-badge.branch { color: var(--txt-1); }
+.graph-badge.branch.checkoutable { cursor: context-menu; }
 .graph-badge.remote { color: var(--txt-3); }
 .graph-badge.tag { border-style: dashed; }
 .graph-date,
@@ -10139,3 +10140,26 @@ body.row-resizing {
 .graph-stat { font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 10px; }
 .graph-stat.add { color: #3d8b5b; }
 .graph-stat.del { color: #c04a4a; }
+
+/* Git 客户端集成 · G3：状态栏分支 chip + 分支菜单（UI chrome 全走语义 token） */
+.git-chip { color: var(--txt); }
+.git-chip .ic { width: 12px; height: 12px; color: var(--accent); }
+.git-chip-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-chip-ab { color: var(--txt-3); font-family: var(--mono, ui-monospace, Consolas, monospace); }
+.git-chip-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--warn); flex: 0 0 6px;
+}
+.git-branch-create { min-width: 260px; padding: 10px; }
+.git-create-title { font-size: 11px; color: var(--txt-2); margin-bottom: 8px; }
+.git-create-input {
+  width: 100%; height: 26px; box-sizing: border-box;
+  padding: 0 8px;
+  background: var(--bg-2); color: var(--txt);
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  font-family: var(--font-ui); font-size: 12px;
+}
+.git-create-input:focus { outline: none; border-color: var(--accent); }
+.git-create-err { color: var(--warn); font-size: 10.5px; margin-top: 6px; }
+.git-create-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.git-create-actions .btn.primary { background: var(--accent); color: var(--bg-1); }

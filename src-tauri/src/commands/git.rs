@@ -76,6 +76,14 @@ pub struct GitShowRaw {
     pub numstat: String,
 }
 
+/// G3：`git branch --format='%(HEAD) %(refname:short)'` 原文（行分隔，前端 branchModel 解析）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchesRaw {
+    pub root: String,
+    pub raw: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitError {
@@ -676,6 +684,151 @@ pub async fn git_diff_commit(
     Ok(decode_diff_bytes(&raw, enc))
 }
 
+// ── G3：分支列表 / checkout / 新建分支 ─────────────────────────
+
+/// 解析 `git branch --format='%(HEAD) %(refname:short)'` 行 → (是否当前, 分支名)。
+/// detached HEAD 行形如 `* (HEAD detached at 51c2b2a)`，过滤掉不作为可选分支。
+fn parse_branch_lines(raw: &str) -> Vec<(bool, String)> {
+    raw.lines()
+        .filter_map(|line| {
+            let line = line.trim_end_matches('\r');
+            let (current, name) = if let Some(rest) = line.strip_prefix('*') {
+                (true, rest.trim_start())
+            } else if let Some(rest) = line.strip_prefix(' ') {
+                (false, rest.trim_start())
+            } else {
+                return None;
+            };
+            if name.is_empty() || name.starts_with("(HEAD detached") {
+                return None;
+            }
+            Some((current, name.to_string()))
+        })
+        .collect()
+}
+
+/// checkout ref 白名单校验（纯函数，便于单测）：
+/// - 必须与本地分支列表中的名字精确比对，或为合法 oid（十六进制 4–64）走 detached；
+/// - 拒绝以 `-` 开头（防被 git 当选项）、空串、NUL/换行注入。
+/// 返回 (ref, 是否 detached)。
+fn validate_checkout_ref<'a>(refr: &'a str, branches: &[(bool, String)]) -> Result<(&'a str, bool), GitError> {
+    if refr.is_empty()
+        || refr.starts_with('-')
+        || refr.contains('\0')
+        || refr.contains('\n')
+        || refr.contains('\r')
+    {
+        return Err(git_error(
+            "非法的分支名/提交哈希（空、以 - 开头或含控制字符）",
+            "validate_checkout_ref",
+        ));
+    }
+    if branches.iter().any(|(_, name)| name == refr) {
+        return Ok((refr, false));
+    }
+    if oid_regex_ok(refr) {
+        return Ok((refr, true));
+    }
+    Err(git_error(
+        format!("引用「{refr}」既不是本地分支也不是合法提交哈希"),
+        "validate_checkout_ref",
+    ))
+}
+
+fn oid_regex_ok(oid: &str) -> bool {
+    oid.len() >= 4
+        && oid.len() <= 64
+        && oid.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// 分支名合法性预校验（纯函数）：与 `git check-ref-format --branch` 同口径的常见拒绝项；
+/// 最终仍由 git 自身校验（Rust 侧再跑一次 check-ref-format，防绕过前端）。
+fn validate_branch_name(name: &str) -> Result<(), GitError> {
+    let bad = name.is_empty()
+        || name.starts_with('-')
+        || name.contains('\0')
+        || name.contains('\n')
+        || name.contains('\r')
+        || name.contains(' ')
+        || name.contains("..")
+        || name.ends_with('/')
+        || name.ends_with('.')
+        || name.ends_with(".lock");
+    if bad {
+        return Err(git_error(
+            "分支名不合法（空、空格、以 - 开头、含 ..、以 / 或 .lock 结尾等）",
+            "validate_branch_name",
+        ));
+    }
+    // 禁止 git 保留字符：~ ^ : ? * [ \ 与 @{
+    if name.chars().any(|c| matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
+        || name.contains("@{")
+    {
+        return Err(git_error("分支名含 git 保留字符", "validate_branch_name"));
+    }
+    Ok(())
+}
+
+/// 分支列表原文（本地；detached 行由前端据 HEAD 处理）。空仓库返回空原文。
+#[tauri::command(async)]
+pub async fn git_branches(app: AppHandle, root: String) -> Result<GitBranchesRaw, GitError> {
+    let raw = exec(
+        &app,
+        Path::new(&root),
+        &["branch", "--format=%(HEAD) %(refname:short)"],
+        None,
+    )?;
+    Ok(GitBranchesRaw { root, raw })
+}
+
+/// 切换分支 / detached 到提交哈希。ref 先与分支列表比对，未命中再按 oid 校验；
+/// 任何以 `-` 开头的输入被拒（防选项注入）。成功后 mutating=true 触发全量重读。
+#[tauri::command(async)]
+pub async fn git_checkout_ref(
+    app: AppHandle,
+    root: String,
+    refr: String,
+) -> Result<GitMutation, GitError> {
+    let root_path = Path::new(&root);
+    let raw = exec(
+        &app,
+        root_path,
+        &["branch", "--format=%(HEAD) %(refname:short)"],
+        None,
+    )?;
+    let branches = parse_branch_lines(&raw);
+    let (target, detached) = validate_checkout_ref(&refr, &branches)?;
+    if detached {
+        exec(&app, root_path, &["checkout", "--detach", target], None)?;
+    } else {
+        exec(&app, root_path, &["checkout", target], None)?;
+    }
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        mutating: true,
+    })
+}
+
+/// 新建分支并切换。前端预校验 + Rust 再跑 `check-ref-format --branch` 双重校验，
+/// 防绕过前端；空仓库 unborn HEAD 下 `checkout -b` 实测可用（分支创建不依赖 HEAD）。
+#[tauri::command(async)]
+pub async fn git_branch_create(
+    app: AppHandle,
+    root: String,
+    name: String,
+) -> Result<GitMutation, GitError> {
+    validate_branch_name(&name)?;
+    let root_path = Path::new(&root);
+    exec(&app, root_path, &["check-ref-format", "--branch", &name], None)?;
+    exec(&app, root_path, &["checkout", "-b", &name], None)?;
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        mutating: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -760,6 +913,54 @@ mod tests {
         assert!(validate_oid("0123456789abcdef").is_ok());
         for bad in ["HEAD", "--all", "abc", "", "zzzzzzzz", "1234567890abcdef\n"] {
             assert!(validate_oid(bad).is_err(), "bad oid: {bad}");
+        }
+    }
+
+    #[test]
+    fn parse_branch_lines_skips_detached_and_current_mark() {
+        let raw = "* (HEAD detached at 51c2b2a)\r\n  dev\r\n* feature/中文-x\r\n  main\r\n";
+        let parsed = parse_branch_lines(raw);
+        assert_eq!(
+            parsed,
+            vec![
+                (false, "dev".to_string()),
+                (true, "feature/中文-x".to_string()),
+                (false, "main".to_string()),
+            ],
+            "detached 伪分支被过滤，* 标记正确解析"
+        );
+    }
+
+    #[test]
+    fn validate_checkout_ref_allows_known_branch_or_oid_only() {
+        let branches = parse_branch_lines("* dev\n  feature/中文-x\n  main\n");
+        assert_eq!(validate_checkout_ref("dev", &branches).unwrap(), ("dev", false));
+        assert_eq!(
+            validate_checkout_ref("feature/中文-x", &branches).unwrap(),
+            ("feature/中文-x", false)
+        );
+        assert_eq!(
+            validate_checkout_ref("0123456789abcdef", &branches).unwrap(),
+            ("0123456789abcdef", true),
+            "未命中分支列表的合法 oid → detached"
+        );
+        for bad in [
+            "--orphan", "HEAD", "nope", "abc", "", "a\nb", "a\0b", "../evil",
+        ] {
+            assert!(validate_checkout_ref(bad, &branches).is_err(), "bad ref: {bad}");
+        }
+    }
+
+    #[test]
+    fn validate_branch_name_rejects_git_reserved_chars() {
+        for good in ["feature/中文-x", "fix-1", "新分支"] {
+            assert!(validate_branch_name(good).is_ok(), "good: {good}");
+        }
+        for bad in [
+            "", "-evil", "has space", "a..b", "trail/", "trail.", "x.lock",
+            "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "a@{b",
+        ] {
+            assert!(validate_branch_name(bad).is_err(), "bad: {bad}");
         }
     }
 }
