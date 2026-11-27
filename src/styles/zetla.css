@@ -9997,7 +9997,54 @@ body.row-resizing {
   border-bottom: 1px solid var(--line);
   font-size: 12px;
 }
-.diff-pane-view { color: var(--txt-3); font-size: 10.5px; }
+.diff-pane-view { display: inline-flex; align-items: center; gap: 4px; color: var(--txt-3); font-size: 10.5px; }
+.diff-pane-view button {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+  color: var(--txt-2);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.diff-pane-view button:hover { border-color: var(--accent); color: var(--txt-1); }
+.diff-pane-view button.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink, var(--txt-1));
+}
+.diff-pane-view button:disabled { opacity: 0.5; cursor: default; }
+/* G4：classHighlighter 的 tok-* 类 → 主题高亮令牌（随风格包与亮暗模式切换） */
+[data-mode='light'] .diff-text .tok-keyword { color: var(--t-hl-keyword-light); }
+[data-mode='dark'] .diff-text .tok-keyword { color: var(--t-hl-keyword-dark); }
+[data-mode='light'] .diff-text .tok-heading { color: var(--t-hl-heading-light); }
+[data-mode='dark'] .diff-text .tok-heading { color: var(--t-hl-heading-dark); }
+[data-mode='light'] .diff-text .tok-string { color: var(--t-hl-string-light); }
+[data-mode='dark'] .diff-text .tok-string { color: var(--t-hl-string-dark); }
+[data-mode='light'] .diff-text .tok-comment { color: var(--t-hl-comment-light); }
+[data-mode='dark'] .diff-text .tok-comment { color: var(--t-hl-comment-dark); }
+[data-mode='light'] .diff-text .tok-operator,
+[data-mode='light'] .diff-text .tok-number { color: var(--t-hl-operator-light); }
+[data-mode='dark'] .diff-text .tok-operator,
+[data-mode='dark'] .diff-text .tok-number { color: var(--t-hl-operator-dark); }
+[data-mode='light'] .diff-text .tok-className,
+[data-mode='light'] .diff-text .tok-class { color: var(--t-hl-class-light); }
+[data-mode='dark'] .diff-text .tok-className,
+[data-mode='dark'] .diff-text .tok-class { color: var(--t-hl-class-dark); }
+[data-mode='light'] .diff-text .tok-meta,
+[data-mode='light'] .diff-text .tok-bracket { color: var(--t-hl-meta-light); }
+[data-mode='dark'] .diff-text .tok-meta,
+[data-mode='dark'] .diff-text .tok-bracket { color: var(--t-hl-meta-dark); }
+[data-mode='light'] .diff-text .tok-variableName,
+[data-mode='light'] .diff-text .tok-propertyName,
+[data-mode='light'] .diff-text .tok-atom { color: var(--t-hl-strong-light); }
+[data-mode='dark'] .diff-text .tok-variableName,
+[data-mode='dark'] .diff-text .tok-propertyName,
+[data-mode='dark'] .diff-text .tok-atom { color: var(--t-hl-strong-dark); }
+[data-mode='light'] .diff-text .tok-invalid { color: var(--t-hl-invalid-light); }
+[data-mode='dark'] .diff-text .tok-invalid { color: var(--t-hl-invalid-dark); }
+.diff-text .tok-strong { font-weight: 600; }
+.diff-text .tok-emphasis { font-style: italic; }
 .diff-pane-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -10050,6 +10097,31 @@ body.row-resizing {
 .graph-scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; }
 .graph-body { display: flex; align-items: flex-start; min-height: 100%; }
 .graph-svg { position: sticky; left: 0; z-index: 1; flex: 0 0 auto; background: var(--paper); }
+.graph-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  min-height: 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--txt-3);
+  font-size: 10px;
+}
+.graph-col { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; }
+.graph-col-resize {
+  position: absolute;
+  right: -5px;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  z-index: 1;
+}
+.graph-col-resize:hover { background: var(--accent-soft); }
 .graph-rows { flex: 1 1 auto; min-width: 0; }
 .graph-row {
   display: grid;

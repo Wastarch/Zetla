@@ -12,6 +12,7 @@ import type {
   GitIdentity,
   GitLogRaw,
   GitMutation,
+  GitRefsRaw,
   GitShowRaw,
   GitStatusRaw,
   ImportImageResult,
@@ -458,15 +459,24 @@ export const gitApi = {
   identity: (root: string) => call<GitIdentity>("git_identity", { root }),
   /** 中止合并（冲突横幅） */
   abortMerge: (root: string) => call<GitMutation>("git_abort_merge", { root }),
-  /** G2：分页提交历史；scope="head" 仅当前 HEAD  ancestry，"all" 全部分支/标签 */
+  /** G2/G4：分页提交历史；scope="head" 仅当前 HEAD ancestry，"all" 全部分支/标签；
+   *  refr 非空时按该引用（完整 ref）过滤，后端先解析成 oid 再作为范围 */
   logPage: (
     root: string,
     skip: number,
     limit: number,
     scope: "head" | "all",
     includeRemote: boolean,
+    refr?: string,
   ) =>
-    call<GitLogRaw>("git_log_page", { root, skip, limit, scope, includeRemote }),
+    call<GitLogRaw>("git_log_page", {
+      root,
+      skip,
+      limit,
+      scope,
+      includeRemote,
+      refr: refr ?? null,
+    }),
   /** G2：commit 详情原文（多行消息 + numstat，解析在 logModel.ts） */
   showCommit: (root: string, oid: string) =>
     call<GitShowRaw>("git_show_commit", { root, oid }),
@@ -475,6 +485,8 @@ export const gitApi = {
     call<string>("git_diff_commit", { root, oid, path }),
   /** G3：本地分支列表原文（解析在 branchModel.ts） */
   branches: (root: string) => call<GitBranchesRaw>("git_branches", { root }),
+  /** G4：本地/远程分支与标签的完整 ref 原文（解析在 refModel.ts） */
+  refs: (root: string) => call<GitRefsRaw>("git_refs", { root }),
   /** G3：切换分支或 detached 到提交哈希（ref 经后端白名单校验） */
   checkoutRef: (root: string, refr: string) =>
     call<GitMutation>("git_checkout_ref", { root, refr }),

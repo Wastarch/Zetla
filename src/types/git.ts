@@ -79,6 +79,12 @@ export interface GitBranchesRaw {
   raw: string;
 }
 
+/** G4：git_refs 原文（`%(refname)` 行分隔，完整 ref；前端 refModel.ts 解析分类） */
+export interface GitRefsRaw {
+  root: string;
+  raw: string;
+}
+
 /** G3：解析后的一个本地分支 */
 export interface GitBranchItem {
   name: string;

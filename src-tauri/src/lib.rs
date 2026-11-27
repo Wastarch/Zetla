@@ -201,6 +201,8 @@ pub fn run() {
             commands::git::git_branches,
             commands::git::git_checkout_ref,
             commands::git::git_branch_create,
+            // G4：Graph 按任意引用（本地/远程/标签）过滤
+            commands::git::git_refs,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

@@ -1,8 +1,16 @@
 // Git 客户端集成 · G2：Git Graph 提交历史标签页（单例伪 buffer）。
 // 过滤条 + SVG lane 轨道 + 提交详情抽屉；分页续拉、git:mutated 自动刷新。
 // lane 分配是纯函数（graphLayout.ts），本文件只负责取数、渲染与交互。
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { bus } from "@/core/bus";
+import { useSettingsStore } from "@/core/settings";
 import { BusEvents } from "@/ipc/events";
 import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
@@ -12,7 +20,14 @@ import { InsertCtxMenu } from "@/ui/InsertCtxMenu";
 import { detectGit, gitErrorText } from "./gitClient";
 import { publishGitMutation } from "./gitMutations";
 import { laneColor, layoutGraph } from "./graphLayout";
+import { visibleRange } from "./graphVirtual";
 import { parseCommitDetail, parseDecorations, parseLog } from "./logModel";
+import {
+  parseRefs,
+  refFilterOptions,
+  refLabel,
+  type GitRefItem,
+} from "./refModel";
 import type {
   GitCommitDetail,
   GitDetect,
@@ -26,6 +41,37 @@ const ROW_H = 30;
 const LANE_X = 18;
 const LANE_STEP = 22;
 const SHOW_REMOTE_KEY = "zetla.git.graph.showRemote";
+const REF_KEY = "zetla.git.graph.ref";
+const COLUMNS_KEY = "zetla.git.graph.columns";
+
+interface GraphColumns {
+  date: number;
+  author: number;
+  oid: number;
+}
+const DEFAULT_COLUMNS: GraphColumns = { date: 76, author: 84, oid: 62 };
+
+function clampColumn(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(40, Math.min(240, Math.round(value)))
+    : fallback;
+}
+
+/** 列宽持久化恢复：坏数据/隐私模式回退默认值，避免布局塌成 0 宽。 */
+function loadColumns(): GraphColumns {
+  try {
+    const raw = localStorage.getItem(COLUMNS_KEY);
+    if (!raw) return DEFAULT_COLUMNS;
+    const parsed = JSON.parse(raw) as Partial<GraphColumns>;
+    return {
+      date: clampColumn(parsed.date, DEFAULT_COLUMNS.date),
+      author: clampColumn(parsed.author, DEFAULT_COLUMNS.author),
+      oid: clampColumn(parsed.oid, DEFAULT_COLUMNS.oid),
+    };
+  } catch {
+    return DEFAULT_COLUMNS;
+  }
+}
 
 function formatDate(ts: number): string {
   const d = new Date(ts * 1000);
@@ -61,6 +107,15 @@ export default function GitGraphTab() {
       return true;
     }
   });
+  // G4：按任意本地/远程分支或标签过滤；模块级 localStorage，不进 AppSettings 三处同步。
+  const [refFilter, setRefFilter] = useState(() => {
+    try {
+      return localStorage.getItem(REF_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [refs, setRefs] = useState<GitRefItem[]>([]);
   const [entries, setEntries] = useState<GitLogEntry[]>([]);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -72,6 +127,11 @@ export default function GitGraphTab() {
   // G3：分支徽章右键 → 切换到此分支（本地分支）
   const [branchCtx, setBranchCtx] = useState<{ x: number; y: number; name: string } | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  // G4：列宽（localStorage 记忆）+ 虚拟滚动视口 + D8 亮暗轨道色板
+  const mode = useSettingsStore((s) => s.effectiveTheme);
+  const [columns, setColumns] = useState<GraphColumns>(loadColumns);
+  const [viewport, setViewport] = useState({ top: 0, height: 600 });
+  const resizeRef = useRef<{ key: keyof GraphColumns; startX: number; startW: number } | null>(null);
 
   const generationRef = useRef(0);
   const loadingRef = useRef(false);
@@ -88,6 +148,21 @@ export default function GitGraphTab() {
     [rows],
   );
   const graphWidth = LANE_X + laneCount * LANE_STEP + 12;
+  const refOptions = useMemo(
+    () => refFilterOptions(refs, showRemote),
+    [refs, showRemote],
+  );
+  const gridColumns = `minmax(0, 1fr) ${columns.date}px ${columns.author}px ${columns.oid}px`;
+  const range = visibleRange(viewport.top, viewport.height, rows.length, ROW_H);
+  const visible = useMemo(
+    () =>
+      Array.from({ length: Math.max(0, range.end - range.start) }, (_, i) => ({
+        index: range.start + i,
+        row: rows[range.start + i]!,
+        entry: entries[range.start + i]!,
+      })),
+    [rows, entries, range.start, range.end],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -108,6 +183,72 @@ export default function GitGraphTab() {
     }
   }, [showRemote]);
 
+  // 分支过滤条件持久化（空串 = 跟随作用域，清掉旧值避免重启后又过滤到已删引用）
+  useEffect(() => {
+    try {
+      if (refFilter) localStorage.setItem(REF_KEY, refFilter);
+      else localStorage.removeItem(REF_KEY);
+    } catch {
+      /* 隐私模式下不可用则忽略 */
+    }
+  }, [refFilter]);
+
+  // 加载全部引用供过滤下拉；分支创建/删除或 checkout 后随总线刷新。
+  // 持久化的引用若已不存在则自动清空，避免每次加载都报「引用不存在」。
+  useEffect(() => {
+    if (!root || !detect?.available) return;
+    let alive = true;
+    void gitApi
+      .refs(root)
+      .then((raw) => {
+        if (!alive) return;
+        const items = parseRefs(raw.raw);
+        setRefs(items);
+        if (refFilter && !items.some((item) => item.full === refFilter)) setRefFilter("");
+      })
+      .catch(() => {
+        if (alive) setRefs([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [root, detect?.available, revision]);
+
+  // 虚拟滚动：视口高度实测；过滤/刷新后回到顶部并重置窗口。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) setViewport((v) => ({ ...v, height: el.clientHeight }));
+  }, [detect?.available, entries.length]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = 0;
+    setViewport((v) => ({ ...v, top: 0 }));
+  }, [root, scope, showRemote, refFilter, revision]);
+
+  // 列宽拖动：指针事件（Tauri v2 Windows 下 HTML5 draggable 会被拦截），松手写 localStorage。
+  const onResizeDown = (key: keyof GraphColumns, e: ReactPointerEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    resizeRef.current = { key, startX: e.clientX, startW: columns[key] };
+  };
+  const onResizeMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const st = resizeRef.current;
+    if (!st) return;
+    const delta = e.clientX - st.startX;
+    setColumns((c) => ({ ...c, [st.key]: clampColumn(st.startW + delta, st.startW) }));
+  };
+  const onResizeUp = () => {
+    if (!resizeRef.current) return;
+    resizeRef.current = null;
+    try {
+      localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
+    } catch {
+      /* 隐私模式下不可用则忽略 */
+    }
+  };
+
   // 任何 git 改盘/暂存动作 → 图重绘（SCM 同款总线；跨项目根忽略）
   useEffect(() => {
     return bus.on(BusEvents.gitMutated, (raw) => {
@@ -123,7 +264,14 @@ export default function GitGraphTab() {
       loadingRef.current = true;
       setLoading(true);
       try {
-        const raw = await gitApi.logPage(root, skip, PAGE_SIZE, scope, showRemote);
+        const raw = await gitApi.logPage(
+          root,
+          skip,
+          PAGE_SIZE,
+          scope,
+          showRemote,
+          refFilter || undefined,
+        );
         if (gen !== generationRef.current) return;
         const parsed = parseLog(raw.raw);
         setEntries((prev) => (reset ? parsed : [...prev, ...parsed]));
@@ -141,7 +289,7 @@ export default function GitGraphTab() {
         if (gen === generationRef.current) setLoading(false);
       }
     },
-    [root, scope, showRemote],
+    [root, scope, showRemote, refFilter],
   );
 
   // 过滤条件 / 项目 / 刷新 → 重置第一页（generation 防旧请求覆盖新状态）
@@ -151,7 +299,7 @@ export default function GitGraphTab() {
     setEntries([]);
     setHasMore(true);
     void loadPage(0, true, gen);
-  }, [root, detect?.available, scope, showRemote, revision, loadPage]);
+  }, [root, detect?.available, scope, showRemote, refFilter, revision, loadPage]);
 
   // 滚动到底部续拉下一页
   useEffect(() => {
@@ -245,18 +393,36 @@ export default function GitGraphTab() {
       <div className="graph-toolbar">
         <select
           value={scope}
+          disabled={!!refFilter}
           onChange={(e) => setScope(e.target.value as "head" | "all")}
-          title="提交范围"
+          title={refFilter ? "已按指定引用过滤，清除分支过滤后可切换范围" : "提交范围"}
         >
           <option value="all">所有分支</option>
           <option value="head">当前 HEAD</option>
         </select>
-        <label className={`graph-check${scope === "head" ? " disabled" : ""}`} title="显示远程跟踪分支的轨道">
+        <select
+          value={refFilter}
+          onChange={(e) => setRefFilter(e.target.value)}
+          title="按本地分支 / 远程分支 / 标签过滤提交（刷新后保留）"
+        >
+          <option value="">全部引用</option>
+          {refOptions.map((item) => (
+            <option key={item.full} value={item.full}>
+              {refLabel(item)}
+            </option>
+          ))}
+        </select>
+        <label className={`graph-check${scope === "head" && !refFilter ? " disabled" : ""}`} title="把远程分支纳入作用域与过滤选项（刷新后保留）">
           <input
             type="checkbox"
             checked={showRemote}
-            disabled={scope === "head"}
-            onChange={(e) => setShowRemote(e.target.checked)}
+            disabled={scope === "head" && !refFilter}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setShowRemote(next);
+              // 关掉远程显示时，若当前正按远程引用过滤则清除，避免选项与状态不一致
+              if (!next && refFilter.startsWith("refs/remotes/")) setRefFilter("");
+            }}
           />
           显示远程分支
         </label>
@@ -281,19 +447,62 @@ export default function GitGraphTab() {
           </button>
         </div>
       ) : (
-        <div className="graph-scroll" ref={scrollRef}>
+        <div
+          className="graph-scroll"
+          ref={scrollRef}
+          onScroll={(e) =>
+            setViewport({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })
+          }
+        >
+          <div className="graph-head" style={{ gridTemplateColumns: gridColumns }}>
+            <span>提交说明</span>
+            <span className="graph-col">
+              日期
+              <i
+                className="graph-col-resize"
+                title="拖动调整日期列宽"
+                onPointerDown={(e) => onResizeDown("date", e)}
+                onPointerMove={onResizeMove}
+                onPointerUp={onResizeUp}
+                onPointerCancel={onResizeUp}
+              />
+            </span>
+            <span className="graph-col">
+              作者
+              <i
+                className="graph-col-resize"
+                title="拖动调整作者列宽"
+                onPointerDown={(e) => onResizeDown("author", e)}
+                onPointerMove={onResizeMove}
+                onPointerUp={onResizeUp}
+                onPointerCancel={onResizeUp}
+              />
+            </span>
+            <span className="graph-col">
+              哈希
+              <i
+                className="graph-col-resize"
+                title="拖动调整哈希列宽"
+                onPointerDown={(e) => onResizeDown("oid", e)}
+                onPointerMove={onResizeMove}
+                onPointerUp={onResizeUp}
+                onPointerCancel={onResizeUp}
+              />
+            </span>
+          </div>
           {entries.length === 0 && !loading ? (
             <div className="side-empty">尚无提交</div>
           ) : (
-            <div className="graph-body">
+            <div className="graph-body" style={{ height: rows.length * ROW_H }}>
               <svg
                 className="graph-svg"
                 width={graphWidth}
-                height={Math.max(rows.length * ROW_H, 1)}
+                height={Math.max((range.end - range.start) * ROW_H, 1)}
+                style={{ transform: `translateY(${range.start * ROW_H}px)` }}
                 aria-hidden="true"
               >
-                {rows.map((row, i) => {
-                  const y = i * ROW_H + ROW_H / 2;
+                {visible.map(({ index, row }) => {
+                  const y = index * ROW_H + ROW_H / 2;
                   const x = LANE_X + row.lane * LANE_STEP;
                   return (
                     <g key={row.oid}>
@@ -306,7 +515,7 @@ export default function GitGraphTab() {
                             y1={y}
                             x2={LANE_X + lane * LANE_STEP}
                             y2={y + ROW_H}
-                            stroke={laneColor(lane)}
+                            stroke={laneColor(lane, mode)}
                             strokeWidth={2}
                             opacity={0.72}
                           />
@@ -319,7 +528,7 @@ export default function GitGraphTab() {
                             key={`b-${pi}`}
                             d={`M ${x} ${y} C ${x} ${y + ROW_H * 0.55}, ${LANE_X + parentLane * LANE_STEP} ${y + ROW_H * 0.45}, ${LANE_X + parentLane * LANE_STEP} ${y + ROW_H}`}
                             fill="none"
-                            stroke={laneColor(parentLane)}
+                            stroke={laneColor(parentLane, mode)}
                             strokeWidth={2}
                             opacity={0.9}
                           />
@@ -331,7 +540,7 @@ export default function GitGraphTab() {
                           cy={y}
                           r={7.5}
                           fill="none"
-                          stroke={laneColor(row.lane)}
+                          stroke={laneColor(row.lane, mode)}
                           strokeWidth={1.5}
                         />
                       )}
@@ -339,7 +548,7 @@ export default function GitGraphTab() {
                         cx={x}
                         cy={y}
                         r={4.5}
-                        fill={laneColor(row.lane)}
+                        fill={laneColor(row.lane, mode)}
                         stroke="var(--paper)"
                         strokeWidth={1.5}
                       />
@@ -348,14 +557,18 @@ export default function GitGraphTab() {
                 })}
               </svg>
 
-              <div className="graph-rows" style={{ width: `calc(100% - ${graphWidth}px)` }}>
-                {entries.map((entry, i) => {
-                  const badges = parseDecorations(entry.decorations);
-                  return (
-                    <div
-                      key={entry.oid}
-                      className={`graph-row${selected === entry.oid ? " selected" : ""}${rows[i]?.isHead ? " head" : ""}`}
-                      style={{ height: ROW_H }}
+              <div
+                className="graph-rows"
+                style={{ width: `calc(100% - ${graphWidth}px)`, height: rows.length * ROW_H }}
+              >
+                <div style={{ transform: `translateY(${range.start * ROW_H}px)` }}>
+                  {visible.map(({ entry, row }) => {
+                    const badges = parseDecorations(entry.decorations);
+                    return (
+                      <div
+                        key={entry.oid}
+                        className={`graph-row${selected === entry.oid ? " selected" : ""}${row.isHead ? " head" : ""}`}
+                        style={{ height: ROW_H, gridTemplateColumns: gridColumns }}
                       title={entry.subject}
                       onClick={() => setSelected(entry.oid)}
                     >
@@ -391,9 +604,10 @@ export default function GitGraphTab() {
                       <span className="graph-oid" title={entry.oid}>
                         {entry.oid.slice(0, 7)}
                       </span>
-                    </div>
-                  );
-                })}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

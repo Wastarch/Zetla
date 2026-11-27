@@ -7,8 +7,8 @@
 import type { GitLogEntry } from "../../types/git";
 import { parseDecorations } from "./logModel.ts";
 
-/** 轨道调色板：画布内容表面（D8 例外，固定不随主题语义层变化），亮暗主题均取中饱和色 */
-export const LANE_PALETTE = [
+/** 轨道调色板：画布内容表面（D8 例外，不进语义层），亮暗各一套固定色；UI chrome 仍走语义 token。 */
+export const LANE_PALETTE_LIGHT = [
   "#4f86d6",
   "#d6604f",
   "#54a76b",
@@ -16,10 +16,21 @@ export const LANE_PALETTE = [
   "#d1a02a",
   "#3fa6a6",
 ] as const;
+export const LANE_PALETTE_DARK = [
+  "#7fb0ff",
+  "#f08a7a",
+  "#7fd49a",
+  "#c4a2f5",
+  "#e8c15c",
+  "#6fd0d0",
+] as const;
+/** 兼容旧调用（默认亮色显式传 mode 时走对应色板） */
+export const LANE_PALETTE = LANE_PALETTE_LIGHT;
 
-export function laneColor(index: number): string {
-  const n = LANE_PALETTE.length;
-  return LANE_PALETTE[((index % n) + n) % n]!;
+export function laneColor(index: number, mode: "light" | "dark" = "light"): string {
+  const palette = mode === "dark" ? LANE_PALETTE_DARK : LANE_PALETTE_LIGHT;
+  const n = palette.length;
+  return palette[((index % n) + n) % n]!;
 }
 
 export interface GraphRow {

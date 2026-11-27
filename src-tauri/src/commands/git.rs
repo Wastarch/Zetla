@@ -84,6 +84,14 @@ pub struct GitBranchesRaw {
     pub raw: String,
 }
 
+/// G4：`git for-each-ref --format=%(refname)` 原文（每行一个完整 ref，前端 refModel 解析）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRefsRaw {
+    pub root: String,
+    pub raw: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitError {
@@ -525,7 +533,44 @@ fn validate_oid(oid: &str) -> Result<(), GitError> {
     Ok(())
 }
 
+/// 日志分支过滤引用校验（纯函数）：拒绝空串、以 `-` 开头（防被当 git 选项）与控制字符。
+/// 实际范围由 `rev-parse --verify <ref>^{commit}` 解析成 oid，不把用户输入直接交给 log。
+fn validate_log_ref(refr: &str) -> Result<(), GitError> {
+    if refr.is_empty()
+        || refr.starts_with('-')
+        || refr.contains('\0')
+        || refr.contains('\n')
+        || refr.contains('\r')
+    {
+        return Err(git_error(
+            "非法的分支过滤引用（空、以 - 开头或含控制字符）",
+            "validate_log_ref",
+        ));
+    }
+    Ok(())
+}
+
+/// 解析过滤引用为合法 oid（4–64 位十六进制）；非法 ref / 非提交对象都在此被拒。
+fn resolve_log_ref(app: &AppHandle, root: &Path, refr: &str) -> Result<String, GitError> {
+    validate_log_ref(refr)?;
+    let raw = exec(
+        app,
+        root,
+        &["rev-parse", "--verify", &format!("{refr}^{{commit}}")],
+        None,
+    )?;
+    let oid = raw.trim();
+    if !oid_regex_ok(oid) {
+        return Err(git_error(
+            format!("引用「{refr}」未解析为合法提交"),
+            "resolve_log_ref",
+        ));
+    }
+    Ok(oid.to_string())
+}
+
 /// log 参数构造（纯函数）：`--topo-order --date-order --decorate=full` + 分页 + 分支范围。
+/// G4：`ref_oid` 非空时直接以该提交为范围（忽略 scope/include_remote）；否则按原作用域。
 /// 多取 1 条用于判定 hasMore，由 `trim_log_records` 裁掉。
 fn log_args(
     scope: &str,
@@ -533,6 +578,7 @@ fn log_args(
     skip: usize,
     limit: usize,
     has_head: bool,
+    ref_oid: Option<&str>,
 ) -> Vec<String> {
     let mut args = vec![
         "log".to_string(),
@@ -545,18 +591,22 @@ fn log_args(
         "--max-count".to_string(),
         (limit + 1).to_string(),
     ];
-    match scope {
-        "all" if include_remote => args.push("--all".to_string()),
-        "all" => {
-            args.push("--branches".to_string());
-            args.push("--tags".to_string());
-            if has_head {
+    if let Some(oid) = ref_oid {
+        args.push(oid.to_string());
+    } else {
+        match scope {
+            "all" if include_remote => args.push("--all".to_string()),
+            "all" => {
+                args.push("--branches".to_string());
+                args.push("--tags".to_string());
+                if has_head {
+                    args.push("HEAD".to_string());
+                }
+            }
+            _ => {
+                // scope=head 且无 HEAD 由命令层提前返回空页，不会走到这里
                 args.push("HEAD".to_string());
             }
-        }
-        _ => {
-            // scope=head 且无 HEAD 由命令层提前返回空页，不会走到这里
-            args.push("HEAD".to_string());
         }
     }
     args
@@ -591,18 +641,23 @@ pub async fn git_log_page(
     limit: usize,
     scope: String,
     include_remote: bool,
+    refr: Option<String>,
 ) -> Result<GitLogRaw, GitError> {
     let limit = limit.clamp(1, 1000);
     let root_path = Path::new(&root);
+    let ref_oid = match refr.as_deref() {
+        Some(s) if !s.is_empty() => Some(resolve_log_ref(&app, root_path, s)?),
+        _ => None,
+    };
     let has_head = exec_bytes(&app, root_path, &["rev-parse", "--verify", "HEAD"], None).is_ok();
-    if !has_head && scope != "all" {
+    if ref_oid.is_none() && !has_head && scope != "all" {
         return Ok(GitLogRaw {
             root,
             raw: String::new(),
             has_more: false,
         });
     }
-    let args = log_args(&scope, include_remote, skip, limit, has_head);
+    let args = log_args(&scope, include_remote, skip, limit, has_head, ref_oid.as_deref());
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let raw = exec(&app, root_path, &refs, None)?;
     let (raw, has_more) = trim_log_records(&raw, limit);
@@ -781,6 +836,19 @@ pub async fn git_branches(app: AppHandle, root: String) -> Result<GitBranchesRaw
     Ok(GitBranchesRaw { root, raw })
 }
 
+/// G4：全部本地/远程分支与标签的完整 ref（每行 `refs/heads/…` / `refs/remotes/…` / `refs/tags/…`）。
+/// 供 Graph 过滤条按任意引用过滤；空仓库返回空原文，解析/分类在前端 refModel.ts。
+#[tauri::command(async)]
+pub async fn git_refs(app: AppHandle, root: String) -> Result<GitRefsRaw, GitError> {
+    let raw = exec(
+        &app,
+        Path::new(&root),
+        &["for-each-ref", "--format=%(refname)"],
+        None,
+    )?;
+    Ok(GitRefsRaw { root, raw })
+}
+
 /// 切换分支 / detached 到提交哈希。ref 先与分支列表比对，未命中再按 oid 校验；
 /// 任何以 `-` 开头的输入被拒（防选项注入）。成功后 mutating=true 触发全量重读。
 #[tauri::command(async)]
@@ -882,19 +950,32 @@ mod tests {
 
     #[test]
     fn log_args_cover_scope_and_pagination() {
-        let all = log_args("all", true, 200, 200, true);
+        let all = log_args("all", true, 200, 200, true, None);
         assert!(all.iter().any(|a| a == "--all"));
         assert!(all.iter().any(|a| a == "--decorate=full"));
         assert!(all.iter().any(|a| a == "201"), "limit+1 判 hasMore");
         assert!(all.iter().any(|a| a == "--skip"));
-        let local = log_args("all", false, 0, 50, true);
+        let local = log_args("all", false, 0, 50, true, None);
         assert!(local.iter().any(|a| a == "--branches"));
         assert!(!local.iter().any(|a| a == "--all"));
         assert!(local.iter().any(|a| a == "HEAD"));
-        let unborn = log_args("all", false, 0, 50, false);
+        let unborn = log_args("all", false, 0, 50, false, None);
         assert!(!unborn.iter().any(|a| a == "HEAD"), "空仓库不能带 HEAD");
-        let head = log_args("head", false, 0, 50, true);
+        let head = log_args("head", false, 0, 50, true, None);
         assert!(head.iter().any(|a| a == "HEAD"));
+    }
+
+    #[test]
+    fn log_args_ref_override_and_validate_log_ref() {
+        let oid = "0123456789abcdef0123456789abcdef01234567";
+        let filtered = log_args("all", true, 0, 50, true, Some(oid));
+        assert!(filtered.iter().any(|a| a == oid), "过滤引用解析为 oid 作为范围");
+        assert!(!filtered.iter().any(|a| a == "--all"), "指定引用时忽略原作用域");
+        assert!(!filtered.iter().any(|a| a == "HEAD"), "指定引用时不再追加 HEAD");
+        assert!(validate_log_ref("refs/heads/feature/中文").is_ok());
+        for bad in ["", "--all", "-x", "refs/heads/a\nb", "a\0b"] {
+            assert!(validate_log_ref(bad).is_err(), "bad log ref: {bad}");
+        }
     }
 
     #[test]
