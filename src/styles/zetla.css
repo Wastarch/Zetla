@@ -9980,14 +9980,46 @@ body.row-resizing {
   cursor: pointer;
 }
 
+/* 非文本缓冲激活时清掉渲染在 body 上的残留浮层（CM 补全/悬浮提示），
+   否则切到 diff 后它们会盖在正文上形成灰色圆角遮挡块。
+   注意不能连带隐藏 .drag-ghost——项目树拖拽在 diff 标签下仍需影像反馈。 */
+body.pane-float-suppressed .cm-tooltip,
+body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
+
 /* diff 审阅标签页（统一 diff 只读渲染；P1 起扩展为源码/PDF 并排） */
 .diff-pane {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
+  isolation: isolate;
   background: var(--paper);
   color: var(--paper-ink);
+}
+/* 行正文自身也必须是无装饰的纯文本容器：它是 flex item（宽度贴内容），
+   一旦被外部样式加上底色/圆角/内边距，就会变成逐行的圆角块盖住上下行。 */
+.diff-text {
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  color: inherit;
+  font: inherit;
+}
+/* 行内着色片段只改字色，绝不引入背景/边框/阴影/绝对定位，
+   避免被全局样式误渲染成圆角「药丸」浮层遮挡代码。 */
+.diff-text span {
+  position: static !important;
+  display: inline !important;
+  float: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
 }
 .diff-pane-head {
   display: flex;
@@ -10011,7 +10043,9 @@ body.row-resizing {
 .diff-pane-view button.active {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent-ink, var(--txt-1));
+  /* 不能用 --accent-ink（白字，配浅色 accent-soft 会不可见）；用强调色保证浅/深底都可读 */
+  color: var(--accent);
+  font-weight: 600;
 }
 .diff-pane-view button:disabled { opacity: 0.5; cursor: default; }
 /* G4：classHighlighter 的 tok-* 类 → 主题高亮令牌（随风格包与亮暗模式切换） */
@@ -10094,7 +10128,9 @@ body.row-resizing {
 .graph-check { display: inline-flex; align-items: center; gap: 5px; color: var(--txt-2); cursor: pointer; }
 .graph-check.disabled { opacity: 0.45; cursor: default; }
 .graph-count { margin-left: auto; color: var(--txt-3); font-size: 10.5px; }
-.graph-scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; }
+/* 主体区：表格与详情抽屉并排（抽屉参与布局，不用绝对定位盖住日期/作者/哈希列） */
+.graph-main { position: relative; display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.graph-scroll { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; }
 .graph-body { display: flex; align-items: flex-start; min-height: 100%; }
 .graph-svg { position: sticky; left: 0; z-index: 1; flex: 0 0 auto; background: var(--paper); }
 .graph-head {
@@ -10119,6 +10155,7 @@ body.row-resizing {
   bottom: 0;
   width: 9px;
   cursor: col-resize;
+  touch-action: none;
   z-index: 1;
 }
 .graph-col-resize:hover { background: var(--accent-soft); }
@@ -10163,17 +10200,15 @@ body.row-resizing {
 .graph-oid { font-family: ui-monospace, Consolas, "Courier New", monospace; }
 .graph-sentinel { padding: 10px; text-align: center; color: var(--txt-3); font-size: 10.5px; }
 .graph-drawer {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 3;
+  position: relative;
+  flex: 0 0 min(380px, 60%);
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  width: min(380px, 60%);
   background: var(--bg-1);
   border-left: 1px solid var(--line);
   box-shadow: -4px 0 12px rgba(0, 0, 0, 0.08);
+  z-index: 1;
 }
 .graph-drawer-head {
   display: flex;

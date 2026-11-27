@@ -6,7 +6,12 @@ import {
   refLabel,
   restoreRefFilter,
 } from "../src/modules/git/refModel.ts";
-import { visibleRange } from "../src/modules/git/graphVirtual.ts";
+import {
+  clampColumn,
+  fitColumnWidth,
+  rowCenterY,
+  visibleRange,
+} from "../src/modules/git/graphVirtual.ts";
 import { LANE_PALETTE_DARK, LANE_PALETTE_LIGHT, laneColor } from "../src/modules/git/graphLayout.ts";
 
 let failures = 0;
@@ -66,6 +71,22 @@ check(
   visibleRange(-100, Number.NaN, 10).start === 0 && visibleRange(0, 0, 10).end === 10,
   "负滚动/非法视口安全回退（仅 overscan）",
 );
+
+// ── 虚拟滚动节点坐标 / 列宽预算（UI 回归） ──────────────────
+check(rowCenterY(0, 0, 30) === 15, "首行节点在窗口内 y=15");
+check(rowCenterY(88, 88, 30) === 15, "滚动后首条可见行仍在窗口顶部（不再叠加 start 偏移）");
+check(rowCenterY(100, 88, 30) === 375, "窗口内第 12 行 y 按相对下标计算");
+check(rowCenterY(88, 0, 30) - rowCenterY(0, 0, 30) === 88 * 30, "相对坐标仍保持行间绝对间距");
+
+const baseCols = { date: 76, author: 84, oid: 62 };
+check(clampColumn(300, 76) === 240 && clampColumn(10, 76) === 40, "单列钳在 40–240");
+check(clampColumn(Number.NaN, 76) === 76, "坏列宽回落默认值");
+const grown = fitColumnWidth(baseCols, "date", 300, 300);
+check(grown.date === 154 && grown.author === 84 && grown.oid === 62, "超预算时从被拖列扣回，其他列不动");
+check(grown.date + grown.author + grown.oid === 300, "三列合计被钳到预算内，说明列保住 90px");
+const tight = fitColumnWidth(baseCols, "author", 240, 150);
+check(tight.author === 40 && tight.date + tight.author + tight.oid === 178, "极窄预算仍保留最小列宽，说明列不会被挤成 0");
+check(fitColumnWidth(baseCols, "oid", 62, 1000).oid === 62, "预算充足时拖动值原样生效");
 
 // ── D8 调色板 ─────────────────────────────────────────────
 check(laneColor(0, "light") === LANE_PALETTE_LIGHT[0], "亮色轨道首色一致");

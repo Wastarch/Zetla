@@ -20,7 +20,14 @@ import { InsertCtxMenu } from "@/ui/InsertCtxMenu";
 import { detectGit, gitErrorText } from "./gitClient";
 import { publishGitMutation } from "./gitMutations";
 import { laneColor, layoutGraph } from "./graphLayout";
-import { visibleRange } from "./graphVirtual";
+import {
+  clampColumn,
+  fitColumnWidth,
+  rowCenterY,
+  visibleRange,
+  type GraphColumnKey,
+  type GraphColumns,
+} from "./graphVirtual";
 import { parseCommitDetail, parseDecorations, parseLog } from "./logModel";
 import {
   parseRefs,
@@ -44,18 +51,7 @@ const SHOW_REMOTE_KEY = "zetla.git.graph.showRemote";
 const REF_KEY = "zetla.git.graph.ref";
 const COLUMNS_KEY = "zetla.git.graph.columns";
 
-interface GraphColumns {
-  date: number;
-  author: number;
-  oid: number;
-}
 const DEFAULT_COLUMNS: GraphColumns = { date: 76, author: 84, oid: 62 };
-
-function clampColumn(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(40, Math.min(240, Math.round(value)))
-    : fallback;
-}
 
 /** 列宽持久化恢复：坏数据/隐私模式回退默认值，避免布局塌成 0 宽。 */
 function loadColumns(): GraphColumns {
@@ -130,7 +126,10 @@ export default function GitGraphTab() {
   // G4：列宽（localStorage 记忆）+ 虚拟滚动视口 + D8 亮暗轨道色板
   const mode = useSettingsStore((s) => s.effectiveTheme);
   const [columns, setColumns] = useState<GraphColumns>(loadColumns);
+  // 拖动中同步镜像：指针事件里直接读它，避免 onPointerUp 拿到上一次渲染的旧闭包。
+  const columnsRef = useRef(columns);
   const [viewport, setViewport] = useState({ top: 0, height: 600 });
+  const [containerWidth, setContainerWidth] = useState(900);
   const resizeRef = useRef<{ key: keyof GraphColumns; startX: number; startW: number } | null>(null);
 
   const generationRef = useRef(0);
@@ -152,7 +151,13 @@ export default function GitGraphTab() {
     () => refFilterOptions(refs, showRemote),
     [refs, showRemote],
   );
-  const gridColumns = `minmax(0, 1fr) ${columns.date}px ${columns.author}px ${columns.oid}px`;
+  // 表头与数据行共用同一套 grid：表头要有与轨道等宽的左侧留白，否则拖列宽后两侧不对齐。
+  const gridColumns = `minmax(90px, 1fr) ${columns.date}px ${columns.author}px ${columns.oid}px`;
+  // 列宽总预算：给说明列留 90px，3 个 8px 间距 + 两侧 10px 内边距，避免说明列被挤成 0 宽。
+  const columnBudget = Math.max(
+    3 * 40,
+    containerWidth - graphWidth - 90 - 3 * 8 - 2 * 10,
+  );
   const range = visibleRange(viewport.top, viewport.height, rows.length, ROW_H);
   const visible = useMemo(
     () =>
@@ -214,11 +219,19 @@ export default function GitGraphTab() {
     };
   }, [root, detect?.available, revision]);
 
-  // 虚拟滚动：视口高度实测；过滤/刷新后回到顶部并重置窗口。
+  // 虚拟滚动：视口尺寸实测（ResizeObserver，表头/行共用 containerWidth 预算）；
+  // 过滤/刷新后回到顶部并重置窗口。
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) setViewport((v) => ({ ...v, height: el.clientHeight }));
-  }, [detect?.available, entries.length]);
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      setViewport((v) => ({ ...v, height: entry.contentRect.height }));
+      setContainerWidth(entry.contentRect.width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [detect?.available, root, error]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -227,7 +240,7 @@ export default function GitGraphTab() {
   }, [root, scope, showRemote, refFilter, revision]);
 
   // 列宽拖动：指针事件（Tauri v2 Windows 下 HTML5 draggable 会被拦截），松手写 localStorage。
-  const onResizeDown = (key: keyof GraphColumns, e: ReactPointerEvent<HTMLElement>) => {
+  const onResizeDown = (key: GraphColumnKey, e: ReactPointerEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -237,13 +250,21 @@ export default function GitGraphTab() {
     const st = resizeRef.current;
     if (!st) return;
     const delta = e.clientX - st.startX;
-    setColumns((c) => ({ ...c, [st.key]: clampColumn(st.startW + delta, st.startW) }));
+    // 拖宽一列时若挤占说明列，把溢出量从当前列扣回，保持表格不塌。
+    const next = fitColumnWidth(
+      columnsRef.current,
+      st.key,
+      st.startW + delta,
+      columnBudget,
+    );
+    columnsRef.current = next;
+    setColumns(next);
   };
   const onResizeUp = () => {
     if (!resizeRef.current) return;
     resizeRef.current = null;
     try {
-      localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
+      localStorage.setItem(COLUMNS_KEY, JSON.stringify(columnsRef.current));
     } catch {
       /* 隐私模式下不可用则忽略 */
     }
@@ -437,6 +458,9 @@ export default function GitGraphTab() {
         <span className="graph-count">{entries.length} 条{hasMore ? "+" : ""}</span>
       </div>
 
+      {/* 主体区：表格与详情抽屉并排。抽屉参与 flex 布局而不是绝对定位浮层，
+          否则会盖住日期/作者/哈希列，且拖动列宽时宽度基准互相错位。 */}
+      <div className="graph-main">
       {error ? (
         <div className="side-empty">
           <Icon name="alert" size={22} />
@@ -454,7 +478,10 @@ export default function GitGraphTab() {
             setViewport({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })
           }
         >
-          <div className="graph-head" style={{ gridTemplateColumns: gridColumns }}>
+          <div
+            className="graph-head"
+            style={{ gridTemplateColumns: gridColumns, paddingLeft: graphWidth + 10 }}
+          >
             <span>提交说明</span>
             <span className="graph-col">
               日期
@@ -465,6 +492,7 @@ export default function GitGraphTab() {
                 onPointerMove={onResizeMove}
                 onPointerUp={onResizeUp}
                 onPointerCancel={onResizeUp}
+                onLostPointerCapture={onResizeUp}
               />
             </span>
             <span className="graph-col">
@@ -476,6 +504,7 @@ export default function GitGraphTab() {
                 onPointerMove={onResizeMove}
                 onPointerUp={onResizeUp}
                 onPointerCancel={onResizeUp}
+                onLostPointerCapture={onResizeUp}
               />
             </span>
             <span className="graph-col">
@@ -487,6 +516,7 @@ export default function GitGraphTab() {
                 onPointerMove={onResizeMove}
                 onPointerUp={onResizeUp}
                 onPointerCancel={onResizeUp}
+                onLostPointerCapture={onResizeUp}
               />
             </span>
           </div>
@@ -502,7 +532,9 @@ export default function GitGraphTab() {
                 aria-hidden="true"
               >
                 {visible.map(({ index, row }) => {
-                  const y = index * ROW_H + ROW_H / 2;
+                  // SVG 本身已 translateY(start*ROW_H)，子元素必须用窗口内相对 y；
+                  // 用绝对 y 会让轨道整体再下移 start 行，与提交行错位。
+                  const y = rowCenterY(index, range.start, ROW_H);
                   const x = LANE_X + row.lane * LANE_STEP;
                   return (
                     <g key={row.oid}>
@@ -686,6 +718,7 @@ export default function GitGraphTab() {
           )}
         </aside>
       )}
+      </div>
     </div>
   );
 }

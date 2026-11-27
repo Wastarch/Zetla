@@ -130,6 +130,15 @@ export function EditorWorkspace() {
     if (!findOpen) clearAllSearchQueries();
   }, [findOpen]);
 
+  // 切到非文本缓冲（diff / Graph / 图片 / PDF）时，隐藏上一个编辑器残留的浮层。
+  // CM6 的补全/悬浮提示渲染在 body 上，不随 buffer-pane 的 hidden 一起消失，
+  // 会浮在 diff 正文上遮挡代码；拖拽影像同理。
+  useEffect(() => {
+    const floating = activeKind !== "text";
+    document.body.classList.toggle("pane-float-suppressed", floating);
+    return () => document.body.classList.remove("pane-float-suppressed");
+  }, [activeKind]);
+
   // 切到非文本缓冲（图片 / PDF）时关闭查找面板
   useEffect(() => {
     if (findOpen && activeKind !== "text") useFindStore.getState().closeFind();
