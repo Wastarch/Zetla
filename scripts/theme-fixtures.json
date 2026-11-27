@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "builtinIds": ["zetla", "neumorph"],
+  "fixtures": [
+    {
+      "file": "demo.zetla-theme",
+      "id": "demo",
+      "expect": "ok",
+      "reason": "",
+      "manifest": {
+        "schemaVersion": 1,
+        "id": "demo",
+        "name": "Demo 暖纸",
+        "version": "1.0.0",
+        "modes": ["light", "dark"]
+      },
+      "cssLines": [
+        "[data-theme='demo'] {",
+        "  --font-ui: Georgia, 'Times New Roman', 'Songti SC', serif;",
+        "  --font-sans: Georgia, 'Times New Roman', 'Songti SC', serif;",
+        "  --font-mono: 'Courier New', Consolas, monospace;",
+        "  --font-serif: Georgia, 'Times New Roman', 'Songti SC', serif;",
+        "  --paper: #f8f4ea;",
+        "  --paper-ink: #2d2820;",
+        "  --t-bg-light: #f3eee3;",
+        "  --t-bg-2-light: #f8f4ea;",
+        "  --t-bg-3-light: #fffcf5;",
+        "  --t-bg-4-light: #efe9db;",
+        "  --t-line-light: #d8cdb8;",
+        "  --t-line-soft-light: #e7dfcf;",
+        "  --t-line-hl-light: rgba(150, 96, 42, 0.08);",
+        "  --t-txt-light: #34302a;",
+        "  --t-txt-2-light: #4a443a;",
+        "  --t-txt-3-light: #6e6659;",
+        "  --t-accent-light: #9a5b25;",
+        "  --t-accent-2-light: #7a451a;",
+        "  --t-accent-soft-light: rgba(154, 91, 37, 0.12);",
+        "  --t-accent-ink-light: #ffffff;",
+        "  --t-ok-light: #2f7a55;",
+        "  --t-warn-light: #9c6712;",
+        "  --t-err-light: #b23b30;",
+        "  --t-info-light: #9a5b25;",
+        "  --t-sel-light: rgba(154, 91, 37, 0.18);",
+        "  --t-editor-bg-light: #fffdf7;",
+        "  --t-shadow-light: 0 18px 50px rgba(70, 52, 30, 0.16);",
+        "  --t-bg-dark: #1e1c19;",
+        "  --t-bg-2-dark: #26231f;",
+        "  --t-bg-3-dark: #302c26;",
+        "  --t-bg-4-dark: #2b2722;",
+        "  --t-line-dark: #423b30;",
+        "  --t-line-soft-dark: #353029;",
+        "  --t-line-hl-dark: rgba(214, 157, 96, 0.08);",
+        "  --t-txt-dark: #e8e2d6;",
+        "  --t-txt-2-dark: #d2c9b8;",
+        "  --t-txt-3-dark: #9c9283;",
+        "  --t-accent-dark: #d69d60;",
+        "  --t-accent-2-dark: #e6b681;",
+        "  --t-accent-soft-dark: rgba(214, 157, 96, 0.15);",
+        "  --t-accent-ink-dark: #241a10;",
+        "  --t-ok-dark: #78b894;",
+        "  --t-warn-dark: #d6a454;",
+        "  --t-err-dark: #dd8175;",
+        "  --t-info-dark: #d69d60;",
+        "  --t-sel-dark: rgba(214, 157, 96, 0.2);",
+        "  --t-editor-bg-dark: #201d19;",
+        "  --t-shadow-dark: 0 18px 50px rgba(0, 0, 0, 0.5);",
+        "  --t-hl-meta-light: #8c8070;",
+        "  --t-hl-meta-dark: #998d7c;",
+        "  --t-hl-comment-light: #9a8f7d;",
+        "  --t-hl-comment-dark: #857a69;",
+        "  --t-hl-string-light: #4f7d52;",
+        "  --t-hl-string-dark: #8fbf8f;",
+        "  --t-hl-keyword-light: #9a5b25;",
+        "  --t-hl-keyword-dark: #d69d60;",
+        "  --t-hl-heading-light: #7a451a;",
+        "  --t-hl-heading-dark: #e6b681;",
+        "  --t-hl-operator-light: #b26a2e;",
+        "  --t-hl-operator-dark: #e0a86a;",
+        "  --t-hl-bracket-light: #6e6659;",
+        "  --t-hl-bracket-dark: #9c9283;",
+        "  --t-hl-class-light: #8b4f7a;",
+        "  --t-hl-class-dark: #d69ac0;",
+        "  --t-hl-strong-light: #34302a;",
+        "  --t-hl-strong-dark: #e8e2d6;",
+        "  --t-hl-emphasis-light: #34302a;",
+        "  --t-hl-emphasis-dark: #e8e2d6;",
+        "  --t-hl-monospace-light: #34302a;",
+        "  --t-hl-monospace-dark: #e8e2d6;",
+        "  --t-hl-invalid-light: #b23b30;",
+        "  --t-hl-invalid-dark: #dd8175;",
+        "}",
+        "[data-theme='demo'][data-mode='dark'] {",
+        "  --paper: #e9e2d3;",
+        "}"
+      ]
+    },
+    {
+      "file": "bad-id.zetla-theme",
+      "id": "Demo-ID",
+      "expect": "err",
+      "reason": "主题 id 含大写，违反 valid_theme_id",
+      "manifest": {
+        "schemaVersion": 1,
+        "id": "Demo-ID",
+        "name": "非法 ID",
+        "version": "1.0.0",
+        "modes": ["light"]
+      },
+      "cssLines": [
+        "[data-theme='Demo-ID'] {",
+        "  --t-bg-light: #f3eee3;",
+        "}"
+      ]
+    },
+    {
+      "file": "bad-css.zetla-theme",
+      "id": "badcss",
+      "expect": "err",
+      "reason": "普通 CSS 属性 background 不在令牌白名单",
+      "manifest": {
+        "schemaVersion": 1,
+        "id": "badcss",
+        "name": "非法属性",
+        "version": "1.0.0",
+        "modes": ["light"]
+      },
+      "cssLines": [
+        "[data-theme='badcss'] {",
+        "  background: red;",
+        "}"
+      ]
+    },
+    {
+      "file": "url-css.zetla-theme",
+      "id": "urlcss",
+      "expect": "err",
+      "reason": "令牌值含 url( 远程资源",
+      "manifest": {
+        "schemaVersion": 1,
+        "id": "urlcss",
+        "name": "远程 URL",
+        "version": "1.0.0",
+        "modes": ["light"]
+      },
+      "cssLines": [
+        "[data-theme='urlcss'] {",
+        "  --font-ui: url(http://evil/x);",
+        "}"
+      ]
+    }
+  ]
+}

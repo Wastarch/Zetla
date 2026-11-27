@@ -594,4 +594,62 @@ mod tests {
         assert!(validate_css(css, id).is_ok());
         assert!(validate_css("[data-theme='demo'] { box-shadow: none; }", id).is_err());
     }
+
+    /// N6.2/N6.3 · 从单一真源 scripts/theme-fixtures.json 驱动完整导入链：
+    /// demo 通过并落盘可读回；三个负例在写盘前被拒，目标目录保持为空。
+    #[test]
+    fn n6_fixture_packages_import_and_reject_without_writing() {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../scripts/theme-fixtures.json")).unwrap();
+        let builtins: Vec<String> = data["builtinIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        let fixtures = data["fixtures"].as_array().unwrap();
+        assert_eq!(fixtures.len(), 4, "应有 1 个合法包 + 3 个负例包");
+
+        for f in fixtures {
+            let id = f["id"].as_str().unwrap();
+            let expect_ok = f["expect"].as_str().unwrap() == "ok";
+            let manifest = serde_json::to_vec(&f["manifest"]).unwrap();
+            let css = f["cssLines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+            let zip = zip_of(&[("theme.json", manifest.as_slice()), ("theme.css", css.as_slice())]);
+            let root = tmp_root("n6-import");
+            // 与 import_theme 同序：解压 → 校验 → 通过后才 install
+            let result = read_theme_zip(&zip)
+                .and_then(|(m, c)| validate_bundle(&m, &c, &builtins))
+                .and_then(|b| install_bundle(&root, &b).map(|_| b));
+            if expect_ok {
+                let b = result.unwrap_or_else(|e| panic!("fixture {id} 应导入成功：{e}"));
+                assert_eq!(b.id, "demo");
+                assert!(root.join("demo/theme.json").is_file());
+                assert!(root.join("demo/theme.css").is_file());
+                let loaded = load_bundle_dir(&root.join("demo"), &builtins).unwrap();
+                assert_eq!(loaded.id, "demo");
+                assert_eq!(loaded.modes, vec!["light".to_string(), "dark".to_string()]);
+                assert!(loaded.css.contains("--t-hl-meta-light"));
+            } else {
+                let err = match result {
+                    Err(e) => e,
+                    Ok(_) => panic!("fixture {id} 应被拒绝"),
+                };
+                assert!(!err.is_empty(), "拒绝须给出具体原因");
+                assert_eq!(
+                    fs::read_dir(&root).unwrap().count(),
+                    0,
+                    "负例 {id} 校验失败后不应落盘"
+                );
+            }
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
 }
