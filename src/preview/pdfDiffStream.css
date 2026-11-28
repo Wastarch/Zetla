@@ -140,8 +140,25 @@
   border: 1px solid var(--pvd-rule);
   font-size: 11px;
 }
-.pv-diff-unplaced-title { color: var(--pvd-dim); margin-bottom: 6px; }
-.pv-diff-unplaced-row { display: flex; gap: 10px; align-items: center; padding: 2px 0; }
+.pv-diff-unplaced-title { color: var(--pvd-dim); margin-bottom: 8px; }
+.pv-diff-unplaced-card {
+  border: 1px solid var(--pvd-rule);
+  background: var(--paper);
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.pv-diff-unplaced-card:last-child { margin-bottom: 0; }
+.pv-diff-unplaced-card.sel { box-shadow: 0 0 0 2px var(--pvd-sel); }
+.pv-diff-unplaced-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 5px;
+  border-bottom: 1px solid var(--pvd-rule);
+  color: var(--pvd-dim);
+  font-size: 10px;
+}
 
 .pv-diff-paper {
   margin: 0 auto;

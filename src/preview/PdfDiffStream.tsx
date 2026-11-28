@@ -7,6 +7,7 @@
 // 样式原型 docs/dev/预览面板Diff样式原型.html；内容表面例外见 UI_INVENTORY I-11。
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { jumpToFile } from "@/editor/jump";
+import { synctexApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import { neighborHunkId } from "@/diff/hunkModel";
 import { sessionHunkActions, type HunkAction } from "@/diff/actionModel";
@@ -15,7 +16,9 @@ import {
   bandPageText,
   buildDiffStream,
   inlinePlacement,
+  placementFromRect,
   type DiffStreamBlock,
+  type InlinePlacement,
 } from "./diffStreamModel";
 import { PdfPageView } from "./PdfPageView";
 import type { PDFDocumentProxy } from "./pdfjs";
@@ -136,6 +139,8 @@ export interface PdfDiffStreamProps {
   /** 修改后 PDF：整页照常渲染，条带只覆盖在改动位置上 */
   doc: PDFDocumentProxy | null;
   baseSize: { w: number; h: number } | null;
+  /** 当前预览 PDF 的磁盘路径：精算锚点没命中时用它自己的 Synctex 正查兜底 */
+  pdfPath: string | null;
   onLink: (link: PageLink) => void;
   onTextRendered: (page: number) => void;
 }
@@ -148,6 +153,7 @@ export default function PdfDiffStream({
   onScroll,
   doc,
   baseSize,
+  pdfPath,
   onLink,
   onTextRendered,
 }: PdfDiffStreamProps) {
@@ -161,6 +167,10 @@ export default function PdfDiffStream({
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [paperWidth, setPaperWidth] = useState(0);
+  /** 主 PDF 的 Synctex 正查兜底：精算锚点没命中时仍能把红绿条带放回原位 */
+  const [livePlacements, setLivePlacements] = useState<ReadonlyMap<string, InlinePlacement>>(
+    () => new Map(),
+  );
   const blockRefs = useRef(new Map<string, HTMLElement>());
 
   // 整页视图按容器宽度 fit-width，再乘外壳传进来的缩放
@@ -176,6 +186,63 @@ export default function PdfDiffStream({
 
   const model = useMemo(() => buildDiffStream(session), [session]);
   const actions = sessionHunkActions(session);
+
+  // 精算锚点/region 命中的改动不需要兜底；只查「没有落点」的那些，一次 IPC 发完。
+  // 右侧 PDF 就是工作区当前编译产物，源码行号与它一一对应，Synctex 正查可直接定位。
+  const needFallback = useMemo(
+    () =>
+      model
+        .filter((b) => !session.regions.some((r) => r.hunkId === b.hunk.id && r.after))
+        .filter((b) => !session.anchors[`${b.hunk.id}:after`])
+        .map((b) => b.hunk),
+    [model, session.regions, session.anchors],
+  );
+  const fallbackKey = needFallback.map((h) => `${h.id}@${h.newRange[0]}`).join("|");
+  useEffect(() => {
+    if (!pdfPath || !baseSize || needFallback.length === 0) return;
+    let alive = true;
+    const root = session.root.replace(/[\\/]+$/, "");
+    // request 与 hunkId 平行数组：即使两处改动同一行也不会互相串位
+    const ids: string[] = [];
+    const requests = needFallback
+      .map((h) => ({
+        id: h.id,
+        file: `${root}/${h.file.replace(/\\/g, "/")}`,
+        line: h.newRange[1] > 0 ? h.newRange[0] : h.oldRange[0],
+      }))
+      .filter((q) => {
+        if (q.line <= 0) return false;
+        ids.push(q.id);
+        return true;
+      })
+      .map(({ file, line }) => ({ file, line }));
+    if (requests.length === 0) return;
+    void synctexApi
+      .batchView(pdfPath, requests)
+      .then((hits) => {
+        if (!alive) return;
+        const found = new Map<string, InlinePlacement>();
+        hits.forEach((hit, i) => {
+          const id = ids[i];
+          if (!hit || !id) return;
+          found.set(
+            id,
+            placementFromRect(
+              { page: hit.page, x: hit.x, y: hit.y, width: hit.width, height: hit.height },
+              baseSize.w,
+            ),
+          );
+        });
+        setLivePlacements(found);
+      })
+      .catch(() => {
+        if (alive) setLivePlacements(new Map());
+      });
+    return () => {
+      alive = false;
+    };
+    // fallbackKey 覆盖行号变化；pdfPath/session.root/baseSize 变化时重查
+  }, [pdfPath, session.root, baseSize?.w, fallbackKey]);
 
   // 选中变化 → 把改动块滚进视野（点左侧源码、工具条上一处/下一处都会走这里）
   useEffect(() => {
@@ -242,7 +309,12 @@ export default function PdfDiffStream({
   const unplaced: DiffStreamBlock[] = [];
   if (fullPaper && baseSize) {
     for (const block of model) {
-      const p = inlinePlacement(session, block.hunk.id, baseSize.w);
+      const p = inlinePlacement(
+        session,
+        block.hunk.id,
+        baseSize.w,
+        livePlacements.get(block.hunk.id) ?? null,
+      );
       if (!p || p.page > pages.length) {
         unplaced.push(block);
         continue;
@@ -380,22 +452,70 @@ export default function PdfDiffStream({
             ))}
             {unplaced.length > 0 ? (
               <div className="pv-diff-unplaced">
-                <div className="pv-diff-unplaced-title">以下改动没有排版落点（查看源码）</div>
-                {unplaced.map((b) => (
-                  <div key={b.hunk.id} className="pv-diff-unplaced-row">
-                    <span>修改 {b.index}</span>
-                    <button
-                      type="button"
-                      className="pv-diff-where"
-                      onClick={() => {
-                        selectHunk(b.hunk.id);
-                        onJumpSource(b);
+                <div className="pv-diff-unplaced-title">
+                  以下 {unplaced.length} 处改动没有排版落点（源码对照 · 点行号跳编辑器）
+                </div>
+                {unplaced.map((b) => {
+                  const line = b.hunk.newRange[1] > 0 ? b.hunk.newRange[0] : b.hunk.oldRange[0];
+                  return (
+                    <section
+                      key={b.hunk.id}
+                      ref={(el) => {
+                        if (el) blockRefs.current.set(b.hunk.id, el);
+                        else blockRefs.current.delete(b.hunk.id);
                       }}
+                      className={`pv-diff-unplaced-card${isSelected(b.hunk.id) ? " sel" : ""}`}
+                      onClick={() => selectHunk(b.hunk.id)}
                     >
-                      {b.hunk.file}:{b.hunk.newRange[0] || b.hunk.oldRange[0]}
-                    </button>
-                  </div>
-                ))}
+                      <div className="pv-diff-unplaced-head">
+                        <span className="pv-diff-no">修改 {b.index}</span>
+                        <button
+                          type="button"
+                          className="pv-diff-where"
+                          title={`${b.hunk.file}:${line} · 点击在编辑器中打开`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectHunk(b.hunk.id);
+                            onJumpSource(b);
+                          }}
+                        >
+                          {b.hunk.file.split(/[\\/]/).pop()}:{line}
+                        </button>
+                        <span className="pv-diff-spacer" />
+                        <button
+                          type="button"
+                          className="pv-diff-mini accept"
+                          title={actions.stage ? "暂存此块" : actions.reason ?? ""}
+                          disabled={!actions.stage || acting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onHunkAction("stage", b.hunk.id);
+                          }}
+                        >
+                          <Icon name="check" size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pv-diff-mini reject"
+                          title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
+                          disabled={!actions.restore || acting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onHunkAction("restore", b.hunk.id);
+                          }}
+                        >
+                          <Icon name="x" size={11} />
+                        </button>
+                      </div>
+                      {!isFolded(b.hunk.id) ? (
+                        <div className="pv-diff-inline-bands">
+                          <InlineBandView band={b.before} />
+                          <InlineBandView band={b.after} />
+                        </div>
+                      ) : null}
+                    </section>
+                  );
+                })}
               </div>
             ) : null}
           </div>

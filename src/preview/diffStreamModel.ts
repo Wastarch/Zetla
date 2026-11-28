@@ -155,38 +155,44 @@ export interface InlinePlacement {
   height: number;
 }
 
+/** 把任一来源的矩形（精算 region / 主 PDF Synctex 命中）统一成条带落点 */
+export function placementFromRect(
+  rect: { page: number; x: number; y: number; width: number; height: number },
+  pageW: number,
+): InlinePlacement {
+  const margin = Math.min(rect.x, Math.max(24, pageW * 0.1));
+  return {
+    page: rect.page,
+    x: rect.x,
+    y: rect.y,
+    // 宽度至少铺到右页边距，条带才像 Papilot 那样是一整行，而不是只框住一个词
+    width: Math.max(rect.width, pageW - margin * 2),
+    height: Math.max(rect.height, 12),
+  };
+}
+
 /**
  * 优先用词级精算给出的 `region.after` 矩形；纯删除等没有 after 的情况退回
- * Synctex 锚点。宽度至少铺到页面右页边距，条带才像 Papilot 那样是一整行，
- * 而不是只框住一个词。
+ * 精算的 Synctex 锚点；两者都没有（双侧精算未命中/未跑完）时用主 PDF 的
+ * Synctex 正查结果 `fallback` —— 右侧显示的就是工作区当前 PDF，源码行号
+ * 和它是一一对应的，不必等两侧快照编译完也能把红绿条带放回原位。
  */
 export function inlinePlacement(
   session: ReviewSession,
   hunkId: string,
   pageW: number,
+  fallback?: InlinePlacement | null,
 ): InlinePlacement | null {
   const region = session.regions.find((r) => r.hunkId === hunkId);
-  const rect = region?.after;
-  if (rect) {
-    const margin = Math.min(rect.x, Math.max(24, pageW * 0.1));
-    return {
-      page: rect.page,
-      x: rect.x,
-      y: rect.y,
-      width: Math.max(rect.width, pageW - margin * 2),
-      height: Math.max(rect.height, 12),
-    };
-  }
+  if (region?.after) return placementFromRect(region.after, pageW);
   const anchor = session.anchors[`${hunkId}:after`];
-  if (!anchor) return null;
-  const margin = Math.min(anchor.x, Math.max(24, pageW * 0.1));
-  return {
-    page: anchor.page,
-    x: anchor.x,
-    y: anchor.y,
-    width: Math.max(anchor.w, pageW - margin * 2),
-    height: Math.max(anchor.h, 12),
-  };
+  if (anchor) {
+    return placementFromRect(
+      { page: anchor.page, x: anchor.x, y: anchor.y, width: anchor.w, height: anchor.h },
+      pageW,
+    );
+  }
+  return fallback ?? null;
 }
 
 /**

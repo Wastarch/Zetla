@@ -819,6 +819,7 @@ export function PdfPreview({
             }}
             doc={doc}
             baseSize={baseSize}
+            pdfPath={pdfPath}
             onLink={handleLink}
             onTextRendered={onTextRendered}
           />
