@@ -146,6 +146,49 @@ export function bandPageText(band: DiffStreamBand): string {
   return band.side === "before" ? "无对应位置" : "未定位";
 }
 
+/** 改动条带在「修改后」整页上的落点（pt，y 自页顶向下） */
+export interface InlinePlacement {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 优先用词级精算给出的 `region.after` 矩形；纯删除等没有 after 的情况退回
+ * Synctex 锚点。宽度至少铺到页面右页边距，条带才像 Papilot 那样是一整行，
+ * 而不是只框住一个词。
+ */
+export function inlinePlacement(
+  session: ReviewSession,
+  hunkId: string,
+  pageW: number,
+): InlinePlacement | null {
+  const region = session.regions.find((r) => r.hunkId === hunkId);
+  const rect = region?.after;
+  if (rect) {
+    const margin = Math.min(rect.x, Math.max(24, pageW * 0.1));
+    return {
+      page: rect.page,
+      x: rect.x,
+      y: rect.y,
+      width: Math.max(rect.width, pageW - margin * 2),
+      height: Math.max(rect.height, 12),
+    };
+  }
+  const anchor = session.anchors[`${hunkId}:after`];
+  if (!anchor) return null;
+  const margin = Math.min(anchor.x, Math.max(24, pageW * 0.1));
+  return {
+    page: anchor.page,
+    x: anchor.x,
+    y: anchor.y,
+    width: Math.max(anchor.w, pageW - margin * 2),
+    height: Math.max(anchor.h, 12),
+  };
+}
+
 /**
  * 预览面板能否用这个会话渲染差异流。
  * openDiff 不写 sessionId（commit 视角更是 v1 统一 diff、无会话），左侧 DiffTab

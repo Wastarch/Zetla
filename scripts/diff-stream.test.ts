@@ -1,6 +1,12 @@
 // Preview 内嵌差异流 · 纯逻辑单测：词级高亮 / 会话→对照块组装 / 裁剪图与页码
 // 运行：node --experimental-strip-types scripts/diff-stream.test.ts
-import { buildDiffStream, wordDiffLines, bandPageText, sessionMatchesPreview } from "../src/preview/diffStreamModel.ts";
+import {
+  buildDiffStream,
+  wordDiffLines,
+  bandPageText,
+  sessionMatchesPreview,
+  inlinePlacement,
+} from "../src/preview/diffStreamModel.ts";
 import type { ReviewSession, SourceHunk, DiffLine } from "../src/types/diff.ts";
 
 let failures = 0;
@@ -135,6 +141,33 @@ console.log("=== 预览会话匹配（防误显示）===");
   check(!sessionMatchesPreview(s, { ...ok, commit: "abc123" }), "commit 视角（v1 diff）→ 不显示");
   check(!sessionMatchesPreview(null, ok), "无会话 → 不显示");
   check(!sessionMatchesPreview(s, null), "无 diff buffer → 不显示");
+}
+
+console.log("=== 整页原位条带落点 ===");
+{
+  const h = hunk("h-inline", [line("added", 10, 10, null, "新增行")]);
+  const s = session([h]);
+  s.regions = [
+    {
+      id: "r1",
+      hunkId: h.id,
+      kind: "modified",
+      before: null,
+      after: { page: 2, x: 72, y: 240, width: 80, height: 14 },
+      typeset: true,
+      sourceHint: null,
+    },
+  ];
+  const p = inlinePlacement(s, h.id, 612);
+  check(!!p && p.page === 2 && p.y === 240, "优先用 region.after 的页码与 y");
+  check(!!p && p.width >= 468, "宽度铺到页边距，不只是一个词的宽度");
+  check(!!p && p.height >= 14, "最小高度保留改动矩形高度");
+
+  const s2 = session([h]);
+  s2.anchors[`${h.id}:after`] = { page: 1, x: 60, y: 100, w: 30, h: 8 };
+  const p2 = inlinePlacement(s2, h.id, 612);
+  check(!!p2 && p2.page === 1 && p2.y === 100, "无 region.after 时退回 Synctex 锚点");
+  check(inlinePlacement(s2, "missing", 612) === null, "无 region / 锚点 → 不硬塞框");
 }
 
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} ${total - failures}/${total}`);

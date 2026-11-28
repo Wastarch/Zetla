@@ -11,7 +11,15 @@ import { Icon } from "@/ui/Icon";
 import { neighborHunkId } from "@/diff/hunkModel";
 import { sessionHunkActions, type HunkAction } from "@/diff/actionModel";
 import { useReviewStore } from "@/diff/reviewStore";
-import { bandPageText, buildDiffStream, type DiffStreamBlock } from "./diffStreamModel";
+import {
+  bandPageText,
+  buildDiffStream,
+  inlinePlacement,
+  type DiffStreamBlock,
+} from "./diffStreamModel";
+import { PdfPageView } from "./PdfPageView";
+import type { PDFDocumentProxy } from "./pdfjs";
+import type { PageLink } from "./pdfNav";
 import type { ReviewSession } from "@/types/diff";
 
 export const DIFF_ZOOM_MIN = 0.6;
@@ -125,9 +133,24 @@ export interface PdfDiffStreamProps {
   /** 由预览面板持有的滚动容器：切换模式时保存/恢复阅读位置 */
   scrollRef: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
+  /** 修改后 PDF：整页照常渲染，条带只覆盖在改动位置上 */
+  doc: PDFDocumentProxy | null;
+  baseSize: { w: number; h: number } | null;
+  onLink: (link: PageLink) => void;
+  onTextRendered: (page: number) => void;
 }
 
-export default function PdfDiffStream({ session, dirty, zoom, scrollRef, onScroll }: PdfDiffStreamProps) {
+export default function PdfDiffStream({
+  session,
+  dirty,
+  zoom,
+  scrollRef,
+  onScroll,
+  doc,
+  baseSize,
+  onLink,
+  onTextRendered,
+}: PdfDiffStreamProps) {
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
   const stageHunk = useReviewStore((s) => s.stageHunk);
@@ -137,7 +160,19 @@ export default function PdfDiffStream({ session, dirty, zoom, scrollRef, onScrol
   const refining = useReviewStore((s) => !!s.refining[session.id]);
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const [paperWidth, setPaperWidth] = useState(0);
   const blockRefs = useRef(new Map<string, HTMLElement>());
+
+  // 整页视图按容器宽度 fit-width，再乘外壳传进来的缩放
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const update = () => setPaperWidth(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [scrollRef, !!doc]);
 
   const model = useMemo(() => buildDiffStream(session), [session]);
   const actions = sessionHunkActions(session);
@@ -188,6 +223,39 @@ export default function PdfDiffStream({ session, dirty, zoom, scrollRef, onScrol
   const isFolded = (id: string) => folded.has(id);
   const isSelected = (id: string) => selectedHunkId === id;
 
+  // 完整 PDF 页 + 原位条带：有「修改后」PDF 就走这条；否则退回纯源码纸面
+  const fullPaper = !!doc && !!baseSize && paperWidth > 0;
+  const pageScale =
+    fullPaper && baseSize
+      ? Math.min(4, Math.max(0.25, ((paperWidth - 40) / baseSize.w) * zoom))
+      : 1;
+  const pages = fullPaper && doc ? Array.from({ length: doc.numPages }, (_, i) => i + 1) : [];
+
+  interface PlacedRow {
+    block: DiffStreamBlock;
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  }
+  const placedByPage = new Map<number, PlacedRow[]>();
+  const unplaced: DiffStreamBlock[] = [];
+  if (fullPaper && baseSize) {
+    for (const block of model) {
+      const p = inlinePlacement(session, block.hunk.id, baseSize.w);
+      if (!p || p.page > pages.length) {
+        unplaced.push(block);
+        continue;
+      }
+      const list = placedByPage.get(p.page) ?? [];
+      // 同页多处改动依次下推，避免两条半透明条带叠在一起
+      const top = Math.max(p.y, list.length > 0 ? list[list.length - 1]!.top + list[list.length - 1]!.height + 6 : 0);
+      const height = Math.max(p.height, 30);
+      list.push({ block, top, left: p.x, width: p.width, height });
+      placedByPage.set(p.page, list);
+    }
+  }
+
   return (
     <div className="pv-diff" style={{ ["--pv-diff-zoom" as string]: String(zoom) }}>
       {notice ? (
@@ -209,6 +277,129 @@ export default function PdfDiffStream({ session, dirty, zoom, scrollRef, onScrol
       ) : null}
 
       <div className="pv-diff-scroll" ref={scrollRef} onScroll={onScroll}>
+        {fullPaper && doc && baseSize ? (
+          <div className="pv-diff-full">
+            {pages.map((n) => (
+              <div
+                key={n}
+                className="pv-diff-page"
+                style={{ width: baseSize.w * pageScale, height: baseSize.h * pageScale }}
+              >
+                <PdfPageView
+                  doc={doc}
+                  pageNo={n}
+                  scale={pageScale}
+                  baseW={baseSize.w}
+                  baseH={baseSize.h}
+                  scrollRoot={scrollRef.current}
+                  findQuery=""
+                  findCurOcc={null}
+                  onLink={onLink}
+                  onTextRendered={onTextRendered}
+                />
+                {(placedByPage.get(n) ?? []).map((row) => {
+                  const b = row.block;
+                  const line =
+                    b.hunk.newRange[1] > 0 ? b.hunk.newRange[0] : b.hunk.oldRange[0];
+                  return (
+                    <section
+                      key={b.hunk.id}
+                      ref={(el) => {
+                        if (el) blockRefs.current.set(b.hunk.id, el);
+                        else blockRefs.current.delete(b.hunk.id);
+                      }}
+                      className={`pv-diff-inline${isSelected(b.hunk.id) ? " sel" : ""}`}
+                      style={{
+                        left: row.left * pageScale,
+                        top: row.top * pageScale,
+                        width: row.width * pageScale,
+                      }}
+                      onClick={() => selectHunk(b.hunk.id)}
+                    >
+                      <div className="pv-diff-inline-head">
+                        <span className="pv-diff-no">修改 {b.index}</span>
+                        <button
+                          type="button"
+                          className="pv-diff-where"
+                          title={`${b.hunk.file}:${line} · 点击在编辑器中打开`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectHunk(b.hunk.id);
+                            onJumpSource(b);
+                          }}
+                        >
+                          {b.hunk.file.split(/[\\/]/).pop()}:{line}
+                        </button>
+                        <span className="pv-diff-spacer" />
+                        <button
+                          type="button"
+                          className="pv-diff-mini accept"
+                          title={actions.stage ? "暂存此块" : actions.reason ?? ""}
+                          disabled={!actions.stage || acting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onHunkAction("stage", b.hunk.id);
+                          }}
+                        >
+                          <Icon name="check" size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pv-diff-mini reject"
+                          title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
+                          disabled={!actions.restore || acting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onHunkAction("restore", b.hunk.id);
+                          }}
+                        >
+                          <Icon name="x" size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pv-diff-mini"
+                          title="折叠/展开这一处"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleFold(b.hunk.id);
+                          }}
+                        >
+                          <Icon name={isFolded(b.hunk.id) ? "plus" : "minus"} size={11} />
+                        </button>
+                      </div>
+                      {!isFolded(b.hunk.id) ? (
+                        <div className="pv-diff-inline-bands">
+                          <InlineBandView band={b.before} />
+                          <InlineBandView band={b.after} />
+                        </div>
+                      ) : null}
+                    </section>
+                  );
+                })}
+              </div>
+            ))}
+            {unplaced.length > 0 ? (
+              <div className="pv-diff-unplaced">
+                <div className="pv-diff-unplaced-title">以下改动没有排版落点（查看源码）</div>
+                {unplaced.map((b) => (
+                  <div key={b.hunk.id} className="pv-diff-unplaced-row">
+                    <span>修改 {b.index}</span>
+                    <button
+                      type="button"
+                      className="pv-diff-where"
+                      onClick={() => {
+                        selectHunk(b.hunk.id);
+                        onJumpSource(b);
+                      }}
+                    >
+                      {b.hunk.file}:{b.hunk.newRange[0] || b.hunk.oldRange[0]}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : (
         <article className="pv-diff-paper">
           <div className="pv-diff-doc-title">排版差异对照</div>
           <div className="pv-diff-doc-sub">
@@ -294,7 +485,40 @@ export default function PdfDiffStream({ session, dirty, zoom, scrollRef, onScrol
             );
           })}
         </article>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** 整页视图里的紧凑条带：有排版裁剪图就贴图，否则显示带词级高亮的源码行 */
+function InlineBandView({ band }: { band: DiffStreamBlock["before"] }) {
+  return (
+    <div className={`pv-diff-inline-band ${band.side}`}>
+      {band.crop ? (
+        <img className="pv-diff-crop" src={band.crop} alt={`${band.side === "before" ? "修改前" : "修改后"}页面裁剪`} />
+      ) : null}
+      {band.hasLines ? (
+        <div className="pv-diff-inline-text">
+          {band.lines.map((line, i) => (
+            <div className="pv-diff-inline-line" key={i}>
+              {line.words.map((w, j) => (
+                <span key={j} className={w.changed ? "hl" : undefined}>
+                  {w.text}
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {!band.hasLines && !band.crop ? (
+        <span className="pv-diff-none">
+          {band.side === "before" ? "纯新增：修改前没有对应行" : "纯删除：修改后没有对应行"}
+        </span>
+      ) : null}
+      <span className="pv-diff-inline-tag">
+        {band.side === "before" ? "修改前" : "修改后"} · {bandPageText(band)}
+      </span>
     </div>
   );
 }

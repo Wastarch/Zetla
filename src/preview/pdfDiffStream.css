@@ -68,6 +68,81 @@
 .pv-diff-status.warn { background: var(--paper); color: var(--pvd-mod, #a86a12); }
 
 .pv-diff-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 60px; }
+/* ── 完整 PDF 页 + 原位差异条带（Papilot 式 stacked 形态） ── */
+.pv-diff-full {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+.pv-diff-page {
+  position: relative;
+  flex: none;
+}
+.pv-diff-inline {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  background: var(--paper);
+  border: 1px solid var(--pvd-rule);
+  box-shadow: 0 2px 8px rgba(30, 35, 50, 0.14);
+  font: 11px/1.5 var(--sans);
+  color: var(--pvd-ink);
+}
+.pv-diff-inline.sel { box-shadow: 0 0 0 2px var(--pvd-sel), 0 2px 8px rgba(30, 35, 50, 0.14); }
+.pv-diff-inline-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--pvd-rule);
+  color: var(--pvd-dim);
+  font-size: 9.5px;
+}
+.pv-diff-inline-bands { display: flex; flex-direction: column; }
+.pv-diff-inline-band {
+  position: relative;
+  padding: 5px 58px 5px 8px;
+  min-height: 22px;
+}
+.pv-diff-inline-band::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 2px;
+}
+.pv-diff-inline-band.before { background: var(--pvd-before-bg); color: var(--pvd-del); }
+.pv-diff-inline-band.before::before { background: var(--pvd-del); }
+.pv-diff-inline-band.after { background: var(--pvd-after-bg); color: var(--pvd-add); }
+.pv-diff-inline-band.after::before { background: var(--pvd-add); }
+.pv-diff-inline-text { font: 10.5px/1.6 var(--serif, Georgia, serif); white-space: pre-wrap; word-break: break-word; }
+.pv-diff-inline-line + .pv-diff-inline-line { margin-top: 1px; }
+.pv-diff-inline-band .hl { padding: 0 2px; border-radius: 2px; }
+.pv-diff-inline-band.before .hl { background: var(--pvd-before-hl); }
+.pv-diff-inline-band.after .hl { background: var(--pvd-after-hl); }
+.pv-diff-inline-band .pv-diff-crop { max-height: 74px; margin: 0 0 4px; }
+.pv-diff-inline-tag {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  font: 9px/1.4 var(--sans);
+  color: var(--pvd-dim);
+  white-space: nowrap;
+}
+.pv-diff-unplaced {
+  width: 100%;
+  max-width: 680px;
+  margin: 6px auto 0;
+  padding: 10px 12px;
+  background: var(--paper);
+  color: var(--pvd-ink);
+  border: 1px solid var(--pvd-rule);
+  font-size: 11px;
+}
+.pv-diff-unplaced-title { color: var(--pvd-dim); margin-bottom: 6px; }
+.pv-diff-unplaced-row { display: flex; gap: 10px; align-items: center; padding: 2px 0; }
+
 .pv-diff-paper {
   margin: 0 auto;
   max-width: 680px;
