@@ -1,10 +1,11 @@
-// Preview 内嵌差异流 · 右侧预览面板在「差异审阅」缓冲打开时显示的连续文档流。
+// Preview 内嵌差异流 · 右侧预览面板「差异」模式显示的内容。
 // 每个 hunk 一张改动卡：头部给「修改 n / 文件:行」与暂存/还原/折叠/跳源码，
 // 正文是「修改前（红）/ 修改后（绿）」两条 band —— 优先贴 D4 排版裁剪图，
 // 没有裁剪图就退回源码行并在词级差分算出的区间上加深高亮。
 // 与 DiffTab 共享 reviewStore 的会话与选中 hunk：两侧选中态天然同步。
+// 工具条 PdfDiffToolbar 由 PdfPreview 挂进统一的 .pv-tools，两种模式共用同一外壳。
 // 样式原型 docs/dev/预览面板Diff样式原型.html；内容表面例外见 UI_INVENTORY I-11。
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { jumpToFile } from "@/editor/jump";
 import { Icon } from "@/ui/Icon";
 import { neighborHunkId } from "@/diff/hunkModel";
@@ -13,42 +14,26 @@ import { useReviewStore } from "@/diff/reviewStore";
 import { bandPageText, buildDiffStream, type DiffStreamBlock } from "./diffStreamModel";
 import type { ReviewSession } from "@/types/diff";
 
-const ZOOM_MIN = 0.6;
-const ZOOM_MAX = 1.8;
+export const DIFF_ZOOM_MIN = 0.6;
+export const DIFF_ZOOM_MAX = 1.8;
 
-export interface PdfDiffStreamProps {
+export interface PdfDiffToolbarProps {
   session: ReviewSession;
-  /** 未保存缓冲数：精算有保存门控，头部给出提示 */
-  dirty: number;
-  /** 切回普通 PDF 预览（差异流是预览面板的一个视图） */
-  onBackToPdf: () => void;
+  zoom: number;
+  onZoomBy: (dir: -1 | 1) => void;
 }
 
-export default function PdfDiffStream({ session, dirty, onBackToPdf }: PdfDiffStreamProps) {
+/** 差异模式的工具条内容：直接嵌在 PdfPreview 的 .pv-tools 里，和 PDF 模式同一位置。 */
+export function PdfDiffToolbar({ session, zoom, onZoomBy }: PdfDiffToolbarProps) {
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
   const stageHunk = useReviewStore((s) => s.stageHunk);
   const restoreHunk = useReviewStore((s) => s.restoreHunk);
   const acting = useReviewStore((s) => !!s.actionBusy[session.id]);
-  const notice = useReviewStore((s) => s.actionNotice[session.id] ?? null);
-  const refining = useReviewStore((s) => !!s.refining[session.id]);
 
-  const [zoom, setZoom] = useState(1);
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  const blockRefs = useRef(new Map<string, HTMLElement>());
-
-  const model = useMemo(() => buildDiffStream(session), [session]);
   const hunks = session.hunks;
-  const actions = sessionHunkActions(session);
   const index = Math.max(1, hunks.findIndex((h) => h.id === selectedHunkId) + 1);
-  const total = hunks.length;
-
-  // 选中变化 → 把改动块滚进视野（点左侧源码、卡头上一处/下一处都会走这里）
-  useEffect(() => {
-    if (!selectedHunkId) return;
-    const el = blockRefs.current.get(selectedHunkId);
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [selectedHunkId, model.length, session.id]);
+  const actions = sessionHunkActions(session);
 
   const goNeighbor = useCallback(
     (dir: -1 | 1) => {
@@ -57,6 +42,112 @@ export default function PdfDiffStream({ session, dirty, onBackToPdf }: PdfDiffSt
     },
     [hunks, selectedHunkId, selectHunk],
   );
+
+  const onHunkAction = useCallback(
+    (action: HunkAction) => {
+      if (!selectedHunkId || acting) return;
+      void (action === "stage" ? stageHunk : restoreHunk)(session.id, selectedHunkId);
+    },
+    [session.id, selectedHunkId, acting, stageHunk, restoreHunk],
+  );
+
+  return (
+    <>
+      <button
+        type="button"
+        className="ibtn"
+        title="上一处改动"
+        disabled={index <= 1}
+        onClick={() => goNeighbor(-1)}
+      >
+        <Icon name="chev" style={{ transform: "rotate(180deg)" }} />
+      </button>
+      <span className="pv-diff-pos">修改 {index} / {hunks.length}</span>
+      <button
+        type="button"
+        className="ibtn"
+        title="下一处改动"
+        disabled={index >= hunks.length}
+        onClick={() => goNeighbor(1)}
+      >
+        <Icon name="chev" />
+      </button>
+      <div className="sep" />
+      <button
+        type="button"
+        className="ibtn diff-stage-accept"
+        title={actions.stage ? "把这一处改动写进暂存区（其它改动留在工作区）" : actions.reason ?? ""}
+        disabled={!actions.stage || acting || !selectedHunkId}
+        onClick={() => onHunkAction("stage")}
+      >
+        <Icon name="check" size={13} />
+      </button>
+      <button
+        type="button"
+        className="ibtn diff-stage-restore"
+        title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
+        disabled={!actions.restore || acting || !selectedHunkId}
+        onClick={() => onHunkAction("restore")}
+      >
+        <Icon name="x" size={13} />
+      </button>
+      {acting ? <span className="pv-diff-acting">处理中…</span> : null}
+      <div className="spacer" />
+      <button
+        type="button"
+        className="ibtn"
+        title="缩小"
+        disabled={zoom <= DIFF_ZOOM_MIN}
+        onClick={() => onZoomBy(-1)}
+      >
+        <Icon name="zoom-out" />
+      </button>
+      <span className="pv-diff-zoom">{Math.round(zoom * 100)}%</span>
+      <button
+        type="button"
+        className="ibtn"
+        title="放大"
+        disabled={zoom >= DIFF_ZOOM_MAX}
+        onClick={() => onZoomBy(1)}
+      >
+        <Icon name="zoom-in" />
+      </button>
+    </>
+  );
+}
+
+export interface PdfDiffStreamProps {
+  session: ReviewSession;
+  /** 未保存缓冲数：精算有保存门控，头部给出提示 */
+  dirty: number;
+  /** 纸面缩放，由预览面板统一持有，切换模式时不丢 */
+  zoom: number;
+  /** 由预览面板持有的滚动容器：切换模式时保存/恢复阅读位置 */
+  scrollRef: RefObject<HTMLDivElement | null>;
+  onScroll: () => void;
+}
+
+export default function PdfDiffStream({ session, dirty, zoom, scrollRef, onScroll }: PdfDiffStreamProps) {
+  const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
+  const selectHunk = useReviewStore((s) => s.selectHunk);
+  const stageHunk = useReviewStore((s) => s.stageHunk);
+  const restoreHunk = useReviewStore((s) => s.restoreHunk);
+  const acting = useReviewStore((s) => !!s.actionBusy[session.id]);
+  const notice = useReviewStore((s) => s.actionNotice[session.id] ?? null);
+  const refining = useReviewStore((s) => !!s.refining[session.id]);
+
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const blockRefs = useRef(new Map<string, HTMLElement>());
+
+  const model = useMemo(() => buildDiffStream(session), [session]);
+  const actions = sessionHunkActions(session);
+
+  // 选中变化 → 把改动块滚进视野（点左侧源码、工具条上一处/下一处都会走这里）
+  useEffect(() => {
+    if (!selectedHunkId) return;
+    const el = blockRefs.current.get(selectedHunkId);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [selectedHunkId, model.length, session.id]);
 
   const onHunkAction = useCallback(
     (action: HunkAction, hunkId: string) => {
@@ -84,18 +175,12 @@ export default function PdfDiffStream({ session, dirty, onBackToPdf }: PdfDiffSt
     });
   }, []);
 
-  const zoomBy = (dir: 1 | -1) =>
-    setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number((z + dir * 0.1).toFixed(2)))));
-
-  if (hunks.length === 0) {
+  if (model.length === 0) {
     return (
       <div className="pv-diff-empty">
         <Icon name="git" size={26} />
         <p>这一处没有可显示的源码改动</p>
         {session.error ? <p className="hint">{session.error}</p> : null}
-        <button type="button" className="btn" onClick={onBackToPdf}>
-          返回 PDF 预览
-        </button>
       </div>
     );
   }
@@ -105,66 +190,6 @@ export default function PdfDiffStream({ session, dirty, onBackToPdf }: PdfDiffSt
 
   return (
     <div className="pv-diff" style={{ ["--pv-diff-zoom" as string]: String(zoom) }}>
-      <div className="pv-diff-bar">
-        <button type="button" className="ibtn" title="返回 PDF 预览" onClick={onBackToPdf}>
-          <Icon name="panel-right" />
-        </button>
-        <div className="sep" />
-        <button
-          type="button"
-          className="ibtn"
-          title="上一处改动"
-          disabled={index <= 1}
-          onClick={() => goNeighbor(-1)}
-        >
-          <Icon name="chev" style={{ transform: "rotate(180deg)" }} />
-        </button>
-        <span className="pv-diff-pos">
-          修改 {index} / {total}
-        </span>
-        <button
-          type="button"
-          className="ibtn"
-          title="下一处改动"
-          disabled={index >= total}
-          onClick={() => goNeighbor(1)}
-        >
-          <Icon name="chev" />
-        </button>
-        <div className="sep" />
-        <button
-          type="button"
-          className="ibtn diff-stage-accept"
-          title={actions.stage ? "把这一处改动写进暂存区（其它改动留在工作区）" : actions.reason ?? ""}
-          disabled={!actions.stage || acting || !selectedHunkId}
-          onClick={() => selectedHunkId && onHunkAction("stage", selectedHunkId)}
-        >
-          <Icon name="check" size={13} />
-        </button>
-        <button
-          type="button"
-          className="ibtn diff-stage-restore"
-          title={
-            actions.restore
-              ? actions.restoreHint
-              : actions.reason ?? ""
-          }
-          disabled={!actions.restore || acting || !selectedHunkId}
-          onClick={() => selectedHunkId && onHunkAction("restore", selectedHunkId)}
-        >
-          <Icon name="x" size={13} />
-        </button>
-        {acting ? <span className="pv-diff-acting">处理中…</span> : null}
-        <div className="spacer" />
-        <button type="button" className="ibtn" title="缩小" disabled={zoom <= ZOOM_MIN} onClick={() => zoomBy(-1)}>
-          <Icon name="zoom-out" />
-        </button>
-        <span className="pv-diff-zoom">{Math.round(zoom * 100)}%</span>
-        <button type="button" className="ibtn" title="放大" disabled={zoom >= ZOOM_MAX} onClick={() => zoomBy(1)}>
-          <Icon name="zoom-in" />
-        </button>
-      </div>
-
       {notice ? (
         <div className={`pv-diff-note${notice.ok ? " ok" : " err"}`} title={notice.text}>
           {notice.text}
@@ -183,7 +208,7 @@ export default function PdfDiffStream({ session, dirty, onBackToPdf }: PdfDiffSt
         </div>
       ) : null}
 
-      <div className="pv-diff-scroll">
+      <div className="pv-diff-scroll" ref={scrollRef} onScroll={onScroll}>
         <article className="pv-diff-paper">
           <div className="pv-diff-doc-title">排版差异对照</div>
           <div className="pv-diff-doc-sub">

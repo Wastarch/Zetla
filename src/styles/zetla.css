@@ -828,6 +828,9 @@ html[data-platform="darwin"] .darwin-title {
   flex: 1;
   min-height: 0;
   display: flex;
+  /* 差异流 .pv-diff / .pv-diff-empty 是 absolute inset:0 的内容层；
+     这里提供定位上下文，否则会相对视口铺满整窗、盖住侧栏与编辑器 */
+  position: relative;
 }
 
 .pv-side {

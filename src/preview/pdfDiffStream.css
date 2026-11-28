@@ -1,15 +1,9 @@
-/* Preview 内嵌差异流 · 右侧预览面板的排版差异对照视图。
+/* 预览面板双模式外壳 · 差异模式的纸面内容。
    chrome（工具条/按钮）走语义 token；纸面与红绿 band 是恒定内容表面，
    用纸张相对色（同 UI_INVENTORY I-9/I-10 的 --diff-* 例外，见 I-11）。 */
 
-.pv-diff {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  background: var(--bg-2);
-  isolation: isolate;
-  /* 纸张相对色：与 diff 面板同口径，暗色主题下不翻转 */
+/* 红绿语义色也供工具条的暂存/还原按钮使用，故定义在面板外壳上 */
+.preview {
   --pvd-ink: var(--paper-ink);
   --pvd-dim: rgba(34, 36, 42, 0.6);
   --pvd-rule: rgba(34, 36, 42, 0.13);
@@ -23,24 +17,43 @@
   --pvd-after-hl: rgba(33, 138, 92, 0.22);
 }
 
-.pv-diff-bar {
+/* PDF / 差异 分段切换：与 PDF 工具条同一行，共享外壳 */
+.pv-mode {
   display: flex;
-  align-items: center;
-  gap: 3px;
-  min-height: 34px;
-  padding: 0 8px;
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
-  color: var(--txt-2);
-  font-size: 11px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
 }
-.pv-diff-bar .sep { width: 1px; height: 14px; background: var(--line); margin: 0 4px; }
-.pv-diff-bar .spacer { flex: 1 1 auto; }
-.pv-diff-pos { min-width: 64px; text-align: center; font-weight: 600; color: var(--txt); }
+.pv-mode button {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: var(--txt-3);
+  font-size: 10px;
+  cursor: pointer;
+}
+.pv-mode button + button { border-left: 1px solid var(--line); }
+.pv-mode button:hover:not(:disabled) { background: var(--bg-4); color: var(--txt); }
+.pv-mode button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.pv-mode button:disabled { opacity: 0.4; cursor: default; }
+
+.pv-diff-pos { min-width: 64px; text-align: center; font-weight: 600; color: var(--txt); white-space: nowrap; }
 .pv-diff-zoom { min-width: 38px; text-align: center; color: var(--txt-2); font-variant-numeric: tabular-nums; }
 .pv-diff-acting { color: var(--accent); font-size: 10px; }
-.pv-diff-bar .diff-stage-accept { color: var(--pvd-add); }
-.pv-diff-bar .diff-stage-restore { color: var(--pvd-del); }
+.pv-tools .diff-stage-accept { color: var(--pvd-add); }
+.pv-tools .diff-stage-restore { color: var(--pvd-del); }
+.pv-tools .spacer { flex: 1 1 auto; }
+
+.pv-diff {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  isolation: isolate;
+}
 
 .pv-diff-note,
 .pv-diff-status {
@@ -54,7 +67,7 @@
 .pv-diff-note.err { color: var(--pvd-del); }
 .pv-diff-status.warn { background: var(--paper); color: var(--pvd-mod, #a86a12); }
 
-.pv-diff-scroll { overflow: auto; padding: 16px 20px 60px; }
+.pv-diff-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 60px; }
 .pv-diff-paper {
   margin: 0 auto;
   max-width: 680px;
