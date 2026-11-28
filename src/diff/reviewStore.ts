@@ -1,13 +1,25 @@
 // Diff 审阅 · 会话表 store（zustand）。D0 落地，D1 起由 DiffTab/SourceDiffView 消费。
 // 职责：会话表（buffer 只持 sessionId）、选中 hunk/region、阶段、动作分发。
 // 边界：本 store 是唯一知道「端点 → 拉哪个命令」的地方；视图层不直接调 Git API。
-// 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §3 / §4。
+// D2：新增精算编排（物化双侧 + 独立编译通道 + 缓存回执）与事件桥；
+//     编译事件带 (sessionId, side)，进度按 `${sessionId}:${side}` 分键存放，绝不串台。
+// 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §3 / §4 / §9。
 import { create } from "zustand";
 import { diffApi, projectApi } from "@/ipc/invoke";
+import { RustEvents, onKernelEvent } from "@/ipc/events";
+import { resolveRecipeSelection } from "@/compile/recipePicker";
+import { useBuffersStore } from "@/editor/useBuffers";
+import { useSettingsStore } from "@/core/settings";
+import { useProjectStore } from "@/project/useProject";
 import { gitErrorText } from "@/modules/git/gitClient";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
+import { applyCompileResult, emptySideText } from "./refineModel";
+import type { CompileResult } from "@/types/compile";
 import type {
+  DiffCompileFinished,
+  DiffCompileProgress,
   DiffEndpoint,
+  DiffSide,
   DiffSource,
   ReviewAction,
   ReviewSession,
@@ -41,8 +53,23 @@ interface ReviewState {
   selectedRegionId: string | null;
   /** 左右联动滚动开关（默认开，UI 可关） */
   syncScroll: boolean;
+  /** D2：精算进度，key = `${sessionId}:${side}`（事件带 side，before/after 各记各的） */
+  progress: Record<string, DiffCompileProgress>;
+  /** D2：正在精算的会话（防重复触发；同一会话只允许一次 refine 在跑） */
+  refining: Record<string, boolean>;
   /** 建立/刷新会话并立即拉粗结果（hunk 秒出）；失败也会返回带 error 的会话 */
   startSession: (input: ReviewSessionInput) => Promise<ReviewSession>;
+  /**
+   * D2：后台精算（物化双侧 → 编译双侧）。设计上「进审阅即触发，不设精算按钮」，
+   * 但 PDF 并排视图要到 D3 才有承载物，故 D2 只提供入口（控制台/后续切片调用）。
+   */
+  refine: (id: string) => Promise<void>;
+  /** 取消该会话两侧的精算（只杀自己的子进程） */
+  cancelRefine: (id: string) => Promise<void>;
+  /** 事件桥写入：合并一侧编译结果（缓存回执与 finished 事件共用同一路径） */
+  ingestCompileResult: (id: string, side: DiffSide, result: CompileResult) => void;
+  /** 事件桥写入：单侧进度行 */
+  ingestProgress: (p: DiffCompileProgress) => void;
   selectHunk: (id: string | null) => void;
   selectRegion: (id: string | null) => void;
   setSyncScroll: (on: boolean) => void;
@@ -91,6 +118,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   selectedHunkId: null,
   selectedRegionId: null,
   syncScroll: true,
+  progress: {},
+  refining: {},
 
   startSession: async (input) => {
     const id = reviewSessionId(input);
@@ -114,6 +143,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       regions: previous?.regions ?? [],
       crops: previous?.crops ?? {},
       pdfs: previous?.pdfs ?? { before: null, after: null },
+      pdfFiles: previous?.pdfFiles ?? { before: null, after: null },
+      compiled: previous?.compiled ?? { before: false, after: false },
       error: null,
     };
     // 先落会话：右栏/头部的样式与阶段指示立刻可渲染，不等 IPC
@@ -131,6 +162,91 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     }
   },
 
+  // ── D2：精算编排 ───────────────────────────────────────────────
+  // 顺序固定 before → after：after 侧要快照工作区，先编 before 能让缓存与失败提示更早出现。
+  refine: async (id) => {
+    const session = get().sessions[id];
+    if (!session || get().refining[id]) return;
+    const { root, tree } = useProjectStore.getState();
+    if (!root || !tree?.mainFile) {
+      patchSession(set, id, (s) => ({ ...s, error: "未识别主文件，无法精算（请在项目配置里指定 mainFile）" }));
+      return;
+    }
+    // 保存门控（设计 §5）：after 侧取工作区快照，脏缓冲会让 PDF 与编辑器内容不一致
+    const dirty = useBuffersStore.getState().dirtyCount();
+    if (dirty > 0) {
+      patchSession(set, id, (s) => ({ ...s, error: `有 ${dirty} 个文件未保存，精算前请先保存` }));
+      return;
+    }
+    const build = useSettingsStore.getState().settings.build;
+    const engine = build.engine === "auto" ? tree.engine || "xelatex" : build.engine;
+    // 与 startCompile 同口径：当前流程（localStorage）→ 设置页默认 → 后端内置 latexmk
+    const recipe = resolveRecipeSelection(undefined, build.defaultRecipe);
+
+    set((s) => ({
+      refining: { ...s.refining, [id]: true },
+      progress: clearProgress(s.progress, id),
+    }));
+    patchSession(set, id, (s) => ({ ...s, error: null, meta: { ...s.meta, stage: "refining" } }));
+
+    for (const side of ["before", "after"] as const) {
+      try {
+        const mat = await diffApi.materialize(root, id, side, session.meta.endpoint);
+        if (mat.empty) {
+          patchSession(set, id, (s) => ({ ...s, error: emptySideText(side) }));
+          continue;
+        }
+        const ack = await diffApi.compile({
+          root,
+          sessionId: id,
+          side,
+          mainFile: tree.mainFile,
+          engine,
+          recipe,
+        });
+        // 命中缓存：回执已带 result，直接走同一合并路径（不等事件）
+        if (ack.cached && ack.result) {
+          get().ingestCompileResult(id, side, ack.result);
+        }
+      } catch (err) {
+        // 物化/编译命令本身失败（不是编译错误）：粗结果保留，阶段回退
+        const text = gitErrorText(err);
+        patchSession(set, id, (s) => ({
+          ...s,
+          error: text,
+          meta: { ...s.meta, stage: "coarse" },
+        }));
+      }
+    }
+    set((s) => ({ refining: { ...s.refining, [id]: false } }));
+  },
+
+  cancelRefine: async (id) => {
+    for (const side of ["before", "after"] as const) {
+      try {
+        await diffApi.cancelCompile(id, side);
+      } catch {
+        // 该侧没在跑：正常，无需提示
+      }
+    }
+  },
+
+  ingestCompileResult: (id, side, result) => {
+    const session = get().sessions[id];
+    if (!session) return;
+    const next = applyCompileResult(session, side, result);
+    set((s) => ({
+      sessions: { ...s.sessions, [id]: next },
+      progress: dropProgressKey(s.progress, `${id}:${side}`),
+    }));
+  },
+
+  ingestProgress: (p) => {
+    // 只收当前会话的进度：旧会话的迟到事件不该点亮新视图
+    if (!get().sessions[p.sessionId]) return;
+    set((s) => ({ progress: { ...s.progress, [`${p.sessionId}:${p.side}`]: p } }));
+  },
+
   selectHunk: (id) => set({ selectedHunkId: id, selectedRegionId: null }),
 
   selectRegion: (id) => {
@@ -144,22 +260,94 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   // D5 才接 review_action（AI 落盘）/ git_stage_hunk：现在一律拒绝，视图据此置灰操作条。
   requestAction: async (_sessionId, _action) => ({ ok: false, reason: "当前版本不支持落盘操作" }),
 
-  closeSession: (id) =>
+  closeSession: (id) => {
+    const root = get().sessions[id]?.root;
     set((s) => {
       if (!s.sessions[id]) return s;
       const sessions = { ...s.sessions };
       delete sessions[id];
+      const refining = { ...s.refining };
+      delete refining[id];
       return {
         sessions,
+        refining,
+        progress: clearProgress(s.progress, id),
         activeId: s.activeId === id ? null : s.activeId,
         selectedHunkId: null,
         selectedRegionId: null,
       };
-    }),
+    });
+    // 物化目录与任务位一起清：失败静默（用户可能正打开着快照里的文件）
+    if (root) void diffApi.cleanup(root, id).catch(() => {});
+  },
 }));
+
+// ── D2 事件桥：全局只挂一次（DiffTab 挂载时调 initReviewBridge）─────────
+
+let bridgeStarted = false;
+
+/** 订阅 diff 精算事件。重复调用无副作用；监听器随应用存活（只写 store，不需要卸载） */
+export function initReviewBridge(): void {
+  if (bridgeStarted) return;
+  bridgeStarted = true;
+  void onKernelEvent<DiffCompileProgress>(RustEvents.diffCompileProgress, (p) => {
+    useReviewStore.getState().ingestProgress(p);
+  });
+  void onKernelEvent<DiffCompileFinished>(RustEvents.diffCompileFinished, (r) => {
+    useReviewStore.getState().ingestCompileResult(r.sessionId, r.side, r);
+  });
+}
+
+/** 把某会话的进度整体清掉（重开精算/关会话时） */
+function clearProgress(
+  progress: Record<string, DiffCompileProgress>,
+  id: string,
+): Record<string, DiffCompileProgress> {
+  const prefix = `${id}:`;
+  const next: Record<string, DiffCompileProgress> = {};
+  for (const [k, v] of Object.entries(progress)) {
+    if (!k.startsWith(prefix)) next[k] = v;
+  }
+  return next;
+}
+
+function dropProgressKey(
+  progress: Record<string, DiffCompileProgress>,
+  key: string,
+): Record<string, DiffCompileProgress> {
+  if (!(key in progress)) return progress;
+  const next = { ...progress };
+  delete next[key];
+  return next;
+}
+
+/** 只改一个会话（不触碰选中态），避免每次 patch 都重写整张会话表 */
+function patchSession(
+  set: (fn: (s: ReviewState) => Partial<ReviewState>) => void,
+  id: string,
+  fn: (s: ReviewSession) => ReviewSession,
+): void {
+  set((s) => {
+    const cur = s.sessions[id];
+    if (!cur) return s;
+    return { sessions: { ...s.sessions, [id]: fn(cur) } };
+  });
+}
 
 /** 命令式取会话（非 React 上下文：联动/事件回调里用） */
 export function getReviewSession(id: string | null): ReviewSession | null {
   if (!id) return null;
   return useReviewStore.getState().sessions[id] ?? null;
+}
+
+// 开发期调试：暴露到全局，便于在控制台验证「物化 → 双侧编译 → 缓存命中」（仅 DEV，生产构建不携带）
+// 用法：__reviewStore.getState().refine(__reviewStore.getState().activeId)
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__reviewStore = useReviewStore;
+}
+
+// 开发期调试：暴露到全局，便于在控制台验证「物化 → 双侧编译 → 缓存命中」（仅 DEV，生产构建不携带）
+// 用法：__reviewStore.getState().refine(__reviewStore.getState().activeId)
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__reviewStore = useReviewStore;
 }

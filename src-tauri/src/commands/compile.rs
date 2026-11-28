@@ -368,6 +368,42 @@ pub struct CompileStep {
 pub const EV_PROGRESS: &str = "compile_progress";
 pub const EV_FINISHED: &str = "compile_finished";
 pub const EV_STEP: &str = "compile_step";
+/// D2：diff 精算独立通道（事件带 sessionId/side，绝不与上面三个串台）
+pub const EV_DIFF_PROGRESS: &str = "diff_compile_progress";
+pub const EV_DIFF_FINISHED: &str = "diff_compile_finished";
+
+/// 事件通道：主编译走 `compile_*`；diff 精算走 `diff_compile_*` 并带 (sessionId, side)。
+/// 两条通道各有独立的 `CompileState` 任务位 → 双侧精算互不取消，也顶不掉编辑器里的正式编译。
+#[derive(Clone, Debug)]
+pub(crate) enum Lane {
+    Main,
+    Diff { session_id: String, side: String },
+}
+
+/// diff 精算进度负载（`diff_compile_progress`）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffProgress {
+    pub session_id: String,
+    /// "before" | "after"
+    pub side: String,
+    /// prepare / running / done
+    pub stage: String,
+    pub pct: u32,
+    pub current: String,
+}
+
+/// diff 精算完成负载（`diff_compile_finished`）：CompileResult 摊平 + 会话标记
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffFinished {
+    pub session_id: String,
+    pub side: String,
+    /// true = 内容命中缓存（本片不会走到这里，命中直接由命令回执返回）
+    pub cached: bool,
+    #[serde(flatten)]
+    pub result: CompileResult,
+}
 
 /// 槽位里的子进程：记录它属于哪个任务（代号）。
 /// 只有「代号匹配」的任务才允许对它 try_wait / kill，
@@ -392,7 +428,7 @@ pub struct CompileState {
 
 impl CompileState {
     /// 该任务是否已被更新的编译顶替
-    fn is_stale(&self, seq: u64) -> bool {
+    pub(crate) fn is_stale(&self, seq: u64) -> bool {
         self.running.load(Ordering::SeqCst) != seq
     }
 
@@ -408,6 +444,40 @@ impl CompileState {
             Some(c) if only_seq.map_or(true, |s| c.seq == s) => guard.take(),
             _ => None,
         }
+    }
+
+    /// D2：杀掉槽内子进程树；`only_seq` 匹配才杀（Cancelled 任务收尾用）
+    pub(crate) fn kill_child(&self, only_seq: Option<u64>) {
+        if let Some(mut c) = self.take_child(only_seq) {
+            kill_tree(&mut c.child);
+        }
+    }
+
+    /// D2：领一个任务代号并抢占当前任务位；返回 (新代号, 被顶掉的旧代号)。
+    /// 与 compile_project 内联的领号逻辑同义，供 diff 精算通道复用。
+    pub(crate) fn claim(&self) -> (u64, u64) {
+        let seq = self.next_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let prev = self.running.swap(seq, Ordering::SeqCst);
+        self.cancel_seq.store(0, Ordering::SeqCst);
+        (seq, prev)
+    }
+
+    /// D2：归还任务位（仅当仍是自己的代号）；返回是否真的归还了
+    pub(crate) fn release(&self, seq: u64) -> bool {
+        self.running
+            .compare_exchange(seq, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// D2：取消当前任务（打标记 + 杀掉在跑的子进程树）；无任务返回 false
+    pub(crate) fn cancel_current(&self) -> bool {
+        let seq = self.running.load(Ordering::SeqCst);
+        if seq == 0 {
+            return false;
+        }
+        self.cancel_seq.store(seq, Ordering::SeqCst);
+        self.kill_child(Some(seq));
+        true
     }
 }
 
@@ -476,16 +546,39 @@ fn latexmk_flag(engine: &str) -> &'static str {
     }
 }
 
-/// 推一条进度事件（失败不致命）
-fn emit_progress(app: &AppHandle, stage: &str, pct: u32, current: impl Into<String>) {
-    let _ = app.emit(
-        EV_PROGRESS,
-        CompileProgress {
-            stage: stage.to_string(),
-            pct,
-            current: current.into(),
-        },
-    );
+/// 推一条进度事件（失败不致命）；lane 决定通道与负载形状
+fn emit_progress(
+    app: &AppHandle,
+    lane: &Lane,
+    stage: &str,
+    pct: u32,
+    current: impl Into<String>,
+) {
+    let current = current.into();
+    match lane {
+        Lane::Main => {
+            let _ = app.emit(
+                EV_PROGRESS,
+                CompileProgress {
+                    stage: stage.to_string(),
+                    pct,
+                    current,
+                },
+            );
+        }
+        Lane::Diff { session_id, side } => {
+            let _ = app.emit(
+                EV_DIFF_PROGRESS,
+                DiffProgress {
+                    session_id: session_id.clone(),
+                    side: side.clone(),
+                    stage: stage.to_string(),
+                    pct,
+                    current,
+                },
+            );
+        }
+    }
 }
 
 /// 构造一条流程步骤事件负载（纯数据，便于单测守护前后端协议）
@@ -510,8 +603,10 @@ fn step_progress(
 }
 
 /// 推一条「当前流程步骤」事件（失败不致命；被顶替的旧任务不再推送）
+/// diff 通道不发 step 事件：精算没有状态栏 chip，进度只靠 progress 行。
 fn emit_step(
     app: &AppHandle,
+    lane: &Lane,
     st: &Arc<CompileState>,
     sig: &JobSig,
     recipe: &str,
@@ -521,7 +616,7 @@ fn emit_step(
     rerun: bool,
     skipped: u32,
 ) {
-    if st.is_stale(sig.seq) {
+    if matches!(lane, Lane::Diff { .. }) || st.is_stale(sig.seq) {
         return;
     }
     let _ = app.emit(
@@ -611,7 +706,7 @@ pub async fn compile_project(
 
     tauri::async_runtime::spawn(async move {
         let started = Instant::now();
-        let result = run_job(&app, &st, &job, started, &sig).await;
+        let result = run_job(&app, &Lane::Main, &st, &job, started, &sig).await;
 
         // 收尾：只有「仍是当前任务」才清场并回传结果。
         // 被顶替的任务一律静默退出——既不 emit finished（否则会覆盖新任务的状态），
@@ -1052,6 +1147,7 @@ enum RecipeOutcome {
 /// 返回执行结果；passes / cancelled 由调用方持有并在失败时透传。
 async fn run_recipe(
     app: &AppHandle,
+    lane: &Lane,
     st: &Arc<CompileState>,
     sig: &JobSig,
     job: &Job,
@@ -1085,7 +1181,7 @@ async fn run_recipe(
         match res {
             ToolResolution::Skip(msg) => {
                 skipped += 1;
-                emit_progress(app, "running", 0, msg);
+                emit_progress(app, lane, "running", 0, msg);
                 continue;
             }
             ToolResolution::Unavailable(msg) => return RecipeOutcome::Unavailable(msg),
@@ -1101,15 +1197,16 @@ async fn run_recipe(
                 }
                 *passes += 1;
                 emit_step(
-                    app, st, sig, &recipe.name, &tool_name, index, total, false, skipped,
+                    app, lane, st, sig, &recipe.name, &tool_name, index, total, false, skipped,
                 );
                 emit_progress(
                     app,
+                    lane,
                     "running",
                     0,
                     format!("{} · {}", tool_name, short_args(&args)),
                 );
-                match run_cmd(app, st, sig, &exe, &args, dir, &job.search_dirs, &env).await {
+                match run_cmd(app, lane, st, sig, &exe, &args, dir, &job.search_dirs, &env).await {
                     CmdOutcome::Ok => {}
                     CmdOutcome::Failed => {
                         if !ignore_errors {
@@ -1155,10 +1252,10 @@ async fn run_recipe(
                     {
                         *passes += 1;
                         emit_step(
-                            app, st, sig, &recipe.name, &tool_name, *index, total, true, skipped,
+                            app, lane, st, sig, &recipe.name, &tool_name, *index, total, true, skipped,
                         );
-                        emit_progress(app, "running", 0, format!("{} · 收敛重跑", tool_name));
-                        match run_cmd(app, st, sig, &exe, &args, dir, &job.search_dirs, &env).await {
+                        emit_progress(app, lane, "running", 0, format!("{} · 收敛重跑", tool_name));
+                        match run_cmd(app, lane, st, sig, &exe, &args, dir, &job.search_dirs, &env).await {
                             CmdOutcome::Ok => {}
                             CmdOutcome::Failed => {
                                 if !ignore_errors {
@@ -1203,6 +1300,7 @@ fn error_result(started: Instant, msg: String) -> CompileResult {
 /// 执行完整编译流程（Recipe 驱动 + fallback 链），返回最终结果
 async fn run_job(
     app: &AppHandle,
+    lane: &Lane,
     st: &Arc<CompileState>,
     job: &Job,
     started: Instant,
@@ -1244,7 +1342,7 @@ async fn run_job(
     let pdf_mtime_before = std::fs::metadata(&pdf).and_then(|m| m.modified()).ok();
     let log_mtime_before = std::fs::metadata(&log).and_then(|m| m.modified()).ok();
 
-    emit_progress(app, "prepare", 0, format!("准备编译 · {main_name}"));
+    emit_progress(app, lane, "prepare", 0, format!("准备编译 · {main_name}"));
 
     // 占位符上下文（M1-15f：%OUTDIR%/%AUXDIR% 随输出目录走；%DIR% 仍是主文件目录）
     let ctx = Ctx {
@@ -1266,6 +1364,7 @@ async fn run_job(
         tried.insert(current.name.clone());
         match run_recipe(
             app,
+            lane,
             st,
             sig,
             job,
@@ -1291,7 +1390,7 @@ async fn run_job(
                 break;
             }
             RecipeOutcome::Unavailable(msg) => {
-                emit_progress(app, "running", 0, msg.clone());
+                emit_progress(app, lane, "running", 0, msg.clone());
                 match &current.fallback {
                     Some(fb) if !tried.contains(fb) => {
                         // 解析 fallback Recipe（用户级优先，再内置）
@@ -1343,6 +1442,7 @@ async fn run_job(
         if pdf_ok {
             emit_progress(
                 app,
+                lane,
                 "done",
                 100,
                 format!(
@@ -1351,7 +1451,7 @@ async fn run_job(
                 ),
             );
         } else {
-            emit_progress(app, "done", 100, "未生成 PDF，请查看日志");
+            emit_progress(app, lane, "done", 100, "未生成 PDF，请查看日志");
         }
     }
 
@@ -1384,9 +1484,74 @@ async fn run_job(
     }
 }
 
+// ── D2：diff 精算独立编译通道 ──────────────────────────────────────
+// 与 compile_project 共用 Recipe / 工具 / 取消语义，但走独立的任务位与事件通道：
+// 双侧精算互不取消，也顶不掉编辑器里正在跑的正式编译（事件不串台见 Lane）。
+
+/// 精算一侧的编译请求（路径已由 git_diff.rs 校验并物化到临时目录）
+pub(crate) struct DiffCompileSpec {
+    pub session_id: String,
+    /// "before" | "after"
+    pub side: String,
+    /// 任务代号（调用方 claim 得到，与本通道 CompileState 对齐）
+    pub seq: u64,
+    pub root: PathBuf,
+    pub main: PathBuf,
+    /// 输出目录（缓存目录：PDF / log / synctex 都落这里）
+    pub out: PathBuf,
+    pub engine: String,
+    pub recipe: Option<String>,
+}
+
+/// 本次实际会用的 Recipe 名 —— 缓存 key 必须包含它：同一份内容换流程
+/// （如 latexmk → 单遍 xelatex）产出的 PDF 不同，不能互相命中。
+pub(crate) fn resolve_recipe_name(app: &AppHandle, engine: &str, recipe: Option<&str>) -> String {
+    let cfg = crate::commands::config::read_config(
+        &crate::commands::config::config_path(app).unwrap_or_default(),
+    );
+    let engine = if engine == "auto" { "xelatex" } else { engine };
+    resolve_recipe(recipe, &cfg.build, engine, &[]).name
+}
+
+/// 跑一侧精算编译（调用方负责 claim/release 任务位与 finished 事件）
+pub(crate) async fn run_diff_job(
+    app: &AppHandle,
+    st: &Arc<CompileState>,
+    spec: &DiffCompileSpec,
+) -> CompileResult {
+    let started = Instant::now();
+    let cfg = crate::commands::config::read_config(
+        &crate::commands::config::config_path(app).unwrap_or_default(),
+    );
+    let engine = if spec.engine == "auto" {
+        "xelatex".to_string()
+    } else {
+        spec.engine.clone()
+    };
+    let recipe = resolve_recipe(spec.recipe.as_deref(), &cfg.build, &engine, &[]);
+    if !spec.main.is_file() {
+        return error_result(started, format!("主文件不存在：{}", spec.main.display()));
+    }
+    let job = Job {
+        root: spec.root.clone(),
+        main: spec.main.clone(),
+        out: Some(spec.out.clone()),
+        engine,
+        recipe,
+        user_tools: cfg.build.tools.clone(),
+        user_recipes: cfg.build.recipes.clone(),
+        search_dirs: engine_search_dirs(Some(app)),
+    };
+    let lane = Lane::Diff {
+        session_id: spec.session_id.clone(),
+        side: spec.side.clone(),
+    };
+    run_job(app, &lane, st, &job, started, &JobSig::new(spec.seq)).await
+}
+
 /// 转发一行编译输出；顺便记录 latexmk 的 `Run number N`（passes 统计）
 /// 已被顶替的任务不再转发（避免旧任务的输出污染新任务的日志面板）
-fn forward_line(app: &AppHandle, st: &Arc<CompileState>, sig: &JobSig, line: &str) {
+fn forward_line(app: &AppHandle, lane: &Lane, st: &Arc<CompileState>, sig: &JobSig, line: &str) {
     if st.is_stale(sig.seq) {
         return;
     }
@@ -1394,7 +1559,7 @@ fn forward_line(app: &AppHandle, st: &Arc<CompileState>, sig: &JobSig, line: &st
         sig.rule_runs.fetch_max(n, Ordering::SeqCst);
     }
     if !line.trim().is_empty() {
-        emit_progress(app, "running", 0, line);
+        emit_progress(app, lane, "running", 0, line);
     }
 }
 
@@ -1402,6 +1567,7 @@ fn forward_line(app: &AppHandle, st: &Arc<CompileState>, sig: &JobSig, line: &st
 /// `path_dirs` 非空时前置进子进程 PATH（受管 TeX 目录 / 注册表 PATH 目录）
 async fn run_cmd(
     app: &AppHandle,
+    lane: &Lane,
     st: &Arc<CompileState>,
     sig: &JobSig,
     exe: &Path,
@@ -1504,7 +1670,7 @@ async fn run_cmd(
     loop {
         // 先排空已到达的输出
         while let Ok(line) = rx.try_recv() {
-            forward_line(app, st, sig, &line);
+            forward_line(app, lane, st, sig, &line);
         }
 
         // 每轮复查取消/顶替：可覆盖「spawn 后、登记前被顶替」的窗口，
@@ -1542,7 +1708,7 @@ async fn run_cmd(
 
         if let Some(ok) = finished {
             while let Ok(line) = rx.try_recv() {
-                forward_line(app, st, sig, &line);
+                forward_line(app, lane, st, sig, &line);
             }
             return if ok {
                 CmdOutcome::Ok

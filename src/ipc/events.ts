@@ -9,6 +9,10 @@ export const RustEvents = {
   compileFinished: "compile_finished",
   /** 当前 Recipe 步骤（M2：状态栏「XeLaTeX（1/4）」） */
   compileStep: "compile_step",
+  /** D2：diff 精算进度（payload = DiffCompileProgress，带 sessionId/side，不串台） */
+  diffCompileProgress: "diff_compile_progress",
+  /** D2：diff 精算完成（payload = DiffCompileFinished） */
+  diffCompileFinished: "diff_compile_finished",
   /** 项目目录文件增减（M0-9a，防抖后推送） */
   projectChanged: "project_changed",
   /** 文件被外部改动（notify） */

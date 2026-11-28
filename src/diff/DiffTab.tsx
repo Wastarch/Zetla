@@ -1,15 +1,17 @@
 // Diff 审阅 · diff 伪标签页容器。
 // D1：改为「会话 + 端点切换 + 结构化 hunk」；提交视角（Git Graph 打开）仍走 v1 统一 diff。
+// D2：挂载精算事件桥，头部显示两侧编译进度（事件带 side，两条进度各走各的键）。
 // 端点语义按 git：未暂存 = 工作区 vs 暂存区、已暂存 = 暂存区 vs HEAD（与 Rust git_diff_hunks 一致）。
 import { useEffect, useState } from "react";
 import { bus } from "@/core/bus";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { BusEvents } from "@/ipc/events";
 import { useProjectStore } from "@/project/useProject";
-import { useReviewStore } from "./reviewStore";
+import { initReviewBridge, useReviewStore } from "./reviewStore";
+import { refineComplete, stageLabel } from "./refineModel";
 import SourceDiffView from "./SourceDiffView";
 import UnifiedDiffView from "./UnifiedDiffView";
-import type { DiffEndpoint, DiffStage } from "@/types/diff";
+import type { DiffEndpoint, DiffSide } from "@/types/diff";
 
 type View = "worktree" | "index";
 
@@ -18,10 +20,10 @@ const ENDPOINT_OF: Record<View, DiffEndpoint> = {
   index: "index-vs-head",
 };
 
-const STAGE_LABEL: Record<DiffStage, string> = {
-  coarse: "粗结果",
-  refining: "精算中",
-  precise: "精确",
+/** 精算两侧的显示名（进度条与徽章共用） */
+const SIDE_LABEL: Record<DiffSide, string> = {
+  before: "修改前",
+  after: "修改后",
 };
 
 export default function DiffTab() {
@@ -33,6 +35,8 @@ export default function DiffTab() {
   const session = useReviewStore((s) => (s.activeId ? s.sessions[s.activeId] ?? null : null));
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
+  const progress = useReviewStore((s) => s.progress);
+  const refining = useReviewStore((s) => (s.activeId ? !!s.refining[s.activeId] : false));
 
   const [view, setView] = useState<View>(payload?.staged ? "index" : "worktree");
   const [busy, setBusy] = useState(true);
@@ -44,6 +48,9 @@ export default function DiffTab() {
   const commit = payload?.commit ?? null;
 
   useEffect(() => bus.on(BusEvents.gitMutated, () => setRevision((n) => n + 1)), []);
+
+  // D2：精算事件桥全局只挂一次（监听器只写 store，不需要随标签卸载）
+  useEffect(() => initReviewBridge(), []);
 
   // 换文件（或 SCM 侧改了暂存态）时把视角拉回该条目默认值，并清掉旧选中
   useEffect(() => {
@@ -125,9 +132,26 @@ export default function DiffTab() {
           </span>
         ) : null}
         {fresh && meta && meta.stage !== "precise" ? (
-          <span className={`diff-stage ${meta.stage}`}>{STAGE_LABEL[meta.stage]}</span>
+          <span className={`diff-stage ${meta.stage}`}>{stageLabel(session)}</span>
         ) : null}
       </div>
+
+      {fresh && session && (refining || meta?.stage === "refining") ? (
+        <div className="diff-refine-bar" title="两侧 PDF 独立编译；事件按侧区分，互不取消">
+          <span className="diff-refine-title">精算</span>
+          {(["before", "after"] as const).map((side) => {
+            const p = progress[`${session.id}:${side}`];
+            const done = session.compiled[side];
+            return (
+              <span key={side} className={`diff-refine-side${done ? " done" : ""}`}>
+                {done ? "✓" : "·"} {SIDE_LABEL[side]}
+                {done ? "" : p?.current ? ` · ${p.current}` : " · 等待"}
+              </span>
+            );
+          })}
+          {refineComplete(session) ? <span className="diff-refine-done">两侧已编译</span> : null}
+        </div>
+      ) : null}
 
       {commit ? (
         <UnifiedDiffView path={payload.path} text={payload.text} />

@@ -11,6 +11,8 @@ pub mod envsetup;
 pub mod fsdoc;
 // Git 客户端集成 · G0：git CLI 命令层（porcelain v2 / 参数数组 / stdin message）
 pub mod git;
+// D2：diff 精算内容层（双向物化 + 内容寻址缓存 + 独立编译通道）
+pub mod git_diff;
 pub mod image;
 // M2 · 图片插入 TikZ · P2：暂存图 manifest / 转正 / 安静清理
 pub mod image_staging;

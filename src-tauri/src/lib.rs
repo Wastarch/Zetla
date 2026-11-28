@@ -35,6 +35,10 @@ pub fn run() {
         ))
         // M1-41：手动清理构建产物的预览快照表（token → 待删清单）
         .manage(std::sync::Arc::new(commands::fsdoc::CleanState::default()))
+        // D2：diff 精算编译状态（每 session/side 一条独立任务位 + 全局串行队列）
+        .manage(std::sync::Arc::new(
+            commands::git_diff::DiffCompileState::default(),
+        ))
     // M-macos-menu：macOS 原生菜单栏（中文菜单镜像自绘菜单，事件桥到前端 menuActions）
     .setup(|_app| {
         // 语句级 #[cfg]（稳定）；非 macOS 平台此语句整体不编译，
@@ -205,6 +209,11 @@ pub fn run() {
             commands::git::git_refs,
             // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）
             commands::git::git_diff_hunks,
+            // D2：diff 精算内容层（两侧物化 / 独立编译通道 / 会话清理）
+            commands::git_diff::git_materialize,
+            commands::git_diff::diff_compile,
+            commands::git_diff::cancel_diff_compile,
+            commands::git_diff::diff_review_cleanup,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

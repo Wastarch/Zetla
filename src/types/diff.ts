@@ -1,6 +1,7 @@
 // Diff 审阅 · 与 diff 展示层共用的协议类型（camelCase，与 Rust 侧对齐）。
 // v1（G1）：单文件统一 diff 载荷；v2（D0）：结构化 hunk / PDF 区 / 审阅会话。
 // 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §2。
+import type { CompileResult } from "@/types/compile";
 
 /** diff 伪标签页载荷（单例；content/savedContent 恒空，不脏不落盘） */
 export interface DiffPayload {
@@ -84,13 +85,60 @@ export interface ReviewSession {
   regions: PdfRegion[];
   /** 对照卡裁剪图 dataURL；key = `${regionId}:${side}`，side = "before" | "after" */
   crops: Record<string, string>;
-  /** 合成 PDF 的本地资源 URL（blob:），pdf.js 直接消费 */
+  /** 合成 PDF 的本地资源 URL（blob:），pdf.js 直接消费（D3 起填充） */
   pdfs: { before: string | null; after: string | null };
+  /** D2：两侧编译产物的绝对路径（pdf.js 读盘前用它做存在性判断） */
+  pdfFiles: { before: string | null; after: string | null };
+  /** D2：两侧是否已编译成功。stage 进 precise 还要等 D4 的词级比对 */
+  compiled: { before: boolean; after: boolean };
   error: string | null;
 }
 
 /** ReviewAction：类型预留，当前一律拒绝（D5 落地） */
 export type ReviewAction = "accept" | "reject" | { acceptPartial: string[] };
+
+/** 精算的一侧（`git_materialize` / `diff_compile` 的 side 参数） */
+export type DiffSide = "before" | "after";
+
+// ── git_materialize 回执（D2）────────────────────────────────────
+
+/** 一侧内容物化结果：目录里是完整项目树（主文件相对路径不变） */
+export interface DiffMaterialize {
+  side: DiffSide;
+  /** 物化目录绝对路径 */
+  dir: string;
+  /** 该侧内容为空（空仓库 / 空暂存区）：前端提示而不是当编译错误 */
+  empty: boolean;
+  files: number;
+}
+
+// ── diff_compile 回执与事件（D2）─────────────────────────────────
+
+/**
+ * 编译回执：命中内容缓存时 `result` 立即带回（不必等事件）；
+ * 未命中则 `cached=false`、`result=null`，结果走 `diff_compile_finished`。
+ */
+export interface DiffCompileAck {
+  cached: boolean;
+  result: CompileResult | null;
+}
+
+/** `diff_compile_progress`：带 sessionId/side，绝不与主编译进度混用 */
+export interface DiffCompileProgress {
+  sessionId: string;
+  side: DiffSide;
+  /** prepare / running / done */
+  stage: string;
+  pct: number;
+  current: string;
+}
+
+/** `diff_compile_finished`：CompileResult 摊平 + 会话标记 */
+export interface DiffCompileFinished extends CompileResult {
+  sessionId: string;
+  side: DiffSide;
+  cached: boolean;
+}
 
 // ── git_diff_hunks 原始回执（Rust 侧解码 + 前端组装的分界）──────────
 

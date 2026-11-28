@@ -41,7 +41,13 @@ import type {
   TikzSourceCandidate,
 } from "@/types/diagram";
 import type { ThemeDescriptor } from "@/types/theme";
-import type { DiffEndpoint, DiffHunksRaw } from "@/types/diff";
+import type {
+  DiffCompileAck,
+  DiffEndpoint,
+  DiffHunksRaw,
+  DiffMaterialize,
+  DiffSide,
+} from "@/types/diff";
 import type {
   ZoteroBinding,
   ZoteroHealth,
@@ -502,6 +508,24 @@ export const diffApi = {
    *  行号/类型/id 由 `src/diff/hunkModel.ts` 组装（纯逻辑走 Node 单测） */
   hunks: (root: string, path: string, endpoint: DiffEndpoint) =>
     call<DiffHunksRaw>("git_diff_hunks", { root, path, endpoint }),
+  /** D2：物化一侧内容（before = 暂存区/HEAD，after = 工作区快照）到 <git-dir>/zetla/review */
+  materialize: (root: string, sessionId: string, side: DiffSide, endpoint: DiffEndpoint) =>
+    call<DiffMaterialize>("git_materialize", { root, sessionId, side, endpoint }),
+  /** D2：编译一侧内容。命中缓存时回执直接带 result；否则结果走 diff_compile_finished */
+  compile: (args: {
+    root: string;
+    sessionId: string;
+    side: DiffSide;
+    mainFile: string;
+    engine: string;
+    recipe: string | null;
+  }) => call<DiffCompileAck>("diff_compile", args),
+  /** D2：取消某一侧精算（不影响另一侧，也不影响主编译） */
+  cancelCompile: (sessionId: string, side: DiffSide) =>
+    call<void>("cancel_diff_compile", { sessionId, side }),
+  /** D2：关标签页时清掉物化目录（失败静默：用户占用文件很常见） */
+  cleanup: (root: string, sessionId: string) =>
+    call<void>("diff_review_cleanup", { root, sessionId }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────

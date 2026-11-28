@@ -10037,25 +10037,26 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--line);
+  /* 头部也在纸面上：分隔线/文字一律纸张相对色，不能用 --line/--txt-*（暗色下会在浅纸上消失） */
+  border-bottom: 1px solid var(--diff-rule);
+  color: var(--diff-ink);
   font-size: 12px;
 }
-.diff-pane-view { display: inline-flex; align-items: center; gap: 4px; color: var(--txt-3); font-size: 10.5px; }
+.diff-pane-view { display: inline-flex; align-items: center; gap: 4px; color: var(--diff-dim); font-size: 10.5px; }
 .diff-pane-view button {
   padding: 2px 7px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--diff-rule);
   border-radius: var(--radius-control);
-  background: var(--bg-1);
-  color: var(--txt-2);
+  background: transparent;
+  color: var(--diff-dim);
   font-size: 10.5px;
   cursor: pointer;
 }
-.diff-pane-view button:hover { border-color: var(--accent); color: var(--txt-1); }
+.diff-pane-view button:hover { border-color: var(--diff-accent); color: var(--diff-ink); }
 .diff-pane-view button.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  /* 不能用 --accent-ink（白字，配浅色 accent-soft 会不可见）；用强调色保证浅/深底都可读 */
-  color: var(--accent);
+  background: var(--diff-sel);
+  border-color: var(--diff-accent);
+  color: var(--diff-accent);
   font-weight: 600;
 }
 .diff-pane-view button:disabled { opacity: 0.5; cursor: default; }
@@ -10130,6 +10131,27 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 }
 .diff-stage.coarse { color: var(--diff-mod); border-color: var(--diff-mod); }
 .diff-stage.refining { color: var(--diff-accent); border-color: var(--diff-accent); }
+
+/* ── D2 精算进度条：两侧各自一条进度（事件带 side，键为 sessionId:side） ── */
+.diff-refine-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 14px;
+  border-bottom: 1px solid var(--diff-rule);
+  font-size: 11px;
+  color: var(--diff-dim);
+}
+.diff-refine-title { flex: 0 0 auto; color: var(--diff-accent); }
+.diff-refine-side {
+  min-width: 0;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-refine-side.done { color: var(--diff-add); }
+.diff-refine-done { margin-left: auto; flex: 0 0 auto; color: var(--diff-add); }
 
 /* ── D1 源码 hunk 视图 ─────────────────────────────────── */
 .source-diff { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
