@@ -5,13 +5,12 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { bus } from "@/core/bus";
 import { useAppStore } from "@/core/store";
 import { BusEvents } from "@/ipc/events";
-import { gitApi, projectApi } from "@/ipc/invoke";
+import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { useProjectStore, notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import { detectGit, gitErrorText } from "./gitClient";
-import { syntheticUntrackedDiff } from "@/diff/diffModel";
 import { publishGitMutation } from "./gitMutations";
 import { statusSnapshot } from "./statusModel";
 import type {
@@ -21,10 +20,6 @@ import type {
   GitStatusEntry,
   GitStatusSnapshot,
 } from "@/types/git";
-
-function absOf(root: string, rel: string): string {
-  return `${root.replace(/[\\/]+$/, "")}/${rel.replace(/\\/g, "/")}`;
-}
 
 function codeOf(entry: GitStatusEntry): string {
   if (entry.untracked) return "U";
@@ -132,24 +127,16 @@ export default function GitSCMView() {
     }
   };
 
-  const openDiff = async (entry: GitStatusEntry, staged: boolean) => {
+  // D1：只传路径与视角，统一 diff 原文不再预取 —— DiffTab 进会话后由 git_diff_hunks
+  // 直接拿结构化 hunk（少一次 git 子进程，GBK 正文只走一条解码链）。
+  const openDiff = (entry: GitStatusEntry, staged: boolean) => {
     if (!root) return;
-    try {
-      const text = entry.untracked
-        ? syntheticUntrackedDiff(
-            entry.path,
-            (await projectApi.readFile(absOf(root, entry.path))).content,
-          )
-        : await gitApi.diffFile(root, entry.path, staged);
-      useBuffersStore.getState().openDiff({
-        path: entry.path,
-        staged,
-        untracked: entry.untracked,
-        text,
-      });
-    } catch (err) {
-      notify(gitErrorText(err), "err");
-    }
+    useBuffersStore.getState().openDiff({
+      path: entry.path,
+      staged,
+      untracked: entry.untracked,
+      text: "",
+    });
   };
 
   const discard = async (entry: GitStatusEntry) => {
@@ -192,13 +179,13 @@ export default function GitSCMView() {
     const { entry, group } = state;
     const acts: CtxAction[] = [];
     if (group === "staged") {
-      acts.push({ label: "查看暂存区差异", primary: true, onClick: () => void openDiff(entry, true) });
+      acts.push({ label: "查看暂存区差异", primary: true, onClick: () => openDiff(entry, true) });
       acts.push({ label: "取消暂存", onClick: () => void runAction("unstage", () => gitApi.unstage(root!, [entry.path]), `已取消暂存 ${entry.path}`) });
     } else if (group === "conflicts") {
       acts.push({ label: "标记为已解决", primary: true, hint: "git add 该文件", onClick: () => void runAction("resolve", () => gitApi.stage(root!, [entry.path]), `已标记 ${entry.path} 为已解决`) });
-      acts.push({ label: "查看冲突内容", onClick: () => void openDiff(entry, false) });
+      acts.push({ label: "查看冲突内容", onClick: () => openDiff(entry, false) });
     } else {
-      acts.push({ label: entry.untracked ? "查看文件内容" : "查看工作区差异", primary: true, onClick: () => void openDiff(entry, false) });
+      acts.push({ label: entry.untracked ? "查看文件内容" : "查看工作区差异", primary: true, onClick: () => openDiff(entry, false) });
       acts.push({ label: "暂存", onClick: () => void runAction("stage", () => gitApi.stage(root!, [entry.path]), `已暂存 ${entry.path}`) });
       acts.push({ label: entry.untracked ? "丢弃文件" : "丢弃变更", className: "danger", onClick: () => void discard(entry) });
     }
@@ -217,7 +204,7 @@ export default function GitSCMView() {
             className={`git-row${entry.conflict ? " conflict" : ""}`}
             key={`${kind}-${entry.path}-${entry.oldPath ?? ""}`}
             title={`${entry.path}${entry.oldPath ? ` ← ${entry.oldPath}` : ""} · 单击查看差异 / 右键更多操作`}
-            onClick={() => void openDiff(entry, kind === "staged")}
+            onClick={() => openDiff(entry, kind === "staged")}
             onContextMenu={(e: ReactMouseEvent) => {
               e.preventDefault();
               setCtx({ x: e.clientX, y: e.clientY, entry, group: kind });

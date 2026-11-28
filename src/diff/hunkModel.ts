@@ -118,3 +118,34 @@ export function countHunks(hunks: readonly SourceHunk[]): { added: number; remov
   for (const h of hunks) out[h.kind] += 1;
   return out;
 }
+
+/** 逐行增删计数 + hunk 数（D1 工具栏摘要「3 处改动 · +8 −2」） */
+export function summarizeHunks(hunks: readonly SourceHunk[]): {
+  hunks: number;
+  added: number;
+  removed: number;
+} {
+  let added = 0;
+  let removed = 0;
+  for (const hunk of hunks) {
+    for (const line of hunk.lines) {
+      if (line.kind === "added") added += 1;
+      else if (line.kind === "removed") removed += 1;
+    }
+  }
+  return { hunks: hunks.length, added, removed };
+}
+
+/**
+ * hunk.id → 该 hunk 首行在「所有 hunk 行首尾相接」数组里的下标。
+ * 折叠只影响渲染，不能影响这个映射：否则收起第一个 hunk 后，后续 hunk 的语法着色会整体错位。
+ */
+export function hunkLineOffsets(hunks: readonly SourceHunk[]): Map<string, number> {
+  const offsets = new Map<string, number>();
+  let at = 0;
+  for (const hunk of hunks) {
+    offsets.set(hunk.id, at);
+    at += hunk.lines.length;
+  }
+  return offsets;
+}

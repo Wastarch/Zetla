@@ -95,6 +95,9 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   startSession: async (input) => {
     const id = reviewSessionId(input);
     const { baseLabel, targetLabel } = labelsFor(input.endpoint);
+    // 同一会话重拉（改盘/切端点回来）时先沿用旧内容：刷新期间视图不闪空，
+    // 新结果到达后整体替换。首次打开时这些字段自然是空。
+    const previous = get().sessions[id];
     const base: ReviewSession = {
       id,
       root: input.root,
@@ -107,13 +110,13 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         stage: "coarse",
         endpoint: input.endpoint,
       },
-      hunks: [],
-      regions: [],
-      crops: {},
-      pdfs: { before: null, after: null },
+      hunks: previous?.hunks ?? [],
+      regions: previous?.regions ?? [],
+      crops: previous?.crops ?? {},
+      pdfs: previous?.pdfs ?? { before: null, after: null },
       error: null,
     };
-    // 先落一个空会话：右栏/头部的样式与阶段指示立刻可渲染，不等 IPC
+    // 先落会话：右栏/头部的样式与阶段指示立刻可渲染，不等 IPC
     set((s) => ({ sessions: { ...s.sessions, [id]: base }, activeId: id }));
     try {
       const { hunks, error } = await loadHunks(input);

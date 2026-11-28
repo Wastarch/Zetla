@@ -9986,7 +9986,10 @@ body.row-resizing {
 body.pane-float-suppressed .cm-tooltip,
 body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 
-/* diff 审阅标签页（统一 diff 只读渲染；P1 起扩展为源码/PDF 并排） */
+/* diff 审阅标签页（D1：源码 hunk 视图 + v1 统一 diff 兜底）
+   `--paper / --paper-ink` 是恒定内容表面：本面板内的正文/分隔/选中色一律按纸张色推导，
+   不能消费 --txt-* / --line*（它们随亮暗翻转，暗色下会在浅纸上变白/变黑）。
+   这套纸张相对色与 add/del 行底色同属「画布内容表面」例外（UI_INVENTORY I-9）。 */
 .diff-pane {
   position: absolute;
   inset: 0;
@@ -9995,6 +9998,14 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
   isolation: isolate;
   background: var(--paper);
   color: var(--paper-ink);
+  --diff-ink: var(--paper-ink);
+  --diff-dim: rgba(34, 36, 42, 0.6);
+  --diff-rule: rgba(34, 36, 42, 0.12);
+  --diff-sel: rgba(43, 98, 207, 0.14);
+  --diff-accent: #2b62cf;
+  --diff-add: #218a5c;
+  --diff-del: #c2382f;
+  --diff-mod: #a86a12;
 }
 /* 行正文自身也必须是无装饰的纯文本容器：它是 flex item（宽度贴内容），
    一旦被外部样式加上底色/圆角/内边距，就会变成逐行的圆角块盖住上下行。 */
@@ -10095,10 +10106,129 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 }
 .diff-line.add { background: rgba(64, 160, 96, 0.14); }
 .diff-line.del { background: rgba(200, 72, 72, 0.14); }
-.diff-line.hunk { color: var(--accent); }
-.diff-line.meta { color: var(--txt-3); }
+.diff-line.hunk { color: var(--diff-accent); }
+.diff-line.meta { color: var(--diff-dim); }
 .diff-prefix { width: 14px; flex: 0 0 14px; user-select: none; }
-.diff-pane-empty { padding: 18px 14px; color: var(--txt-3); }
+.diff-pane-empty { padding: 18px 14px; color: var(--diff-dim); }
+.diff-pane-empty.err { color: var(--diff-del); }
+.diff-pane-warn {
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--diff-rule);
+  color: var(--diff-mod);
+  font-size: 11px;
+}
+.diff-pane-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-pane-meta { flex: 0 0 auto; color: var(--diff-dim); font-size: 10.5px; }
+.diff-stage {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--diff-rule);
+  border-radius: 999px;
+  color: var(--diff-dim);
+  font-size: 10px;
+  line-height: 15px;
+}
+.diff-stage.coarse { color: var(--diff-mod); border-color: var(--diff-mod); }
+.diff-stage.refining { color: var(--diff-accent); border-color: var(--diff-accent); }
+
+/* ── D1 源码 hunk 视图 ─────────────────────────────────── */
+.source-diff { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.source-diff-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--diff-rule);
+  font-size: 11px;
+  color: var(--diff-dim);
+}
+.source-diff-sum { flex: 1 1 auto; min-width: 0; }
+.source-diff-sum .sum-add { color: var(--diff-add); }
+.source-diff-sum .sum-del { color: var(--diff-del); }
+.source-diff-actions { flex: 0 0 auto; display: inline-flex; gap: 6px; }
+.source-diff-actions button {
+  padding: 1px 7px;
+  border: 1px solid var(--diff-rule);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--diff-dim);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.source-diff-actions button:hover:not(:disabled) { border-color: var(--diff-accent); color: var(--diff-ink); }
+.source-diff-actions button:disabled { opacity: 0.42; cursor: default; }
+.source-diff-warn {
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--diff-rule);
+  color: var(--diff-mod);
+  font-size: 11px;
+}
+.hunk-block { border-bottom: 1px solid var(--diff-rule); }
+.hunk-block.selected { box-shadow: inset 2px 0 0 var(--diff-accent); }
+.hunk-block.selected > .hunk-head { background: var(--diff-sel); }
+.hunk-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 12px 1px 4px;
+  color: var(--diff-dim);
+  font-size: 11px;
+}
+.hunk-head:hover { background: rgba(34, 36, 42, 0.05); }
+.hunk-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hunk-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.hunk-fold:focus-visible,
+.hunk-pick:focus-visible,
+.source-diff-actions button:focus-visible {
+  outline: 1px solid var(--diff-accent);
+  outline-offset: 1px;
+}
+.hunk-fold:hover { color: var(--diff-ink); }
+.hunk-kind {
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 14px;
+}
+.hunk-kind[data-kind='added'] { color: var(--diff-add); }
+.hunk-kind[data-kind='removed'] { color: var(--diff-del); }
+.hunk-kind[data-kind='modified'] { color: var(--diff-mod); }
+.hunk-range { font-family: var(--font-mono); font-size: 11px; }
+.hunk-line { padding: 0 14px 0 4px; }
+.diff-no {
+  flex: 0 0 44px;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--diff-dim);
+  opacity: 0.8;
+  user-select: none;
+}
 
 /* Git Graph · G2：提交历史并排时间线（轨道色由 graphLayout 固定，UI chrome 全走语义 token） */
 .graph-pane {
