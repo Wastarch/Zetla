@@ -739,6 +739,154 @@ pub async fn git_diff_commit(
     Ok(decode_diff_bytes(&raw, enc))
 }
 
+// ── D0：Diff 审阅 · 结构化 hunk ────────────────────────────────
+
+/// 单侧文本上限（解码后 4 MiB）：超限该侧返回 None，前端退化为「只有行号」，
+/// 避免整文件经 IPC 把 WebView 卡死。
+const MAX_SIDE_TEXT: usize = 4 * 1024 * 1024;
+
+/// 结构化 hunk 原始回执：Rust 只挑 `@@` 头行 + 回读两侧全文（各按自身编码解码），
+/// 行号/类型/id 由前端 `src/diff/hunkModel.ts` 组装（纯逻辑可 Node 单测）。
+/// 设计真源 `Diff展示页面设计.md` §5 / D0。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitDiffHunksRaw {
+    pub root: String,
+    pub path: String,
+    /// "worktree-vs-head" | "index-vs-head"
+    pub endpoint: String,
+    /// `@@ -a,b +c,d @@` 头行（已截到第二个 `@@`，不含可能非 UTF-8 的函数上下文）
+    pub headers: Vec<String>,
+    /// 旧侧全文行；None = 该侧不可得（无 HEAD / 新文件）或超上限
+    pub before: Option<Vec<String>>,
+    /// 新侧全文行；同上
+    pub after: Option<Vec<String>>,
+    /// 二进制差异：git 不给 hunk，前端提示不可比对
+    pub binary: bool,
+}
+
+/// diff 参数（纯函数，便于单测）：只允许两个端点。
+/// `worktree-vs-head` = `git diff`（工作区 vs 暂存区）、`index-vs-head` = `git diff --cached`。
+/// `--unified=0` 让每个 hunk 只含改动行，不做正文解析。
+fn hunk_diff_args(endpoint: &str, path: &str) -> Result<Vec<String>, GitError> {
+    let mut args: Vec<String> = vec![
+        "diff".into(),
+        "--unified=0".into(),
+        "--no-ext-diff".into(),
+        "--no-color".into(),
+    ];
+    match endpoint {
+        "worktree-vs-head" => {}
+        "index-vs-head" => args.push("--cached".into()),
+        other => {
+            return Err(git_error(
+                format!("未知 diff 端点：{other}"),
+                "git_diff_hunks",
+            ))
+        }
+    }
+    args.push("--".into());
+    args.push(path.to_string());
+    Ok(args)
+}
+
+/// 从 diff 原始字节里挑出 `@@` 头行，并截到第二个 `@@`。
+/// 关键：正文一律不解码 —— GBK/UTF-16 字节永远不会经过 lossy 转换；
+/// 头行后面的函数上下文取自源文件（可能是 GBK），按第二个 `@@` 截断后即为纯 ASCII。
+fn hunk_headers(raw: &[u8]) -> Vec<String> {
+    raw.split_inclusive(|&b| b == b'\n')
+        .filter_map(|seg| {
+            let trimmed = seg.strip_suffix(b"\n").unwrap_or(seg);
+            let trimmed = trimmed.strip_suffix(b"\r").unwrap_or(trimmed);
+            if !trimmed.starts_with(b"@@") {
+                return None;
+            }
+            let rest = &trimmed[2..];
+            let end = rest.windows(2).position(|w| w == b"@@")?;
+            Some(String::from_utf8_lossy(&trimmed[..2 + end + 2]).into_owned())
+        })
+        .collect()
+}
+
+/// diff 里是否出现二进制标记（`Binary files … differ` / `GIT binary patch`）
+fn is_binary_diff(raw: &[u8]) -> bool {
+    raw.split_inclusive(|&b| b == b'\n').any(|seg| {
+        let trimmed = seg.strip_suffix(b"\n").unwrap_or(seg);
+        trimmed.starts_with(b"Binary files ") || trimmed.starts_with(b"GIT binary patch")
+    })
+}
+
+/// 原始字节 → 行数组：先按与 read_file 相同的策略探测编码再解码（BOM 由 decode 处理），
+/// 再按 `lines()` 切行（CRLF 归 LF、末尾换行不产生空行），与 git 行号口径一致。
+fn decode_side(bytes: &[u8]) -> Option<Vec<String>> {
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    let enc = crate::commands::fsdoc::detect_encoding(bytes);
+    let (text, _, _) = enc.decode(bytes);
+    if text.len() > MAX_SIDE_TEXT {
+        return None;
+    }
+    Some(text.lines().map(str::to_string).collect())
+}
+
+/// D0：结构化 hunk。正文不解析补丁 —— 只用 `@@` 头确定行号范围，两侧正文各自回读
+/// （暂存 blob / HEAD blob / 磁盘文件）并按该侧编码解码，GBK 文件不乱码。
+#[tauri::command(async)]
+pub async fn git_diff_hunks(
+    app: AppHandle,
+    root: String,
+    path: String,
+    endpoint: String,
+) -> Result<GitDiffHunksRaw, GitError> {
+    let paths = validate_paths(Path::new(&root), &[path])?;
+    let path = paths[0].clone();
+    let root_path = Path::new(&root);
+    let args = hunk_diff_args(&endpoint, &path)?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let raw = exec_bytes(&app, root_path, &refs, None)?;
+    if is_binary_diff(&raw) {
+        // 二进制：不做行级比对，也不回读两侧（避免把图片字节当文本解码后塞进 IPC）
+        return Ok(GitDiffHunksRaw {
+            root,
+            path,
+            endpoint,
+            headers: Vec::new(),
+            before: None,
+            after: None,
+            binary: true,
+        });
+    }
+    let headers = hunk_headers(&raw);
+
+    // 行号口径跟着 git 走：旧侧是「暂存区 blob」（worktree-vs-head）或「HEAD blob」
+    // （index-vs-head），新侧是磁盘文件或暂存区 blob。
+    let (old_spec, new_spec) = if endpoint == "index-vs-head" {
+        (format!("HEAD:{path}"), format!(":{path}"))
+    } else {
+        (format!(":{path}"), String::new())
+    };
+    let before = decode_side(
+        &exec_bytes(&app, root_path, &["show", &old_spec], None).unwrap_or_default(),
+    );
+    let after_bytes = if new_spec.is_empty() {
+        fs::read(root_path.join(&path)).unwrap_or_default()
+    } else {
+        exec_bytes(&app, root_path, &["show", &new_spec], None).unwrap_or_default()
+    };
+    let after = decode_side(&after_bytes);
+
+    Ok(GitDiffHunksRaw {
+        root,
+        path,
+        endpoint,
+        headers,
+        before,
+        after,
+        binary: false,
+    })
+}
+
 // ── G3：分支列表 / checkout / 新建分支 ─────────────────────────
 
 /// 解析 `git branch --format='%(HEAD) %(refname:short)'` 行 → (是否当前, 分支名)。
@@ -1043,5 +1191,87 @@ mod tests {
         ] {
             assert!(validate_branch_name(bad).is_err(), "bad: {bad}");
         }
+    }
+
+    // ── D0：结构化 hunk ────────────────────────────────────────
+
+    #[test]
+    fn hunk_headers_only_take_at_at_and_drop_function_context() {
+        // 正文故意放非 UTF-8 字节：头行提取全程不碰正文，证明编码安全
+        let mut raw = b"diff --git a/main.tex b/main.tex\n--- a/main.tex\n+++ b/main.tex\n@@ -1,2 +1,3 @@ \xe4\xb8\xad".to_vec();
+        raw.extend_from_slice(&[0xD6, 0xD0]); // GBK「中」的残字节，不能影响头行
+        raw.push(b'\n');
+        raw.extend_from_slice(b"-old\n+new\n@@ -9 +10,0 @@\n");
+        let headers = hunk_headers(&raw);
+        assert_eq!(
+            headers,
+            vec![
+                "@@ -1,2 +1,3 @@".to_string(),
+                "@@ -9 +10,0 @@".to_string(),
+            ],
+            "只留 @@ 头且截到第二个 @@（尾部函数上下文可能是 GBK）"
+        );
+        assert!(!headers.iter().any(|h| h.contains("+++")), "+++ 元信息行不当头行");
+    }
+
+    #[test]
+    fn hunk_headers_ignores_malformed_and_body_lines() {
+        let raw = b"@@ -1 +1\n@@ -- +-- @@\n@@ -3,4 +3,4 @@\r\n";
+        assert_eq!(
+            hunk_headers(raw),
+            vec!["@@ -- +-- @@".to_string(), "@@ -3,4 +3,4 @@".to_string()],
+            "缺第二个 @@ 的行整条丢弃；数字非法也照交前端解析器判空"
+        );
+    }
+
+    #[test]
+    fn hunk_diff_args_map_endpoints_and_reject_unknown() {
+        let wt = hunk_diff_args("worktree-vs-head", "src/main.tex").unwrap();
+        assert_eq!(wt[0], "diff");
+        assert!(wt.iter().any(|a| a == "--unified=0"));
+        assert!(!wt.iter().any(|a| a == "--cached"));
+        assert_eq!(wt.last().unwrap(), "src/main.tex");
+        assert_eq!(wt[wt.len() - 2], "--");
+
+        let idx = hunk_diff_args("index-vs-head", "src/main.tex").unwrap();
+        assert!(idx.iter().any(|a| a == "--cached"), "暂存区视角走 --cached");
+
+        for bad in ["", "--cached", "worktree", "head"] {
+            assert!(hunk_diff_args(bad, "a.tex").is_err(), "bad endpoint: {bad}");
+        }
+    }
+
+    #[test]
+    fn decode_side_detects_gbk_and_keeps_line_numbers() {
+        let gbk = encoding_rs::GBK;
+        let (body, _, _) = gbk.encode("第一行中文\r\n第二行 $x^2$\r\n");
+        let lines = decode_side(&body).unwrap();
+        assert_eq!(
+            lines,
+            vec!["第一行中文".to_string(), "第二行 $x^2$".to_string()],
+            "GBK 正文按探测编码解码，CRLF 归一且末尾换行不产生空行"
+        );
+        assert_eq!(decode_side(b"").unwrap(), Vec::<String>::new(), "空侧返回空行数组");
+    }
+
+    #[test]
+    fn decode_side_strips_bom_and_splits_without_trailing_empty() {
+        let mut raw = vec![0xEF, 0xBB, 0xBF];
+        raw.extend_from_slice("a\nb".as_bytes());
+        assert_eq!(decode_side(&raw).unwrap(), vec!["a".to_string(), "b".to_string()]);
+        let mut with_blank = Vec::new();
+        with_blank.extend_from_slice("a\n\n".as_bytes());
+        assert_eq!(
+            decode_side(&with_blank).unwrap(),
+            vec!["a".to_string(), "".to_string()],
+            "末尾空行是真实行，不能 pop"
+        );
+    }
+
+    #[test]
+    fn is_binary_diff_spots_git_binary_markers() {
+        assert!(is_binary_diff(b"diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n"));
+        assert!(is_binary_diff(b"GIT binary patch\nliteral 12\n"));
+        assert!(!is_binary_diff(b"diff --git a/x.tex b/x.tex\n@@ -1 +1 @@\n-a\n+b\n"));
     }
 }

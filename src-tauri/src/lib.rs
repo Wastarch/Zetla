@@ -203,6 +203,8 @@ pub fn run() {
             commands::git::git_branch_create,
             // G4：Graph 按任意引用（本地/远程/标签）过滤
             commands::git::git_refs,
+            // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）
+            commands::git::git_diff_hunks,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

@@ -1,5 +1,6 @@
 // Diff 审阅 · 与 diff 展示层共用的协议类型（camelCase，与 Rust 侧对齐）。
-// v1（G1）：单文件统一 diff 载荷；P1 起扩展为 SourceHunk[] / PdfRegion[] / DiffMeta。
+// v1（G1）：单文件统一 diff 载荷；v2（D0）：结构化 hunk / PDF 区 / 审阅会话。
+// 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §2。
 
 /** diff 伪标签页载荷（单例；content/savedContent 恒空，不脏不落盘） */
 export interface DiffPayload {
@@ -13,4 +14,109 @@ export interface DiffPayload {
   text: string;
   /** G2：来自 Git Graph 的「提交视角」diff（git diff <first-parent> <oid>）；缺省为工作区/暂存区视角 */
   commit?: string;
+  /** D0：审阅会话 id（会话表在 reviewStore，buffer 只持 id）；缺省走 v1 单栏渲染 */
+  sessionId?: string;
+}
+
+// ── v2：结构化 hunk / PDF 区 / 审阅会话 ─────────────────────────
+
+/** 行级差异：带 old/new 行号，供 hunk 折叠与 PDF 区映射 */
+export interface DiffLine {
+  kind: "context" | "added" | "removed";
+  oldNo: number | null;
+  newNo: number | null;
+  oldText: string | null;
+  newText: string | null;
+}
+
+/** 源码 hunk —— 带行号范围，是 Synctex 批量映射的请求单位 */
+export interface SourceHunk {
+  id: string;
+  /** 项目内相对路径 */
+  file: string;
+  oldRange: [number, number];
+  newRange: [number, number];
+  kind: "added" | "removed" | "modified";
+  lines: DiffLine[];
+}
+
+/** PDF 改动区：pt、距页顶向下，与 SyncTexHit 同坐标系 */
+export interface PdfRegion {
+  id: string;
+  /** 1-based */
+  page: number;
+  rect: { x: number; y: number; width: number; height: number };
+  kind: "added" | "removed" | "modified";
+  hunkId: string;
+  sourceHint: { file: string; line: number } | null;
+}
+
+export type DiffStage = "coarse" | "refining" | "precise";
+/** 仅 UI 标签：数据来自 Git 还是 AI 沙箱 */
+export type DiffSource = "git" | "ai";
+
+/**
+ * diff 端点（与 Rust `git_diff_hunks` 入参同字符串）。命名沿用设计文档，
+ * 但差异口径按 git 语义：`worktree-vs-head` = `git diff`（工作区 vs 暂存区）、
+ * `index-vs-head` = `git diff --cached`（暂存区 vs HEAD）。
+ */
+export type DiffEndpoint = "worktree-vs-head" | "index-vs-head";
+
+export interface DiffMeta {
+  source: DiffSource;
+  /** "HEAD" / "AI v1" */
+  baseLabel: string;
+  /** "工作区" / "暂存区" */
+  targetLabel: string;
+  /** ISO */
+  generatedAt: string;
+  stage: DiffStage;
+  endpoint: DiffEndpoint;
+}
+
+/** 审阅会话（单例 diff buffer 的载荷 v2） */
+export interface ReviewSession {
+  id: string;
+  root: string;
+  path: string;
+  meta: DiffMeta;
+  hunks: SourceHunk[];
+  regions: PdfRegion[];
+  /** 对照卡裁剪图 dataURL；key = `${regionId}:${side}`，side = "before" | "after" */
+  crops: Record<string, string>;
+  /** 合成 PDF 的本地资源 URL（blob:），pdf.js 直接消费 */
+  pdfs: { before: string | null; after: string | null };
+  error: string | null;
+}
+
+/** ReviewAction：类型预留，当前一律拒绝（D5 落地） */
+export type ReviewAction = "accept" | "reject" | { acceptPartial: string[] };
+
+// ── git_diff_hunks 原始回执（Rust 侧解码 + 前端组装的分界）──────────
+
+/** `@@ -oldStart,oldCount +newStart,newCount @@` 的行号范围 */
+export interface HunkRange {
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+}
+
+/**
+ * 结构化 hunk 的原始回执：Rust 只挑 `@@` 头行（截到第二个 `@@`，丢弃可能非 UTF-8
+ * 的函数上下文）并按侧探测编码回读两侧全文；行号/类型/id 由 `src/diff/hunkModel.ts`
+ * 组装 —— 那段纯逻辑走 Node 单测。
+ */
+export interface DiffHunksRaw {
+  root: string;
+  path: string;
+  endpoint: DiffEndpoint;
+  /** `@@ … @@` 头行原文（已截断尾部上下文，纯 ASCII） */
+  headers: string[];
+  /** 旧侧全文行；null = 该侧不可得或超上限（前端只渲染行号，文本为 null） */
+  before: string[] | null;
+  /** 新侧全文行；同上 */
+  after: string[] | null;
+  /** 二进制文件：git 不给 hunk，前端提示不可比对 */
+  binary: boolean;
 }

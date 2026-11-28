@@ -41,6 +41,7 @@ import type {
   TikzSourceCandidate,
 } from "@/types/diagram";
 import type { ThemeDescriptor } from "@/types/theme";
+import type { DiffEndpoint, DiffHunksRaw } from "@/types/diff";
 import type {
   ZoteroBinding,
   ZoteroHealth,
@@ -493,6 +494,14 @@ export const gitApi = {
   /** G3：新建分支并切换（名称经 git check-ref-format 校验） */
   branchCreate: (root: string, name: string) =>
     call<GitMutation>("git_branch_create", { root, name }),
+};
+
+// ── Diff 审阅（D0：结构化 hunk；D2 起精算命令陆续补齐）────────────
+export const diffApi = {
+  /** 结构化 hunk 原始回执：Rust 只挑 `@@` 头行 + 按侧探测编码回读两侧全文，
+   *  行号/类型/id 由 `src/diff/hunkModel.ts` 组装（纯逻辑走 Node 单测） */
+  hunks: (root: string, path: string, endpoint: DiffEndpoint) =>
+    call<DiffHunksRaw>("git_diff_hunks", { root, path, endpoint }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────
