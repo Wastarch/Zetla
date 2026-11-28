@@ -530,6 +530,15 @@ export const diffApi = {
   /** D2：关标签页时清掉物化目录（失败静默：用户占用文件很常见） */
   cleanup: (root: string, sessionId: string) =>
     call<void>("diff_review_cleanup", { root, sessionId }),
+  /** D5：只暂存这一块改动（按 hunk 头行号定位，补丁在 Rust 侧从 git diff 原始字节里切） */
+  stageHunk: (root: string, path: string, oldStart: number, newStart: number) =>
+    call<GitMutation>("git_stage_hunk", { root, path, oldStart, newStart }),
+  /** D5：只还原这一块改动（staged=false 丢弃工作区这一块；true 取消暂存这一块） */
+  restoreHunk: (root: string, path: string, oldStart: number, newStart: number, staged: boolean) =>
+    call<GitMutation>("git_restore_hunk", { root, path, oldStart, newStart, staged }),
+  /** D5：AI 会话的接受/拒绝落盘（当前后端恒返回 not supported） */
+  reviewAction: (sessionId: string, action: string) =>
+    call<void>("review_action", { sessionId, action }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────

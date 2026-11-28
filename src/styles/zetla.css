@@ -10174,6 +10174,35 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
   border-color: var(--diff-accent);
   color: var(--diff-accent);
 }
+/* D5 操作条：暂存/还原只作用于选中的那一块；改盘按钮用增/删语义色区分，
+   禁用时保持纸面灰（原因写在 title 里，不额外占一行） */
+.diff-hunk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding-left: 6px;
+  border-left: 1px solid var(--diff-rule);
+}
+.diff-pane-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.diff-pane-toggle:disabled:hover { border-color: var(--diff-rule); color: var(--diff-dim); }
+.diff-pane-toggle.danger:not(:disabled) { color: var(--diff-del); }
+.diff-pane-toggle.danger:not(:disabled):hover { border-color: var(--diff-del); }
+.diff-hunk-acting { color: var(--diff-dim); font-size: 10.5px; }
+.diff-action-note {
+  flex: 0 0 auto;
+  padding: 3px 14px;
+  border-bottom: 1px solid var(--diff-rule);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-action-note.ok { color: var(--diff-add); }
+.diff-action-note.err { color: var(--diff-del); }
 .diff-split {
   flex: 1 1 auto;
   min-height: 0;

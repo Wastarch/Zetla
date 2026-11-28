@@ -220,7 +220,7 @@ check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after")
     "main.tex:2-2:before": anchorAt(100),
     "main.tex:2-2:after": anchorAt(100),
   };
-  const regions = buildRegions([h], anchors, new Map([[1, nearGroups]]));
+  const regions = buildRegions([h], anchors, new Map([[1, nearGroups]]), new Map([[1, nearGroups]]));
   check(regions.length === 1, "有锚点 → 组装出一条 region");
   check(regions[0].typeset === true, "找到近邻块 → typeset=true");
   check(regionRect(regions[0], "before")!.page === 1 && regionRect(regions[0], "after")!.page === 1, "两侧页码都记下来");
@@ -232,7 +232,7 @@ check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after")
   // 注释改动：有锚点但页面上没有对应文字变化
   const h = hunk({ id: "main.tex:2-2", newRange: [2, 1] });
   const anchors = { "main.tex:2-2:after": anchorAt(100) };
-  const regions = buildRegions([h], anchors, new Map([[1, []]]));
+  const regions = buildRegions([h], anchors, new Map([[1, []]]), new Map([[1, []]]));
   check(regions[0].typeset === false, "没有近邻块 → typeset=false");
   check(!!regions[0].after && near(regions[0].after!.y, 100), "区域退回锚点行盒（高亮仍指在那一行）");
   check(regions[0].before === null, "该侧没有锚点 → 没有矩形");
@@ -243,14 +243,14 @@ check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after")
   // 纯新增：只有 after 锚点
   const h = hunk({ id: "main.tex:0-3", oldRange: [0, 0], newRange: [3, 2], kind: "added" });
   const anchors = { "main.tex:0-3:after": anchorAt(400) };
-  const regions = buildRegions([h], anchors, new Map([[1, nearGroups]]));
+  const regions = buildRegions([h], anchors, new Map(), new Map([[1, nearGroups]]));
   check(regions[0].before === null && !!regions[0].after, "纯新增只有修改后的矩形");
   check(regions[0].kind === "added", "kind 沿用 hunk");
 }
 
 {
   const h = hunk({ id: "main.tex:9-9" });
-  check(buildRegions([h], {}, new Map()).length === 0, "没有任何锚点 → 不产出 region");
+  check(buildRegions([h], {}, new Map(), new Map()).length === 0, "没有任何锚点 → 不产出 region");
 }
 
 {

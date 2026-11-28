@@ -1,13 +1,17 @@
-// Diff 审阅 · D4 的 pdf.js 侧：取词盒、按矩形裁剪成 dataURL。
+// Diff 审阅 · D4/D5 的 pdf.js 侧：取词盒、按矩形裁剪成 dataURL、低倍率像素比对。
 // 渲染内核与预览一致（legacy 构建；见 src/preview/pdfjs.ts 的 WebView2 说明）。
 // 边界：只碰 pdf.js 与 canvas，不碰 store / IPC —— 编排在 reviewStore。
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getDocument, Util, type PDFDocumentProxy } from "@/preview/pdfjs";
-import { cropBounds, type WordBox } from "./wordDiffModel";
+import { cropBounds, type Box, type WordBox } from "./wordDiffModel";
+import { pixelBoxToPt, pixelDiffBoxes } from "./pixelDiff";
 import type { PdfRect } from "@/types/diff";
 
 /** 裁剪渲染倍率：2 倍足够在 100% 缩放下清晰，再高只是白烧内存 */
 const CROP_SCALE = 2;
+
+/** 像素兜底的渲染倍率：0.5 倍 A4 约 30 万像素，几十毫秒；再高对「哪里变了」没有帮助 */
+const PIXEL_SCALE = 0.5;
 
 /** 打开的 PDF：doc 供取词/渲染，destroy 关掉 loadingTask（否则字节一直挂在内存里） */
 export interface PdfHandle {
@@ -107,4 +111,48 @@ export async function pageSize(
   const page = await doc.getPage(pageNo);
   const vp = page.getViewport({ scale: 1 });
   return { w: vp.width, h: vp.height };
+}
+
+// ── D5：图形页像素兜底 ─────────────────────────────────────────
+
+/** 低倍率渲染一页并取像素（渲染完立刻释放位图：整页 canvas 不该长期驻留） */
+async function pagePixels(
+  doc: PDFDocumentProxy,
+  pageNo: number,
+  scale = PIXEL_SCALE,
+): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
+  const canvas = await renderPageCanvas(doc, pageNo, scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法创建 canvas 上下文");
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const out = { data: img.data, width: canvas.width, height: canvas.height };
+  canvas.width = 0;
+  canvas.height = 0;
+  return out;
+}
+
+/**
+ * 一对已对齐的页 → 像素层面的变化块（pt 坐标，旧页坐标系）。
+ * 两侧纸张尺寸不同时返回空数组：坐标对不上，宁可退回锚点行盒也不要标错位置。
+ */
+export async function pixelChangeBoxes(
+  beforeDoc: PDFDocumentProxy,
+  beforePage: number,
+  afterDoc: PDFDocumentProxy,
+  afterPage: number,
+): Promise<Box[]> {
+  const [sizeBefore, sizeAfter] = await Promise.all([
+    pageSize(beforeDoc, beforePage),
+    pageSize(afterDoc, afterPage),
+  ]);
+  if (Math.abs(sizeBefore.w - sizeAfter.w) > 0.5 || Math.abs(sizeBefore.h - sizeAfter.h) > 0.5) {
+    return [];
+  }
+  const [prev, next] = await Promise.all([
+    pagePixels(beforeDoc, beforePage),
+    pagePixels(afterDoc, afterPage),
+  ]);
+  if (prev.width !== next.width || prev.height !== next.height) return [];
+  const blocks = pixelDiffBoxes(prev.data, next.data, prev.width, prev.height);
+  return blocks.map((b) => pixelBoxToPt(b, PIXEL_SCALE, sizeBefore.w, sizeBefore.h));
 }

@@ -33,9 +33,15 @@ export interface ChangeGroup {
   after: Box | null;
 }
 
-/** 单页词级比对结果（`page` 是该页在两个文档里的页码，D5 之前按同页码对齐） */
+/**
+ * 单页词级比对结果。D5 起两侧页码分别记：插页会把后面整体推后一页，
+ * 「同一页」在两侧的页码可能不同（页对齐见 pageAlign.ts）。
+ */
 export interface PageChanges {
-  page: number;
+  /** 旧文档页码（1-based） */
+  beforePage: number;
+  /** 新文档页码（1-based） */
+  afterPage: number;
   groups: ChangeGroup[];
 }
 
@@ -337,11 +343,15 @@ function anchorBox(anchor: PdfAnchor): Box {
  * 会话的 anchors + 各页改动块 → 每个 hunk 一条 region。
  * 有锚点却没有近邻改动块 ⇒ `typeset=false`：改动没改变排版（注释/等价替换），
  * 区域退回锚点行盒（高亮仍指在源码对应的那一行），但卡片不展示裁剪图。
+ *
+ * 两侧分组分开传（D5）：页对齐后 before 第 3 页对应 after 第 4 页是常态，
+ * 一份「按页码索引」的表会让两侧互相覆盖（3→4 与 4→5 同时存在时 key=4 冲突）。
  */
 export function buildRegions(
   hunks: readonly SourceHunk[],
   anchors: Record<string, PdfAnchor>,
-  groupsByPage: ReadonlyMap<number, ChangeGroup[]>,
+  beforeGroups: ReadonlyMap<number, ChangeGroup[]>,
+  afterGroups: ReadonlyMap<number, ChangeGroup[]>,
 ): PdfRegion[] {
   const out: PdfRegion[] = [];
   for (const hunk of hunks) {
@@ -349,8 +359,8 @@ export function buildRegions(
     const aAfter = anchors[anchorKey(hunk.id, "after")] ?? null;
     if (!aBefore && !aAfter) continue;
 
-    const bBox = aBefore ? pickNearBox(groupsByPage.get(aBefore.page) ?? [], "before", aBefore) : null;
-    const aBox = aAfter ? pickNearBox(groupsByPage.get(aAfter.page) ?? [], "after", aAfter) : null;
+    const bBox = aBefore ? pickNearBox(beforeGroups.get(aBefore.page) ?? [], "before", aBefore) : null;
+    const aBox = aAfter ? pickNearBox(afterGroups.get(aAfter.page) ?? [], "after", aAfter) : null;
     const line = hunk.newRange[1] > 0 ? hunk.newRange[0] : hunk.oldRange[0];
 
     out.push({

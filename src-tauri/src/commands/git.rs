@@ -157,14 +157,29 @@ pub(crate) fn find_git(app: &AppHandle) -> Option<PathBuf> {
 /// 执行 git 子进程，返回 stdout 原始字节：cwd=项目根、参数数组、stdin 可选、
 /// 禁交互凭据、输出封顶、错误结构化。注入全局 `-c` 关掉中文路径八进制转义与颜色。
 /// 字节原样返回是关键：diff 正文是文件原始字节（可能 GBK），不能在此处 lossy 解码。
+/// stdin 收字节而不是 `&str`：`git apply` 的补丁正文来自 `git diff` 的原始输出，
+/// GBK 仓库的补丁同样不是 UTF-8（先解码再写回会把字节改坏、补丁对不上）。
 fn exec_bytes(
     app: &AppHandle,
     root: &Path,
     args: &[&str],
-    stdin: Option<&str>,
+    stdin: Option<&[u8]>,
 ) -> Result<Vec<u8>, GitError> {
     let exe = find_git(app)
         .ok_or_else(|| git_error("未检测到 git，请先安装 Git 并重启应用", "git"))?;
+    exec_bytes_at(&exe, root, args, stdin, Some(augmented_path(app)))
+}
+
+/// `exec_bytes` 的实现主体：显式收可执行文件路径与 PATH。
+/// 拆出来是为了让 Rust 单测能对真实 git 跑端到端流程（hunk 级暂存/还原必须有真仓库验证，
+/// 光靠补丁切片的纯函数测不到 `git apply` 的接受度）。
+fn exec_bytes_at(
+    exe: &Path,
+    root: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    path_env: Option<OsString>,
+) -> Result<Vec<u8>, GitError> {
     if !root.is_dir() {
         return Err(git_error(
             format!("项目目录不存在或不是目录：{}", root.display()),
@@ -175,11 +190,13 @@ fn exec_bytes(
     cmd.current_dir(root)
         .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
         .args(args)
-        .env("PATH", augmented_path(app))
         // 绝不弹凭据输入框：Tauri UI 线程会被交互提示拖死，失败信息交给用户去内置终端处理
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(path) = path_env {
+        cmd.env("PATH", path);
+    }
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }
@@ -189,7 +206,7 @@ fn exec_bytes(
     if let Some(text) = stdin {
         if let Some(mut writer) = child.stdin.take() {
             writer
-                .write_all(text.as_bytes())
+                .write_all(text)
                 .map_err(|e| git_error(format!("写入 git stdin 失败：{e}"), &args.join(" ")))?;
         }
         // writer 在此 drop → git 看到 EOF
@@ -226,7 +243,7 @@ fn exec(
     args: &[&str],
     stdin: Option<&str>,
 ) -> Result<String, GitError> {
-    let bytes = exec_bytes(app, root, args, stdin)?;
+    let bytes = exec_bytes(app, root, args, stdin.map(str::as_bytes))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -710,7 +727,7 @@ pub async fn git_diff_commit(
             &app,
             root_path,
             &["hash-object", "-t", "tree", "--stdin"],
-            Some(""),
+            Some(b""),
         )?;
         String::from_utf8_lossy(&empty_tree).trim().to_string()
     } else {
@@ -885,6 +902,177 @@ pub async fn git_diff_hunks(
         after,
         binary: false,
     })
+}
+
+// ── D5：hunk 级暂存 / 还原 ─────────────────────────────────────
+
+/// 解析 hunk 头行里的两个起始行号（`@@ -a[,b] +c[,d] @@`）。
+/// 只认数字，用于把前端的 hunkId（`path:oldStart-newStart`）映射回 diff 里的那一段。
+fn parse_hunk_starts(line: &str) -> Option<(u32, u32)> {
+    let rest = line.strip_prefix("@@ -")?;
+    let (old_start, rest) = take_range(rest)?;
+    let rest = rest.strip_prefix(" +")?;
+    let (new_start, _) = take_range(rest)?;
+    Some((old_start, new_start))
+}
+
+/// 吃掉 `12` 或 `12,3` 的前半段数字，返回（数字, 余下部分）
+fn take_range(s: &str) -> Option<(u32, &str)> {
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    let n: u32 = s[..end].parse().ok()?;
+    let rest = &s[end..];
+    let rest = match rest.strip_prefix(',') {
+        Some(r) => {
+            let e = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
+            &r[e..]
+        }
+        None => rest,
+    };
+    Some((n, rest))
+}
+
+/// 从单文件 diff 的原始字节里切出「文件头 + 指定 hunk」的补丁。
+///
+/// 为什么不按前端的行文本自己拼补丁：补丁必须与目标文件的**字节**逐字节一致，
+/// GBK 仓库的正文一旦解码成 UTF-8 再写回就对不上了；`git diff` 的输出本来就是
+/// 这份仓库的原始字节，直接按行切片最安全，也不受行尾风格影响。
+fn extract_hunk_patch(raw: &[u8], old_start: u32, new_start: u32) -> Option<Vec<u8>> {
+    let lines: Vec<&[u8]> = raw.split_inclusive(|&b| b == b'\n').collect();
+    let first_hunk = lines.iter().position(|l| l.starts_with(b"@@"))?;
+    // 文件头（diff --git / index / --- / +++）在所有 hunk 之前
+    let mut start = None;
+    for (i, line) in lines.iter().enumerate().skip(first_hunk) {
+        if !line.starts_with(b"@@") {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&line[..line.len().min(96)]);
+        if parse_hunk_starts(&text) == Some((old_start, new_start)) {
+            start = Some(i);
+            break;
+        }
+    }
+    let from = start?;
+    let mut to = lines.len();
+    for (i, line) in lines.iter().enumerate().skip(from + 1) {
+        if line.starts_with(b"@@") || line.starts_with(b"diff --git ") {
+            to = i;
+            break;
+        }
+    }
+    let mut out = Vec::with_capacity(256);
+    for line in &lines[..first_hunk] {
+        out.extend_from_slice(line);
+    }
+    for line in &lines[from..to] {
+        out.extend_from_slice(line);
+    }
+    // 末尾行可能没有换行（`\ No newline at end of file`）：补上，否则 git apply 会当成坏补丁
+    if !out.is_empty() && !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    Some(out)
+}
+
+/// 应用一份单 hunk 补丁。`cached` = 只改索引（暂存/取消暂存），否则改工作区。
+/// `--unidiff-zero` 是 `git diff --unified=0` 产物的配套开关，缺了它会因「零上下文」被拒。
+fn apply_hunk_patch_at(
+    exe: &Path,
+    root: &Path,
+    patch: &[u8],
+    cached: bool,
+    reverse: bool,
+) -> Result<(), GitError> {
+    let mut args: Vec<&str> = vec!["apply", "--unidiff-zero", "--whitespace=nowarn"];
+    if cached {
+        args.push("--cached");
+    }
+    if reverse {
+        args.push("-R");
+    }
+    args.push("-");
+    exec_bytes_at(exe, root, &args, Some(patch), None)?;
+    Ok(())
+}
+
+/// 重新取一次单文件 diff 并切出指定 hunk 的补丁（staged=true 取 `--cached` 端点）
+fn hunk_patch_of_at(
+    exe: &Path,
+    root: &Path,
+    path: &str,
+    old_start: u32,
+    new_start: u32,
+    staged: bool,
+) -> Result<Vec<u8>, GitError> {
+    let endpoint = if staged { "index-vs-head" } else { "worktree-vs-head" };
+    let args = hunk_diff_args(endpoint, path)?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let raw = exec_bytes_at(exe, root, &refs, None, None)?;
+    extract_hunk_patch(&raw, old_start, new_start).ok_or_else(|| {
+        git_error(
+            "这一处改动已不在了（可能刚被暂存/还原/编辑过），请刷新差异后重试",
+            "git_stage_hunk",
+        )
+    })
+}
+
+/// 只暂存这一块改动：`git diff` 的补丁应用到索引，工作区与其它 hunk 不受影响。
+#[tauri::command(async)]
+pub async fn git_stage_hunk(
+    app: AppHandle,
+    root: String,
+    path: String,
+    old_start: u32,
+    new_start: u32,
+) -> Result<GitMutation, GitError> {
+    let paths = validate_paths(Path::new(&root), &[path])?;
+    let path = paths[0].clone();
+    let exe = find_git(&app)
+        .ok_or_else(|| git_error("未检测到 git，请先安装 Git 并重启应用", "git"))?;
+    let root_path = Path::new(&root);
+    let patch = hunk_patch_of_at(&exe, root_path, &path, old_start, new_start, false)?;
+    apply_hunk_patch_at(&exe, root_path, &patch, true, false)?;
+    Ok(GitMutation {
+        root,
+        paths: vec![path],
+        // 只动索引、工作区文件没变：不必重读已打开缓冲
+        mutating: false,
+    })
+}
+
+/// 只还原这一块改动：
+/// - `staged=false`（未暂存视角）：反向应用到工作区 = 丢弃这一块（其余改动保留）；
+/// - `staged=true`（已暂存视角）：反向应用到索引 = 取消暂存这一块（工作区不动）。
+#[tauri::command(async)]
+pub async fn git_restore_hunk(
+    app: AppHandle,
+    root: String,
+    path: String,
+    old_start: u32,
+    new_start: u32,
+    staged: bool,
+) -> Result<GitMutation, GitError> {
+    let paths = validate_paths(Path::new(&root), &[path])?;
+    let path = paths[0].clone();
+    let exe = find_git(&app)
+        .ok_or_else(|| git_error("未检测到 git，请先安装 Git 并重启应用", "git"))?;
+    let root_path = Path::new(&root);
+    let patch = hunk_patch_of_at(&exe, root_path, &path, old_start, new_start, staged)?;
+    apply_hunk_patch_at(&exe, root_path, &patch, staged, true)?;
+    Ok(GitMutation {
+        root,
+        paths: vec![path],
+        mutating: !staged,
+    })
+}
+
+/// P3 预留：AI 会话的「接受/拒绝」落盘入口。当前版本一律拒绝 —— 前端据此把按钮置灰，
+/// 协议先占位，将来接沙箱写盘时不必改前端调用点。
+#[tauri::command(async)]
+pub async fn review_action(_session_id: String, _action: String) -> Result<(), String> {
+    Err("not supported：当前版本不支持 AI 落盘操作".to_string())
 }
 
 // ── G3：分支列表 / checkout / 新建分支 ─────────────────────────
@@ -1273,5 +1461,149 @@ mod tests {
         assert!(is_binary_diff(b"diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n"));
         assert!(is_binary_diff(b"GIT binary patch\nliteral 12\n"));
         assert!(!is_binary_diff(b"diff --git a/x.tex b/x.tex\n@@ -1 +1 @@\n-a\n+b\n"));
+    }
+
+    // ── D5：hunk 级补丁切片 ─────────────────────────────────────
+
+    #[test]
+    fn parse_hunk_starts_handles_counts_and_omitted_tails() {
+        assert_eq!(parse_hunk_starts("@@ -12,3 +12,4 @@ section"), Some((12, 12)));
+        assert_eq!(parse_hunk_starts("@@ -0,0 +1,5 @@"), Some((0, 1)), "新增文件：旧侧 0 起");
+        assert_eq!(parse_hunk_starts("@@ -7 +9 @@ 中文上下文"), Some((7, 9)), "省略 count = 1");
+        assert_eq!(parse_hunk_starts("@@ -1,0 +2,0 @@"), Some((1, 2)));
+        assert_eq!(parse_hunk_starts("@@ garbage"), None);
+        assert_eq!(parse_hunk_starts("-12,3 +12,4"), None, "缺 @@ 前缀就不认");
+    }
+
+    #[test]
+    fn extract_hunk_patch_keeps_header_and_only_that_hunk() {
+        let raw = b"diff --git a/main.tex b/main.tex\nindex 111..222 100644\n--- a/main.tex\n+++ b/main.tex\n@@ -3,2 +3,2 @@\n-old3\n+new3\n keep\n@@ -20,1 +20,1 @@\n-old20\n+new20\n";
+        let patch = extract_hunk_patch(raw, 20, 20).expect("第二个 hunk 能切出来");
+        let text = String::from_utf8(patch).unwrap();
+        assert!(text.starts_with("diff --git a/main.tex b/main.tex\nindex 111..222 100644\n--- a/main.tex\n+++ b/main.tex\n"), "保留文件头：{text}");
+        assert!(text.contains("@@ -20,1 +20,1 @@"), "只含目标 hunk 头");
+        assert!(text.contains("-old20") && text.contains("+new20"));
+        assert!(!text.contains("-old3"), "不能带上别的 hunk：{text}");
+
+        let first = String::from_utf8(extract_hunk_patch(raw, 3, 3).unwrap()).unwrap();
+        assert!(first.contains("-old3") && !first.contains("-old20"), "切第一个 hunk 时截到下一个 @@");
+        assert!(extract_hunk_patch(raw, 99, 99).is_none(), "找不到的 hunk 返回 None");
+        assert!(extract_hunk_patch(b"no diff here\n", 1, 1).is_none(), "没有 @@ 就不是可切补丁");
+    }
+
+    #[test]
+    fn extract_hunk_patch_keeps_raw_bytes_and_trailing_newline() {
+        // GBK 正文：补丁必须原样保留字节，不能经过任何解码
+        let (body, _, _) = encoding_rs::GBK.encode("中文旧行");
+        let mut raw = b"--- a/main.tex\n+++ b/main.tex\n@@ -1 +1 @@\n-".to_vec();
+        raw.extend_from_slice(&body);
+        raw.extend_from_slice(b"\n+new\n");
+        // 最后一行故意不带换行（`\ No newline at end of file` 的常见形态）
+        raw.extend_from_slice(b"\\ No newline at end of file");
+        let patch = extract_hunk_patch(&raw, 1, 1).unwrap();
+        assert!(patch.ends_with(b"\n"), "末尾补换行，否则 git apply 视为坏补丁");
+        assert!(
+            patch.windows(body.len()).any(|w| w == &body[..]),
+            "GBK 正文逐字节保留"
+        );
+    }
+
+    #[test]
+    fn extract_hunk_patch_stops_at_next_file() {
+        let raw = b"diff --git a/a.tex b/a.tex\n--- a/a.tex\n+++ b/a.tex\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/b.tex b/b.tex\n--- a/b.tex\n+++ b/b.tex\n@@ -1 +1 @@\n-p\n+q\n";
+        let patch = String::from_utf8(extract_hunk_patch(raw, 1, 1).unwrap()).unwrap();
+        assert!(patch.contains("+y"));
+        assert!(!patch.contains("b.tex"), "不能把下一个文件的头带进来：{patch}");
+    }
+
+    // ── D5：真实 git 端到端（hunk 级暂存/还原）─────────────────────
+
+    /// 建一个临时仓库并提交初始内容；未装 git 时返回 None（测试直接跳过）
+    fn temp_repo(tag: &str, file: &str, body: &str) -> Option<(PathBuf, PathBuf)> {
+        let exe = which::which("git").ok()?;
+        let root = env::temp_dir().join(format!("zetla-d5-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).ok()?;
+        let git = |args: &[&str]| {
+            let out = Command::new(&exe)
+                .current_dir(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?} 失败：{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "-q", "."]);
+        git(&["config", "user.email", "a@b.c"]);
+        git(&["config", "user.name", "t"]);
+        fs::write(root.join(file), body).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "init"]);
+        Some((root, exe))
+    }
+
+    /// 暂存/还原单块：另一块必须原地不动，工作区与索引各自只受自己那一侧影响
+    #[test]
+    fn stage_and_restore_hunk_touch_only_that_hunk() {
+        let body = "a\nb\nc\nd\ne\n";
+        let Some((root, exe)) = temp_repo("hunk", "main.tex", body) else {
+            eprintln!("跳过：未安装 git");
+            return;
+        };
+        // 两处相隔很远的改动 → 两个 hunk（--unified=0 下互不重叠）
+        fs::write(root.join("main.tex"), "a\nB\nc\nd\nE\n").unwrap();
+        let diff = exec_bytes_at(&exe, &root, &["diff", "--unified=0", "--", "main.tex"], None, None)
+            .unwrap();
+        let patch = extract_hunk_patch(&diff, 2, 2).expect("第一处改动可切出补丁");
+        apply_hunk_patch_at(&exe, &root, &patch, true, false).unwrap();
+
+        let staged =
+            String::from_utf8(exec_bytes_at(&exe, &root, &["diff", "--cached", "--unified=0", "--", "main.tex"], None, None).unwrap())
+                .unwrap();
+        assert!(staged.contains("+B"), "第一块已进暂存区：{staged}");
+        assert!(!staged.contains("+E"), "第二块不能被一起暂存：{staged}");
+        let worktree = fs::read_to_string(root.join("main.tex")).unwrap();
+        assert!(worktree.contains('E'), "暂存不动工作区");
+
+        // 还原第二块（反向应用到工作区）：E 回到 e，B 保留
+        let diff2 = exec_bytes_at(&exe, &root, &["diff", "--unified=0", "--", "main.tex"], None, None)
+            .unwrap();
+        let patch2 = extract_hunk_patch(&diff2, 5, 5).expect("第二处改动可切出补丁");
+        apply_hunk_patch_at(&exe, &root, &patch2, false, true).unwrap();
+        let after = fs::read_to_string(root.join("main.tex")).unwrap().replace("\r\n", "\n");
+        assert_eq!(after, "a\nB\nc\nd\ne\n", "只还原了第二块：{after}");
+        let staged2 =
+            String::from_utf8(exec_bytes_at(&exe, &root, &["diff", "--cached", "--unified=0", "--", "main.tex"], None, None).unwrap())
+                .unwrap();
+        assert!(staged2.contains("+B"), "已暂存的第一块不受还原影响");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 已暂存视角的「还原此块」= 取消暂存这一块，工作区内容一字不改
+    #[test]
+    fn restore_staged_hunk_unstages_without_touching_worktree() {
+        let Some((root, exe)) = temp_repo("unstage", "main.tex", "a\nb\nc\n") else {
+            eprintln!("跳过：未安装 git");
+            return;
+        };
+        fs::write(root.join("main.tex"), "A\nb\nC\n").unwrap();
+        let diff = exec_bytes_at(&exe, &root, &["diff", "--unified=0", "--", "main.tex"], None, None)
+            .unwrap();
+        // 两块都先暂存
+        apply_hunk_patch_at(&exe, &root, &extract_hunk_patch(&diff, 1, 1).unwrap(), true, false).unwrap();
+        apply_hunk_patch_at(&exe, &root, &extract_hunk_patch(&diff, 3, 3).unwrap(), true, false).unwrap();
+        // 从已暂存 diff 里反向还原第一块
+        let cached = exec_bytes_at(&exe, &root, &["diff", "--cached", "--unified=0", "--", "main.tex"], None, None).unwrap();
+        apply_hunk_patch_at(&exe, &root, &extract_hunk_patch(&cached, 1, 1).unwrap(), true, true).unwrap();
+
+        let staged = String::from_utf8(exec_bytes_at(&exe, &root, &["diff", "--cached", "--unified=0", "--", "main.tex"], None, None).unwrap()).unwrap();
+        assert!(!staged.contains("+A"), "第一块已退出暂存区：{staged}");
+        assert!(staged.contains("+C"), "第二块仍在暂存区：{staged}");
+        let worktree = fs::read_to_string(root.join("main.tex")).unwrap();
+        assert!(worktree.contains('A') && worktree.contains('C'), "取消暂存不动工作区");
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -210,6 +210,10 @@ pub fn run() {
             commands::git::git_refs,
             // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）
             commands::git::git_diff_hunks,
+            // D5：hunk 级暂存 / 还原 + AI 落盘协议占位（恒拒）
+            commands::git::git_stage_hunk,
+            commands::git::git_restore_hunk,
+            commands::git::review_action,
             // D2：diff 精算内容层（两侧物化 / 独立编译通道 / 会话清理）
             commands::git_diff::git_materialize,
             commands::git_diff::diff_compile,

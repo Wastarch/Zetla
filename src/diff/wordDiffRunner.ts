@@ -32,7 +32,11 @@ function collect(pairs: readonly PagePair[]): ChangeGroup[][] {
 
 function pagesOf(pairs: readonly PagePair[]): PageChanges[] {
   const groups = collect(pairs);
-  return pairs.map((pair, i) => ({ page: pair.page, groups: groups[i] }));
+  return pairs.map((pair, i) => ({
+    beforePage: pair.beforePage,
+    afterPage: pair.afterPage,
+    groups: groups[i],
+  }));
 }
 
 /** 关掉 Worker 并把所有在飞的请求改由主线程完成 */

@@ -5,6 +5,8 @@
 //     精算改为「进审阅即触发」（脏缓冲时暂停，保存后自动开跑）。
 // D4：右栏换成词级比对的精确区域 + 页面裁剪图；卡头/高亮可点回跳源码行；
 //     打开同步滚动（左栏滚动选改动、右栏翻页选该页首个改动）。
+// D5：头部加「暂存此块 / 还原此块」（按选中 hunk 操作，已暂存视角变「取消暂存」），
+//     操作结果就地提示；可不可用由 actionModel 判定（未跟踪/AI 会话给出原因）。
 // 端点语义按 git：未暂存 = 工作区 vs 暂存区、已暂存 = 暂存区 vs HEAD（与 Rust git_diff_hunks 一致）。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bus } from "@/core/bus";
@@ -17,6 +19,7 @@ import { initReviewBridge, useReviewStore } from "./reviewStore";
 import { refineComplete, stageLabel } from "./refineModel";
 import { isTexSource, paneStatus } from "./pdfStageModel";
 import { hunkIndex, neighborHunkId } from "./hunkModel";
+import { sessionHunkActions, type HunkAction } from "./actionModel";
 import PdfSidePane from "./PdfSidePane";
 import SourceDiffView from "./SourceDiffView";
 import UnifiedDiffView from "./UnifiedDiffView";
@@ -56,6 +59,10 @@ export default function DiffTab() {
   const refining = useReviewStore((s) => (s.activeId ? !!s.refining[s.activeId] : false));
   const syncScroll = useReviewStore((s) => s.syncScroll);
   const setSyncScroll = useReviewStore((s) => s.setSyncScroll);
+  const stageHunk = useReviewStore((s) => s.stageHunk);
+  const restoreHunk = useReviewStore((s) => s.restoreHunk);
+  const acting = useReviewStore((s) => (s.activeId ? !!s.actionBusy[s.activeId] : false));
+  const notice = useReviewStore((s) => (s.activeId ? s.actionNotice[s.activeId] ?? null : null));
   // 未保存缓冲数：精算取的是工作区快照，脏时先等用户保存（设计 §5 保存门控）
   const dirty = useBuffersStore((s) => s.dirtyCount());
 
@@ -194,6 +201,15 @@ export default function DiffTab() {
     [hunks, selectedHunkId, selectHunk],
   );
 
+  /** D5：操作条只作用于当前选中的 hunk（没选中就没有「这一块」可操作） */
+  const onHunkAction = useCallback(
+    (action: HunkAction) => {
+      if (!session || !selectedHunkId) return;
+      void (action === "stage" ? stageHunk : restoreHunk)(session.id, selectedHunkId);
+    },
+    [session, selectedHunkId, stageHunk, restoreHunk],
+  );
+
   /** 右栏翻页 → 左栏选中该页首个改动（设计 §6 同步滚动；关掉开关即不联动） */
   const onPanePage = useCallback(
     (side: DiffSide, page: number) => {
@@ -209,6 +225,8 @@ export default function DiffTab() {
   const selectedHunk = selectedHunkId ? (hunks.find((h) => h.id === selectedHunkId) ?? null) : null;
   const sides: DiffSide[] = ["before", "after"];
   const cardIndex = Math.max(1, hunkIndex(hunks, selectedHunkId) + 1);
+  const actions = fresh && session && !commit ? sessionHunkActions(session) : null;
+  const actionDisabled = !selectedHunkId || acting || busy;
 
   return (
     <div className="diff-pane">
@@ -277,12 +295,47 @@ export default function DiffTab() {
             PDF
           </button>
         ) : null}
+        {actions ? (
+          <span className="diff-hunk-actions" title={actions.reason ?? undefined}>
+            <button
+              type="button"
+              className="diff-pane-toggle"
+              disabled={!actions.stage || actionDisabled}
+              title={actions.stage ? "只把这一处改动写进暂存区（其它改动留在工作区）" : actions.reason ?? ""}
+              onClick={() => onHunkAction("stage")}
+            >
+              <Icon name="check" size={12} />
+              暂存此块
+            </button>
+            <button
+              type="button"
+              className="diff-pane-toggle danger"
+              disabled={!actions.restore || actionDisabled}
+              title={
+                actions.restore
+                  ? `${actions.restoreHint}（只影响这一处，其它改动保留）`
+                  : actions.reason ?? ""
+              }
+              onClick={() => onHunkAction("restore")}
+            >
+              <Icon name="x" size={12} />
+              {session?.meta.endpoint === "index-vs-head" ? "取消暂存" : "还原此块"}
+            </button>
+            {acting ? <span className="diff-hunk-acting">处理中…</span> : null}
+          </span>
+        ) : null}
         {!commit && !pdfEligible ? (
           <span className="diff-pane-meta" title="Synctex 索引里只有 TeX 真正读入的源文件，这个文件做不了 PDF 对照">
             非 TeX 源文件 · 无 PDF 对照
           </span>
         ) : null}
       </div>
+
+      {notice ? (
+        <div className={`diff-action-note${notice.ok ? " ok" : " err"}`} title={notice.text}>
+          {notice.text}
+        </div>
+      ) : null}
 
       {fresh && session && pdfEligible && (refining || meta?.stage === "refining") ? (
         <div className="diff-refine-bar" title="两侧 PDF 独立编译；事件按侧区分，互不取消">

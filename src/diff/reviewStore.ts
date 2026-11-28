@@ -7,6 +7,8 @@
 //     用 Synctex 正查候选页；查询必须打在该侧物化目录里的那份文件上（行号才属于该侧）。
 // D4：候选页改走批量命令（一次 IPC 查完一侧）；两侧 PDF 就绪后用 pdf.js 取词、
 //     Worker 做词级比对 → 每个 hunk 一条精确区域 + 两侧裁剪图，阶段抬到 precise。
+// D5：比对前先做页指纹对齐（插页不再让后面整片错位）；词级比对没找到变化时用像素
+//     兜底（纯公式/插图页也能出高亮框）；操作条接 hunk 级暂存/还原，AI 落盘恒 not supported。
 // 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §3 / §4 / §6 / §9。
 import { create } from "zustand";
 import { diffApi, projectApi, synctexApi } from "@/ipc/invoke";
@@ -16,13 +18,34 @@ import { useBuffersStore } from "@/editor/useBuffers";
 import { useSettingsStore } from "@/core/settings";
 import { useProjectStore } from "@/project/useProject";
 import { gitErrorText } from "@/modules/git/gitClient";
+import { publishGitMutation } from "@/modules/git/gitMutations";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
 import { anchorKey, isTexSource, matFile, syncLine } from "./pdfStageModel";
-import { buildRegions, cropKey, regionRect, type ChangeGroup } from "./wordDiffModel";
+import { buildRegions, cropKey, regionRect, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
 import { runWordDiff } from "./wordDiffRunner";
-import { cropDataUrl, loadPdf, pageSize, pageWords, renderPageCanvas, type PdfHandle } from "./pdfText";
+import {
+  alignPages,
+  identityPairs,
+  pairForPage,
+  pageFingerprint,
+  relevantPairs,
+  type PagePair,
+} from "./pageAlign";
+import { nearestPixelBox } from "./pixelDiff";
+import { actionDoneText, actionKey, sessionHunkActions, type HunkAction } from "./actionModel";
+import {
+  cropDataUrl,
+  loadPdf,
+  pageSize,
+  pageWords,
+  pixelChangeBoxes,
+  renderPageCanvas,
+  type PdfHandle,
+} from "./pdfText";
 import type { CompileResult } from "@/types/compile";
+import type { PagePair as WordDiffPair } from "./wordDiff.worker";
+import type { PDFDocumentProxy } from "@/preview/pdfjs";
 import type {
   DiffCompileFinished,
   DiffCompileProgress,
@@ -31,6 +54,7 @@ import type {
   DiffSource,
   PdfAnchor,
   PdfRect,
+  PdfRegion,
   ReviewAction,
   ReviewSession,
   SourceHunk,
@@ -41,6 +65,15 @@ const LOCATE_LIMIT = 60;
 
 /** 词级比对最多处理多少页（一处审阅的改动通常落在几页内；超出的页不做裁剪） */
 const PRECISE_PAGE_LIMIT = 24;
+
+/** 页指纹的整本上限：超过这个页数不做整本取词（成本高于收益），退回按页码恒等对齐 */
+const PAGE_FP_LIMIT = 120;
+
+/** 像素兜底最多渲染多少对页（每对两页 0.5 倍渲染 ≈ 几十毫秒） */
+const PIXEL_FALLBACK_PAGES = 6;
+
+/** 操作条提示的停留时长（成功/失败各一句，够了就自己消失） */
+const ACTION_NOTICE_MS = 5000;
 
 /** 打开一次审阅所需的最小输入（DiffTab 从 buffer 载荷还原成它） */
 export interface ReviewSessionInput {
@@ -77,12 +110,15 @@ interface ReviewState {
   refineFingerprint: Record<string, string>;
   /** D4：词级比对进行中（两侧 PDF 就绪后跑一次；避免事件与手动重试并发） */
   preciseBusy: Record<string, boolean>;
-  /**
-   * D4：已算过 precise 的指纹（hunk 集合 + 锚点集合）。
+  /** D4：已算过 precise 的指纹（hunk 集合 + 锚点集合）。
    * 锚点是在两侧编译各自完成后**分别**补齐的，若只按 hunk 指纹去重，
    * 先跑的那次会带着半套锚点收工、把后面补来的锚点全挡掉。
    */
   preciseFingerprint: Record<string, string>;
+  /** D5：hunk 操作进行中（暂存/还原是改盘操作，防连点） */
+  actionBusy: Record<string, boolean>;
+  /** D5：操作条结果提示（按会话分键，切文件不串台；几秒后自动消失） */
+  actionNotice: Record<string, { ok: boolean; text: string }>;
   /** 建立/刷新会话并立即拉粗结果（hunk 秒出）；失败也会返回带 error 的会话 */
   startSession: (input: ReviewSessionInput) => Promise<ReviewSession>;
   /**
@@ -110,6 +146,14 @@ interface ReviewState {
   selectHunk: (id: string | null) => void;
   selectRegion: (id: string | null) => void;
   setSyncScroll: (on: boolean) => void;
+  /** D5：只暂存这一块改动（git apply 到索引，不动工作区与其它 hunk） */
+  stageHunk: (sessionId: string, hunkId: string) => Promise<ReviewActionResult>;
+  /**
+   * D5：只还原这一块改动。
+   * 未暂存视角 = 丢弃工作区的这一块；已暂存视角 = 取消暂存这一块（工作区不动）。
+   */
+  restoreHunk: (sessionId: string, hunkId: string) => Promise<ReviewActionResult>;
+  /** D5：AI 会话的接受/拒绝入口（后端恒 not supported，前端按回执提示） */
   requestAction: (sessionId: string, action: ReviewAction) => Promise<ReviewActionResult>;
   closeSession: (id: string) => void;
 }
@@ -160,6 +204,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   refineFingerprint: {},
   preciseBusy: {},
   preciseFingerprint: {},
+  actionBusy: {},
+  actionNotice: {},
 
   startSession: async (input) => {
     const id = reviewSessionId(input);
@@ -172,6 +218,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       id,
       root: input.root,
       path: input.path,
+      untracked: !!input.untracked,
       meta: {
         source: input.source ?? "git",
         baseLabel,
@@ -382,15 +429,17 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     if (!isTexSource(session.path)) return;
     if (session.hunks.length === 0) return;
 
-    // 只算锚点涉及的页：整本比对没有意义（也慢）
-    const pages = new Set<number>();
+    // 只算锚点涉及的页：整本比对没有意义（也慢）。两侧分开收集 —— 页对齐后同一处改动
+    // 在两侧的页码可能不同
+    const beforePages = new Set<number>();
+    const afterPages = new Set<number>();
     for (const hunk of session.hunks) {
-      for (const side of ["before", "after"] as const) {
-        const anchor = session.anchors[anchorKey(hunk.id, side)];
-        if (anchor) pages.add(anchor.page);
-      }
+      const b = session.anchors[anchorKey(hunk.id, "before")];
+      const a = session.anchors[anchorKey(hunk.id, "after")];
+      if (b) beforePages.add(b.page);
+      if (a) afterPages.add(a.page);
     }
-    if (pages.size === 0) {
+    if (beforePages.size === 0 && afterPages.size === 0) {
       // 记下指纹：没有锚点时每次事件都重算一遍没有意义；锚点补上来后指纹变化会自然重跑
       set((s) => ({
         preciseFingerprint: { ...s.preciseFingerprint, [id]: preciseFingerprintOf(session) },
@@ -413,21 +462,39 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       [before, after] = await Promise.all([loadPdf(pdfBefore), loadPdf(pdfAfter)]);
       const docBefore = before.doc;
       const docAfter = after.doc;
-      const wanted = [...pages].sort((a, b) => a - b).slice(0, PRECISE_PAGE_LIMIT);
 
-      // 逐页取两侧词盒（同页码对齐；跨页漂移在 D5 用页指纹处理）
-      const pairs = [];
-      for (const page of wanted) {
-        if (page > docBefore.numPages || page > docAfter.numPages) continue;
+      // D5 页对齐：插页会把后面整体推后一页，不能假设「同页码 = 同一页」
+      const { align, wordsOf } = await alignDocuments(docBefore, docAfter);
+      const pairs = relevantPairs(align, beforePages, afterPages)
+        .filter((p) => p.beforePage <= docBefore.numPages && p.afterPage <= docAfter.numPages)
+        .slice(0, PRECISE_PAGE_LIMIT);
+
+      // 逐对页取两侧词盒（按对齐结果，不再是同页码）
+      const queue: WordDiffPair[] = [];
+      for (const pair of pairs) {
         const [beforeWords, afterWords] = await Promise.all([
-          pageWords(docBefore, page),
-          pageWords(docAfter, page),
+          wordsOf("before", pair.beforePage),
+          wordsOf("after", pair.afterPage),
         ]);
-        pairs.push({ page, before: beforeWords, after: afterWords });
+        queue.push({
+          beforePage: pair.beforePage,
+          afterPage: pair.afterPage,
+          before: [...beforeWords],
+          after: [...afterWords],
+        });
       }
-      const changes = await runWordDiff(pairs);
-      const groupsByPage = new Map<number, ChangeGroup[]>(changes.map((c) => [c.page, c.groups]));
-      const regions = buildRegions(session.hunks, session.anchors, groupsByPage);
+      const changes = await runWordDiff(queue);
+      // 两侧分开索引：3→4 与 4→5 同时存在时，一张按页码索引的表会互相覆盖
+      const beforeGroups = new Map<number, ChangeGroup[]>();
+      const afterGroups = new Map<number, ChangeGroup[]>();
+      for (const c of changes) {
+        beforeGroups.set(c.beforePage, c.groups);
+        afterGroups.set(c.afterPage, c.groups);
+      }
+      let regions = buildRegions(session.hunks, session.anchors, beforeGroups, afterGroups);
+
+      // D5 像素兜底：纯公式/插图页几乎没有文字项，词级比对找不到变化 —— 用位图再试一次
+      regions = await applyPixelFallback(docBefore, docAfter, regions, session, align);
 
       // 裁剪：同一页只渲染一次整页图，切完就释放位图 —— 24 页 × 2 侧的整页 canvas
       // 同时驻留会吃掉几百 MB（A4@2x ≈ 8 MB/页），逐页渲染逐页释放最稳
@@ -544,8 +611,25 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
   setSyncScroll: (on) => set({ syncScroll: on }),
 
-  // D5 才接 review_action（AI 落盘）/ git_stage_hunk：现在一律拒绝，视图据此置灰操作条。
-  requestAction: async (_sessionId, _action) => ({ ok: false, reason: "当前版本不支持落盘操作" }),
+  // ── D5：hunk 级暂存 / 还原 ───────────────────────────────────
+  stageHunk: (sessionId, hunkId) => runHunkAction(set, get, sessionId, hunkId, "stage"),
+
+  restoreHunk: (sessionId, hunkId) => runHunkAction(set, get, sessionId, hunkId, "restore"),
+
+  // AI 会话的接受/拒绝：后端 `review_action` 恒返回 not supported，这里如实转达
+  requestAction: async (sessionId, action) => {
+    const session = get().sessions[sessionId];
+    if (!session) return { ok: false, reason: "会话已失效，请重新打开差异" };
+    if (session.meta.source !== "ai") {
+      return { ok: false, reason: "Git 改动请用「暂存此块 / 还原此块」" };
+    }
+    try {
+      await diffApi.reviewAction(sessionId, actionKey(action));
+      return { ok: true, reason: "已落盘" };
+    } catch (err) {
+      return { ok: false, reason: gitErrorText(err) };
+    }
+  },
 
   closeSession: (id) => {
     const root = get().sessions[id]?.root;
@@ -561,12 +645,18 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       delete preciseBusy[id];
       const preciseFingerprint = { ...s.preciseFingerprint };
       delete preciseFingerprint[id];
+      const actionBusy = { ...s.actionBusy };
+      delete actionBusy[id];
+      const actionNotice = { ...s.actionNotice };
+      delete actionNotice[id];
       return {
         sessions,
         refining,
         refineFingerprint,
         preciseBusy,
         preciseFingerprint,
+        actionBusy,
+        actionNotice,
         progress: clearProgress(s.progress, id),
         activeId: s.activeId === id ? null : s.activeId,
         selectedHunkId: null,
@@ -657,6 +747,177 @@ function patchSession(
 export function getReviewSession(id: string | null): ReviewSession | null {
   if (!id) return null;
   return useReviewStore.getState().sessions[id] ?? null;
+}
+
+// ── D5 编排辅助 ────────────────────────────────────────────────
+
+/**
+ * 页对齐 + 词盒缓存。指纹要把两侧每页都取一遍词，比对阶段又要取同一批页的词盒 ——
+ * 缓存起来避免同一页解析两次。
+ * 超长文档（> PAGE_FP_LIMIT 页）不做整本取词，退回按页码恒等对齐：
+ * 一页一页 getTextContent 的成本会超过它带来的收益。
+ */
+async function alignDocuments(
+  docBefore: PDFDocumentProxy,
+  docAfter: PDFDocumentProxy,
+): Promise<{
+  align: PagePair[];
+  wordsOf: (side: DiffSide, page: number) => Promise<readonly WordBox[]>;
+}> {
+  const cache: Record<DiffSide, Map<number, WordBox[]>> = {
+    before: new Map(),
+    after: new Map(),
+  };
+  const wordsOf = async (side: DiffSide, page: number): Promise<readonly WordBox[]> => {
+    const hit = cache[side].get(page);
+    if (hit) return hit;
+    const words = await pageWords(side === "before" ? docBefore : docAfter, page);
+    cache[side].set(page, words);
+    return words;
+  };
+
+  const n = docBefore.numPages;
+  const m = docAfter.numPages;
+  if (n > PAGE_FP_LIMIT || m > PAGE_FP_LIMIT) {
+    return { align: identityPairs(n, m), wordsOf };
+  }
+  const fingerprints = async (side: DiffSide, count: number): Promise<string[]> => {
+    const out: string[] = [];
+    for (let page = 1; page <= count; page++) {
+      out.push(pageFingerprint(await wordsOf(side, page)));
+    }
+    return out;
+  };
+  const [beforeFps, afterFps] = await Promise.all([
+    fingerprints("before", n),
+    fingerprints("after", m),
+  ]);
+  return { align: alignPages(beforeFps, afterFps), wordsOf };
+}
+
+/**
+ * D5 像素兜底：只处理「有锚点但词级比对没找到改动」的区域。
+ * 命中后把该侧矩形换成位图比出的包围盒，并把 `typeset` 抬成 true（这样卡片会出裁剪图）。
+ * 上限 PIXEL_FALLBACK_PAGES 对页：每对要额外渲染两页，不能无限制地跑。
+ */
+async function applyPixelFallback(
+  docBefore: PDFDocumentProxy,
+  docAfter: PDFDocumentProxy,
+  regions: readonly PdfRegion[],
+  session: ReviewSession,
+  align: readonly PagePair[],
+): Promise<PdfRegion[]> {
+  if (!regions.some((r) => !r.typeset)) return regions as PdfRegion[];
+  const out: PdfRegion[] = regions.map((r) => ({ ...r }));
+  const cache = new Map<string, Box[]>();
+  let rendered = 0;
+
+  for (const region of out) {
+    if (region.typeset) continue;
+    const aBefore = session.anchors[anchorKey(region.hunkId, "before")] ?? null;
+    const aAfter = session.anchors[anchorKey(region.hunkId, "after")] ?? null;
+    if (!aBefore && !aAfter) continue;
+    // 页对齐后两侧页码可能不同：用锚点所在页反查「同一页」
+    const pair = aAfter
+      ? pairForPage(align, "after", aAfter.page)
+      : pairForPage(align, "before", aBefore!.page);
+    if (!pair || pair.beforePage === null || pair.afterPage === null) continue;
+
+    const pageKey = `${pair.beforePage}:${pair.afterPage}`;
+    let boxes = cache.get(pageKey);
+    if (!boxes) {
+      if (rendered >= PIXEL_FALLBACK_PAGES) continue;
+      rendered += 1;
+      try {
+        boxes = await pixelChangeBoxes(docBefore, pair.beforePage, docAfter, pair.afterPage);
+      } catch {
+        // 该页渲染失败：这些区域保持锚点行盒，不影响其余
+        boxes = [];
+      }
+      cache.set(pageKey, boxes);
+    }
+    if (boxes.length === 0) continue;
+
+    const anchor = aAfter ?? aBefore!;
+    const hit = nearestPixelBox(boxes, { y: anchor.y, h: anchor.h });
+    if (!hit) continue;
+    // 两侧纸张尺寸相同（pixelChangeBoxes 已保证），同一个 pt 矩形两侧通用；
+    // 但只在锚点确实落在该页时才写（页对齐与锚点理论上应一致，不一致就宁可不改）
+    if (aBefore && aBefore.page === pair.beforePage) {
+      region.before = { page: aBefore.page, x: hit.x, y: hit.y, width: hit.w, height: hit.h };
+    }
+    if (aAfter && aAfter.page === pair.afterPage) {
+      region.after = { page: aAfter.page, x: hit.x, y: hit.y, width: hit.w, height: hit.h };
+    }
+    if (region.before || region.after) region.typeset = true;
+  }
+  return out;
+}
+
+/** hunk 操作（暂存/还原）的共用实现：校验 → 调命令 → 发总线事件 → 提示 */
+async function runHunkAction(
+  set: (fn: (s: ReviewState) => Partial<ReviewState>) => void,
+  get: () => ReviewState,
+  sessionId: string,
+  hunkId: string,
+  action: HunkAction,
+): Promise<ReviewActionResult> {
+  const session = get().sessions[sessionId];
+  if (!session) return { ok: false, reason: "会话已失效，请重新打开差异" };
+  const allowed = sessionHunkActions(session);
+  if (action === "stage" && !allowed.stage) {
+    return { ok: false, reason: allowed.reason ?? "不能暂存这一块" };
+  }
+  if (action === "restore" && !allowed.restore) {
+    return { ok: false, reason: allowed.reason ?? "不能还原这一块" };
+  }
+  const hunk = session.hunks.find((h) => h.id === hunkId);
+  if (!hunk) return { ok: false, reason: "这一处改动已不在差异里，请刷新后重试" };
+  if (get().actionBusy[sessionId]) return { ok: false, reason: "上一个操作还在进行中" };
+
+  set((s) => ({ actionBusy: { ...s.actionBusy, [sessionId]: true } }));
+  const staged = session.meta.endpoint === "index-vs-head";
+  try {
+    const [oldStart, newStart] = [hunk.oldRange[0], hunk.newRange[0]];
+    const result =
+      action === "stage"
+        ? await diffApi.stageHunk(session.root, session.path, oldStart, newStart)
+        : await diffApi.restoreHunk(session.root, session.path, oldStart, newStart, staged);
+    // 改盘后让 SCM / Graph / DiffTab 一起刷新：DiffTab 重拉 hunk 后指纹变化会重新精算
+    publishGitMutation(
+      session.root,
+      action === "stage" ? "stage" : staged ? "unstage" : "discard",
+      result,
+    );
+    const text = actionDoneText(action, session.meta.endpoint);
+    flashNotice(set, sessionId, true, text);
+    return { ok: true, reason: text };
+  } catch (err) {
+    const text = gitErrorText(err);
+    flashNotice(set, sessionId, false, text);
+    return { ok: false, reason: text };
+  } finally {
+    set((s) => ({ actionBusy: { ...s.actionBusy, [sessionId]: false } }));
+  }
+}
+
+/** 操作条提示：几秒后自动消失（用对象身份判断「这条还在不在」，不误清后一条） */
+function flashNotice(
+  set: (fn: (s: ReviewState) => Partial<ReviewState>) => void,
+  sessionId: string,
+  ok: boolean,
+  text: string,
+): void {
+  const notice = { ok, text };
+  set((s) => ({ actionNotice: { ...s.actionNotice, [sessionId]: notice } }));
+  setTimeout(() => {
+    set((s) => {
+      if (s.actionNotice[sessionId] !== notice) return s;
+      const actionNotice = { ...s.actionNotice };
+      delete actionNotice[sessionId];
+      return { actionNotice };
+    });
+  }, ACTION_NOTICE_MS);
 }
 
 // 开发期调试：暴露到全局，便于在控制台验证「物化 → 双侧编译 → 候选页」（仅 DEV，生产构建不携带）

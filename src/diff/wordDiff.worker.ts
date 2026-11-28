@@ -5,13 +5,17 @@
 import { diffPageWords, type ChangeGroup, type WordBox } from "./wordDiffModel";
 
 export interface PagePair {
-  page: number;
+  /** 旧文档页码（页对齐后可能与新页不同） */
+  beforePage: number;
+  /** 新文档页码 */
+  afterPage: number;
   before: WordBox[];
   after: WordBox[];
 }
 
 export interface PageDiffResult {
-  page: number;
+  beforePage: number;
+  afterPage: number;
   groups: ChangeGroup[];
 }
 
@@ -39,10 +43,14 @@ scope.onmessage = (e) => {
   const pages: PageDiffResult[] = [];
   for (const pair of pairs) {
     try {
-      pages.push({ page: pair.page, groups: diffPageWords(pair.before, pair.after) });
+      pages.push({
+        beforePage: pair.beforePage,
+        afterPage: pair.afterPage,
+        groups: diffPageWords(pair.before, pair.after),
+      });
     } catch {
       // 单页比对失败只丢这一页（异形 PDF 的 textContent 什么都可能有），不毁整批
-      pages.push({ page: pair.page, groups: [] });
+      pages.push({ beforePage: pair.beforePage, afterPage: pair.afterPage, groups: [] });
     }
   }
   scope.postMessage({ id, pages });

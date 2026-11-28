@@ -111,6 +111,11 @@ export interface ReviewSession {
   id: string;
   root: string;
   path: string;
+  /**
+   * 未跟踪文件（git diff 无输出，hunk 由磁盘内容合成）。
+   * 影响操作条：整文件暂存可用，但按块暂存/还原没有 git 语义可依。
+   */
+  untracked: boolean;
   meta: DiffMeta;
   hunks: SourceHunk[];
   regions: PdfRegion[];
