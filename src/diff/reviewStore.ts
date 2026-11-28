@@ -16,7 +16,7 @@ import { useProjectStore } from "@/project/useProject";
 import { gitErrorText } from "@/modules/git/gitClient";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
-import { anchorKey, matFile, syncLine } from "./pdfStageModel";
+import { anchorKey, isTexSource, matFile, syncLine } from "./pdfStageModel";
 import type { CompileResult } from "@/types/compile";
 import type {
   DiffCompileFinished,
@@ -187,6 +187,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   refine: async (id) => {
     const session = get().sessions[id];
     if (!session || get().refining[id]) return;
+    // 显式「重新编译」也走这里：非 TeX 源文件不做对照（与 ensureRefined 同口径）
+    if (!isTexSource(session.path)) return;
     // 记指纹：自动触发看过这个指纹就不再重复（显式「重新编译」会走本函数重新记录）
     const fp = refineFingerprintOf(session);
     set((s) => ({ refineFingerprint: { ...s.refineFingerprint, [id]: fp } }));
@@ -261,6 +263,9 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     if (!session || get().refining[id]) return;
     // 没有 hunk 就没有可对照的内容：跑两次编译纯属浪费
     if (session.hunks.length === 0) return;
+    // 非 TeX 源文件（build/main.log、refs.bib…）不做 PDF 对照：synctex 里不会有它，
+    // 编译两次只为了拿一份与本次改动无关的 PDF
+    if (!isTexSource(session.path)) return;
     if (get().refineFingerprint[id] === refineFingerprintOf(session)) return;
     await get().refine(id);
   },
@@ -283,12 +288,16 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       if (line === null) continue;
       try {
         const res = await synctexApi.view(file, line, 0, pdf);
-        if (!res) continue;
+        // 后端 forward() 只在「该文件完全不在索引里」时返回 null —— 文件在索引里时，
+        // 哪怕目标行不存在也会回退到最近行。所以首个 null 就说明整个文件没有记录，
+        // 剩下的 hunk 再问必然同样 miss（真机日志里 build/main.log 连刷 9 次即此）。
+        if (!res) break;
         found[key] = { page: res.page, x: res.x, y: res.y, w: res.width, h: res.height };
         hit += 1;
       } catch {
-        // 没有 .synctex.gz（自定义流程关掉了 synctex）或单点失败：
-        // 不阻断其余 hunk，窗格退化为「未定位」提示
+        // 没有 .synctex.gz（自定义流程关掉了 synctex）或 IPC 失败：整侧放弃，
+        // 窗格退化为「未定位」提示；下次 PDF 就绪事件会再试
+        break;
       }
     }
     if (hit === 0) return;

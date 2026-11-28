@@ -12,7 +12,7 @@ import { useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { initReviewBridge, useReviewStore } from "./reviewStore";
 import { refineComplete, stageLabel } from "./refineModel";
-import { paneStatus } from "./pdfStageModel";
+import { isTexSource, paneStatus } from "./pdfStageModel";
 import PdfSidePane from "./PdfSidePane";
 import SourceDiffView from "./SourceDiffView";
 import UnifiedDiffView from "./UnifiedDiffView";
@@ -110,6 +110,10 @@ export default function DiffTab() {
   // 会话键含端点与路径：切视角后新会话到达前，旧会话不该被当成当前视角的数据渲染
   const fresh = !!session && session.path === payload?.path && session.meta.endpoint === ENDPOINT_OF[view];
   const hunks = fresh && session ? session.hunks : [];
+  // 非 TeX 源文件（build/main.log、refs.bib…）没有 PDF 对照可做：synctex 里不会有它，
+  // 跑两侧编译只是白等 20–60s，逐 hunk 正查也必然全 miss
+  const pdfEligible = isTexSource(path);
+  const showPdfLive = showPdf && pdfEligible;
 
   // D3：进审阅即触发精算。同一个 hunk 指纹只跑一次；脏缓冲时暂停（保存后自动开跑）。
   useEffect(() => {
@@ -210,10 +214,10 @@ export default function DiffTab() {
             {meta.baseLabel} → {meta.targetLabel}
           </span>
         ) : null}
-        {fresh && meta && meta.stage !== "precise" ? (
+        {fresh && meta && meta.stage !== "precise" && pdfEligible ? (
           <span className={`diff-stage ${meta.stage}`}>{stageLabel(session)}</span>
         ) : null}
-        {!commit ? (
+        {!commit && pdfEligible ? (
           <button
             type="button"
             className={`diff-pane-toggle${showPdf ? " on" : ""}`}
@@ -224,9 +228,14 @@ export default function DiffTab() {
             PDF
           </button>
         ) : null}
+        {!commit && !pdfEligible ? (
+          <span className="diff-pane-meta" title="Synctex 索引里只有 TeX 真正读入的源文件，这个文件做不了 PDF 对照">
+            非 TeX 源文件 · 无 PDF 对照
+          </span>
+        ) : null}
       </div>
 
-      {fresh && session && (refining || meta?.stage === "refining") ? (
+      {fresh && session && pdfEligible && (refining || meta?.stage === "refining") ? (
         <div className="diff-refine-bar" title="两侧 PDF 独立编译；事件按侧区分，互不取消">
           <span className="diff-refine-title">精算</span>
           {sides.map((side) => {
@@ -260,12 +269,12 @@ export default function DiffTab() {
             <div className="diff-pane-warn">{session.error}</div>
           ) : null}
           <div
-            className={`diff-split${showPdf ? "" : " source-only"}`}
+            className={`diff-split${showPdfLive ? "" : " source-only"}`}
             ref={splitRef}
-            style={showPdf ? { gridTemplateColumns: `minmax(0, 1fr) 5px ${Math.round(pdfRatio * 1000) / 10}%` } : undefined}
+            style={showPdfLive ? { gridTemplateColumns: `minmax(0, 1fr) 5px ${Math.round(pdfRatio * 1000) / 10}%` } : undefined}
           >
             <SourceDiffView session={session} selectedHunkId={selectedHunkId} onHunkSelect={selectHunk} />
-            {showPdf ? (
+            {showPdfLive ? (
               <>
                 <div
                   className={`diff-split-resizer${dragging ? " dragging" : ""}`}

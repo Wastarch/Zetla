@@ -6,6 +6,7 @@ import {
   cardPlacement,
   clampPage,
   fitScale,
+  isTexSource,
   locatedCount,
   matFile,
   paneStatus,
@@ -206,6 +207,25 @@ check(
 );
 const withZero = session({ hunks: [atStart], anchors: {} });
 check(locatedCount(withZero, "before").total === 0, "该侧无对应行的 hunk 不计入分母");
+
+// ── isTexSource：只有 TeX 源文件才做 PDF 对照 ──────────────────
+check(isTexSource("main.tex") && isTexSource("chap/绪论.tex"), "常见 .tex 路径参与对照");
+check(isTexSource("MAIN.TEX"), "扩展名大小写不敏感");
+check(isTexSource("main.ltx"), ".ltx 也是 TeX 源文件");
+check(isTexSource("  main.tex  "), "首尾空白不影响判定");
+for (const p of [
+  "build/main.log",
+  "build/main.pdf",
+  "build/main.synctex.gz",
+  "refs.bib",
+  "main.aux",
+  ".ltex/config.json",
+  "main.tex.bak",
+  "",
+]) {
+  check(!isTexSource(p), `不做对照：${p || "(空路径)"}`);
+}
+check(!isTexSource(null) && !isTexSource(undefined), "缺路径按「不做对照」处理，不抛错");
 
 console.log(`\nD3 ${total} 项：${total - failures} 通过 / ${failures} 失败`);
 process.exit(failures === 0 ? 0 : 1);

@@ -179,6 +179,48 @@ fn unique_file_by_name(index: &[SyncTexNode], want: &str) -> Option<String> {
     hit.map(|s| s.to_string())
 }
 
+/// `want` 与候选路径末尾连续相同的组件数（`a/before/x/main.tex` 与 `b/before/x/main.tex` = 3）
+fn common_tail_components(want: &str, other: &str) -> usize {
+    let parts = |p: &str| -> Vec<String> {
+        normalize_tex_path(p)
+            .split(['\\', '/'])
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(|s| s.to_lowercase())
+            .collect()
+    };
+    let (a, b) = (parts(want), parts(other));
+    a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count()
+}
+
+/// 同名文件**不唯一**时的兜底：按末尾组件最长匹配，要求唯一且至少 2 段相同。
+///
+/// 为什么需要：diff 精算的产物缓存按内容寻址，同一份内容可能由另一个会话先编译，
+/// 索引里记的绝对路径就属于那个会话的物化目录（`…/review/<sha>/<side>/<rel>`）；
+/// 本会话目录名不同，只能靠 `<side>/<rel>` 这些尾段对上。项目里出现两个同名源文件
+/// （如 `chap1/main.tex` 与 `chap2/main.tex`）时，单看文件名会放弃匹配，看尾段就能区分。
+fn unique_file_by_tail(index: &[SyncTexNode], want: &str) -> Option<String> {
+    let mut best = 0usize;
+    let mut hit: Option<&str> = None;
+    let mut tie = false;
+    for n in index {
+        let score = common_tail_components(want, &n.file);
+        if score < 2 {
+            continue; // 只对上文件名（1 段）不算证据
+        }
+        if score > best {
+            best = score;
+            hit = Some(&n.file);
+            tie = false;
+        } else if score == best && hit.map(|h| !same_file(h, &n.file)).unwrap_or(false) {
+            tie = true;
+        }
+    }
+    if tie {
+        return None; // 尾段打平：真的分不清，宁可没有锚点也不标错位置
+    }
+    hit.map(|s| s.to_string())
+}
+
 /// 索引内出现过的源文件（去重，最多 `max` 个；仅用于诊断输出）
 fn sample_files(index: &[SyncTexNode], max: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -437,13 +479,22 @@ pub fn forward(
                     .filter(|n| same_file(&n.file, &resolved))
                     .collect();
             }
-            None => {
-                eprintln!(
-                    "[synctex] 正向未命中文件：want={want}；索引内文件示例={:?}",
-                    sample_files(index, 4)
-                );
-                return None;
-            }
+            None => match unique_file_by_tail(index, &want) {
+                Some(resolved) => {
+                    eprintln!("[synctex] 正向：同名文件不唯一，按路径末尾兜底 {want} → {resolved}");
+                    cands = index
+                        .iter()
+                        .filter(|n| same_file(&n.file, &resolved))
+                        .collect();
+                }
+                None => {
+                    eprintln!(
+                        "[synctex] 正向未命中文件：want={want}；索引内文件示例={:?}",
+                        sample_files(index, 4)
+                    );
+                    return None;
+                }
+            },
         }
     }
     let on_line: Vec<&SyncTexNode> = cands.iter().copied().filter(|n| n.line == line).collect();
@@ -844,6 +895,55 @@ mod tests {
         assert_eq!(hit.page, 1);
         // 文件名对不上 → None
         assert!(forward(&nodes, r"Z:\副本\other.tex", 3, 1).is_none());
+    }
+
+    fn node(file: &str, line: u32, y: f64) -> SyncTexNode {
+        SyncTexNode {
+            file: file.to_string(),
+            line,
+            column: 0,
+            page: 1,
+            x: 100.0,
+            y,
+            width: 200.0,
+            height: 14.0,
+            depth: 4.0,
+        }
+    }
+
+    /// 同名不唯一：靠 `<side>/<rel>` 尾段区分（跨会话共享缓存时的真实形态）
+    #[test]
+    fn forward_falls_back_to_tail_when_basename_ambiguous() {
+        let nodes = vec![
+            node(r"E:\p\.git\zetla\review\aaaaaaaaaaaaaaaa\before\main.tex", 3, 100.0),
+            node(r"E:\p\.git\zetla\review\bbbbbbbbbbbbbbbb\after\main.tex", 3, 300.0),
+        ];
+        // 本会话目录名不同，但 before 尾段能对上 → 命中 before 那份（y=100）
+        let hit = forward(
+            &nodes,
+            r"E:\p\.git\zetla\review\cccccccccccccccc\before\main.tex",
+            3,
+            0,
+        )
+        .expect("按尾段兜底应命中");
+        assert!((hit.y - 100.0).abs() < 0.5, "必须落到 before 那份，y={}", hit.y);
+
+        // 尾段打平（真有两个同名文件）→ 不猜
+        let twins = vec![
+            node(r"E:\p\chap1\main.tex", 3, 100.0),
+            node(r"E:\p\chap2\main.tex", 3, 300.0),
+        ];
+        assert!(
+            forward(&twins, r"E:\q\main.tex", 3, 0).is_none(),
+            "只有文件名相同（1 段）不足以判定"
+        );
+
+        // 两段相同但两者都满足 → 依然放弃
+        let tie = vec![
+            node(r"E:\p\a\chap\main.tex", 3, 100.0),
+            node(r"E:\q\b\chap\main.tex", 3, 300.0),
+        ];
+        assert!(forward(&tie, r"E:\r\x\chap\main.tex", 3, 0).is_none(), "尾段打平不猜");
     }
 
     #[test]

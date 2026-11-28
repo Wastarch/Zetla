@@ -28,6 +28,16 @@ export function sideHasLines(hunk: SourceHunk, side: DiffSide): boolean {
 }
 
 /**
+ * 这个改动文件值不值得做 PDF 对照（精算 + Synctex 正查）。
+ * Synctex 索引里只会有 TeX 真正读进去的源文件；`build/main.log`、`refs.bib` 这类
+ * 也常被提交进仓库、也会出现在改动列表里，对它们跑两侧编译是纯浪费（10–30s × 2），
+ * 逐 hunk 查 Synctex 更是必然全 miss（真机日志里就是这么刷屏的）。
+ */
+export function isTexSource(path: string | null | undefined): boolean {
+  return /\.(tex|ltx)$/i.test((path ?? "").trim());
+}
+
+/**
  * 物化目录 + 项目内相对路径 → 该侧快照里的文件绝对路径（正斜杠）。
  * Synctex 正查必须查「这一侧编译时实际读的那份文件」：用真实项目路径会命中
  * 另一侧的行号（after 是工作区、before 是暂存区/HEAD，行号并不相同）。
