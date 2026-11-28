@@ -65,6 +65,7 @@ function session(over: Partial<ReviewSession> = {}): ReviewSession {
     anchors: {},
     sideErrors: { before: null, after: null },
     emptySides: { before: false, after: false },
+    preciseError: null,
     error: null,
     ...over,
   };

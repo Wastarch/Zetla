@@ -10263,13 +10263,23 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .pdf-pane-mark {
   position: absolute;
   z-index: 3;
-  pointer-events: none;
+  /* D4：高亮本身是按钮（点它回跳源码），但要看起来仍是一层薄框 */
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  pointer-events: auto;
+  cursor: pointer;
   border: 1.5px solid var(--diff-accent);
   background: rgba(43, 98, 207, 0.12);
   border-radius: 2px;
 }
+.pdf-pane-mark:disabled { cursor: default; pointer-events: none; }
+.pdf-pane-mark:not(:disabled):hover { background: rgba(43, 98, 207, 0.2); }
+.pdf-pane-mark:focus-visible { outline: 2px solid var(--diff-accent); outline-offset: 1px; }
 .pdf-pane-mark[data-side="before"] { border-color: var(--diff-del); background: rgba(194, 56, 47, 0.12); }
+.pdf-pane-mark[data-side="before"]:not(:disabled):hover { background: rgba(194, 56, 47, 0.2); }
 .pdf-pane-mark[data-side="after"] { border-color: var(--diff-add); background: rgba(33, 138, 92, 0.13); }
+.pdf-pane-mark[data-side="after"]:not(:disabled):hover { background: rgba(33, 138, 92, 0.21); }
 .pdf-pane-empty {
   display: flex;
   flex-direction: column;
@@ -10354,13 +10364,58 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .cc-kind[data-kind="added"] { color: var(--diff-add); }
 .cc-kind[data-kind="removed"] { color: var(--diff-del); }
 .cc-kind[data-kind="modified"] { color: var(--diff-mod); }
+.cc-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding-right: 2px;
+  border-right: 1px solid var(--diff-rule);
+  margin-right: 2px;
+}
+.cc-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--diff-dim);
+  cursor: pointer;
+}
+.cc-nav-btn:hover:not(:disabled) { background: rgba(24, 28, 36, 0.1); color: var(--diff-ink); }
+.cc-nav-btn:disabled { opacity: 0.35; cursor: default; }
+.cc-nav-pos {
+  min-width: 26px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .cc-where {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-family: ui-monospace, Consolas, "Courier New", monospace;
+  text-align: left;
+  cursor: pointer;
+}
+.cc-where:hover:not(:disabled) { color: var(--diff-accent); text-decoration: underline; }
+.cc-where:disabled { cursor: default; }
+.cc-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cc-page { flex: 0 0 auto; }
 .cc-body {
@@ -10381,6 +10436,24 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .cc-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cc-none,
 .cc-more { padding: 4px 8px; color: var(--diff-dim); font-size: 10.5px; }
+.cc-note {
+  padding: 4px 8px 5px;
+  color: var(--diff-mod);
+  font-size: 10px;
+  font-family: var(--font-body);
+  line-height: 1.5;
+}
+/* D4 页面裁剪图：白底页面片段，边框与卡片同色系，不参与主题翻转 */
+.cc-crop {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 168px;
+  object-fit: contain;
+  object-position: top center;
+  background: #ffffff;
+  border-bottom: 1px solid var(--diff-rule);
+}
 
 /* ── D1 源码 hunk 视图 ─────────────────────────────────── */
 .source-diff { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }

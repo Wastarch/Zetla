@@ -86,11 +86,16 @@ export function refineComplete(session: ReviewSession): boolean {
 /**
  * 阶段徽章文案。粗阶段之外的 honest 三态：
  * coarse=粗结果、refining 未编译完=精算中、refining 但两侧已编译=等词级比对（D4）。
+ * 一侧为空（新增/删除整个文件）是终态：另一侧编译完就没什么可等的，别一直显示「精算中」。
  */
 export function stageLabel(session: ReviewSession): string {
   if (session.meta.stage === "precise") return "精确";
   if (session.meta.stage === "coarse") return "粗结果";
-  return refineComplete(session) ? "已编译 · 待比对" : "精算中";
+  if (refineComplete(session)) return "已编译 · 待比对";
+  const singleSide =
+    (session.emptySides.before || session.emptySides.after) &&
+    (session.compiled.before || session.compiled.after);
+  return singleSide ? "已编译 · 单侧对照" : "精算中";
 }
 
 /** 精算进度行（事件里的原始行已由 Rust 截断，这里只做空行收敛） */

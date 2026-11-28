@@ -5,6 +5,8 @@
 //     编译事件带 (sessionId, side)，进度按 `${sessionId}:${side}` 分键存放，绝不串台。
 // D3：精算改为「进审阅即触发」（ensureRefined + 指纹去重），并为每个 (hunk, side)
 //     用 Synctex 正查候选页；查询必须打在该侧物化目录里的那份文件上（行号才属于该侧）。
+// D4：候选页改走批量命令（一次 IPC 查完一侧）；两侧 PDF 就绪后用 pdf.js 取词、
+//     Worker 做词级比对 → 每个 hunk 一条精确区域 + 两侧裁剪图，阶段抬到 precise。
 // 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §3 / §4 / §6 / §9。
 import { create } from "zustand";
 import { diffApi, projectApi, synctexApi } from "@/ipc/invoke";
@@ -17,6 +19,9 @@ import { gitErrorText } from "@/modules/git/gitClient";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
 import { anchorKey, isTexSource, matFile, syncLine } from "./pdfStageModel";
+import { buildRegions, cropKey, regionRect, type ChangeGroup } from "./wordDiffModel";
+import { runWordDiff } from "./wordDiffRunner";
+import { cropDataUrl, loadPdf, pageSize, pageWords, renderPageCanvas, type PdfHandle } from "./pdfText";
 import type { CompileResult } from "@/types/compile";
 import type {
   DiffCompileFinished,
@@ -25,13 +30,17 @@ import type {
   DiffSide,
   DiffSource,
   PdfAnchor,
+  PdfRect,
   ReviewAction,
   ReviewSession,
   SourceHunk,
 } from "@/types/diff";
 
-/** 单侧一次最多查多少个 hunk 的候选页（纯插入/大改动文件防止 IPC 风暴；D4 走批量命令） */
+/** 单侧一次最多查多少个 hunk 的候选页（纯插入/大改动文件防止 IPC 风暴；D4 已走批量命令） */
 const LOCATE_LIMIT = 60;
+
+/** 词级比对最多处理多少页（一处审阅的改动通常落在几页内；超出的页不做裁剪） */
+const PRECISE_PAGE_LIMIT = 24;
 
 /** 打开一次审阅所需的最小输入（DiffTab 从 buffer 载荷还原成它） */
 export interface ReviewSessionInput {
@@ -66,6 +75,14 @@ interface ReviewState {
   refining: Record<string, boolean>;
   /** D3：自动精算去重 —— key=sessionId，值=精算指纹（端点 + hunk 集合）；同指纹不重复烧 CPU */
   refineFingerprint: Record<string, string>;
+  /** D4：词级比对进行中（两侧 PDF 就绪后跑一次；避免事件与手动重试并发） */
+  preciseBusy: Record<string, boolean>;
+  /**
+   * D4：已算过 precise 的指纹（hunk 集合 + 锚点集合）。
+   * 锚点是在两侧编译各自完成后**分别**补齐的，若只按 hunk 指纹去重，
+   * 先跑的那次会带着半套锚点收工、把后面补来的锚点全挡掉。
+   */
+  preciseFingerprint: Record<string, string>;
   /** 建立/刷新会话并立即拉粗结果（hunk 秒出）；失败也会返回带 error 的会话 */
   startSession: (input: ReviewSessionInput) => Promise<ReviewSession>;
   /**
@@ -77,6 +94,13 @@ interface ReviewState {
   ensureRefined: (id: string) => Promise<void>;
   /** D3：补全该侧所有 hunk 的 Synctex 候选页（已有锚点跳过；单点失败不阻断其余） */
   locateSide: (id: string, side: DiffSide) => Promise<void>;
+  /**
+   * D4：词级比对 + 裁剪图。两侧 PDF 都就绪时把粗结果抬到 precise：
+   * 每页只取一次词、只渲染一次整页图，再按 hunk 的近邻改动块切图。
+   */
+  precise: (id: string) => Promise<void>;
+  /** D4：两侧编译完成即触发一次（同指纹不重复；进行中不重入） */
+  ensurePrecise: (id: string) => Promise<void>;
   /** 取消该会话两侧的精算（只杀自己的子进程） */
   cancelRefine: (id: string) => Promise<void>;
   /** 事件桥写入：合并一侧编译结果（缓存回执与 finished 事件共用同一路径） */
@@ -134,6 +158,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   progress: {},
   refining: {},
   refineFingerprint: {},
+  preciseBusy: {},
+  preciseFingerprint: {},
 
   startSession: async (input) => {
     const id = reviewSessionId(input);
@@ -141,6 +167,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     // 同一会话重拉（改盘/切端点回来）时先沿用旧内容：刷新期间视图不闪空，
     // 新结果到达后整体替换。首次打开时这些字段自然是空。
     const previous = get().sessions[id];
+    const sameEndpoint = previous && previous.meta.endpoint === input.endpoint;
     const base: ReviewSession = {
       id,
       root: input.root,
@@ -154,17 +181,23 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         endpoint: input.endpoint,
       },
       hunks: previous?.hunks ?? [],
-      regions: previous?.regions ?? [],
-      crops: previous?.crops ?? {},
-      pdfs: previous?.pdfs ?? { before: null, after: null },
-      pdfFiles: previous?.pdfFiles ?? { before: null, after: null },
-      compiled: previous?.compiled ?? { before: false, after: false },
+      // 精确区域与裁剪图都是 anchors 的派生结果：换端点就整批作废
+      regions: sameEndpoint ? (previous?.regions ?? []) : [],
+      crops: sameEndpoint ? (previous?.crops ?? {}) : {},
+      pdfs: sameEndpoint ? (previous?.pdfs ?? { before: null, after: null }) : { before: null, after: null },
+      pdfFiles: sameEndpoint
+        ? (previous?.pdfFiles ?? { before: null, after: null })
+        : { before: null, after: null },
+      compiled: sameEndpoint
+        ? (previous?.compiled ?? { before: false, after: false })
+        : { before: false, after: false },
       // 换端点 = 换两侧内容：旧物化目录/锚点必须失效，否则会拿 before(暂存区) 的
       // 候选页去标 after(HEAD) 的 PDF
-      matDirs: previous && previous.meta.endpoint === input.endpoint ? previous.matDirs : { before: null, after: null },
-      anchors: previous && previous.meta.endpoint === input.endpoint ? previous.anchors : {},
+      matDirs: sameEndpoint ? (previous?.matDirs ?? { before: null, after: null }) : { before: null, after: null },
+      anchors: sameEndpoint ? (previous?.anchors ?? {}) : {},
       sideErrors: { before: null, after: null },
       emptySides: { before: false, after: false },
+      preciseError: null,
       error: null,
     };
     // 先落会话：右栏/头部的样式与阶段指示立刻可渲染，不等 IPC
@@ -212,9 +245,20 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       refining: { ...s.refining, [id]: true },
       progress: clearProgress(s.progress, id),
     }));
+    // 重编译后锚点/区域都会重建：precise 指纹一并作废，否则新锚点会被旧指纹挡住
+    set((s) => {
+      const preciseFingerprint = { ...s.preciseFingerprint };
+      delete preciseFingerprint[id];
+      return { preciseFingerprint };
+    });
     patchSession(set, id, (s) => ({
       ...s,
       error: null,
+      // 重编译 = 两侧内容可能全变：锚点（页码/坐标）与由它派生的精确区域一起作废
+      anchors: {},
+      regions: [],
+      crops: {},
+      preciseError: null,
       sideErrors: { before: null, after: null },
       emptySides: { before: false, after: false },
       meta: { ...s.meta, stage: "refining" },
@@ -279,35 +323,181 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     const file = matFile(dir, session.path);
     if (!file) return;
 
-    const found: Record<string, PdfAnchor> = {};
-    let hit = 0;
+    // 只查还没锚定、且该侧有有效行号的 hunk；一次 IPC 发完（后端索引只载入一次）
+    const queue: { hunk: SourceHunk; line: number }[] = [];
     for (const hunk of session.hunks.slice(0, LOCATE_LIMIT)) {
-      const key = anchorKey(hunk.id, side);
-      if (session.anchors[key]) continue;
+      if (session.anchors[anchorKey(hunk.id, side)]) continue;
       const line = syncLine(hunk, side);
       if (line === null) continue;
-      try {
-        const res = await synctexApi.view(file, line, 0, pdf);
-        // 后端 forward() 只在「该文件完全不在索引里」时返回 null —— 文件在索引里时，
-        // 哪怕目标行不存在也会回退到最近行。所以首个 null 就说明整个文件没有记录，
-        // 剩下的 hunk 再问必然同样 miss（真机日志里 build/main.log 连刷 9 次即此）。
-        if (!res) break;
-        found[key] = { page: res.page, x: res.x, y: res.y, w: res.width, h: res.height };
-        hit += 1;
-      } catch {
-        // 没有 .synctex.gz（自定义流程关掉了 synctex）或 IPC 失败：整侧放弃，
-        // 窗格退化为「未定位」提示；下次 PDF 就绪事件会再试
-        break;
+      queue.push({ hunk, line });
+    }
+    if (queue.length === 0) {
+      void get().ensurePrecise(id);
+      return;
+    }
+
+    const found: Record<string, PdfAnchor> = {};
+    try {
+      const hits = await synctexApi.batchView(
+        pdf,
+        queue.map((q) => ({ file, line: q.line })),
+      );
+      for (let i = 0; i < queue.length; i++) {
+        const hit = hits[i];
+        if (!hit) continue;
+        found[anchorKey(queue[i].hunk.id, side)] = {
+          page: hit.page,
+          x: hit.x,
+          y: hit.y,
+          w: hit.width,
+          h: hit.height,
+        };
+      }
+    } catch {
+      // 没有 .synctex.gz（自定义流程关掉了 synctex）或 IPC 失败：整侧放弃，
+      // 窗格退化为「未定位」提示；下次 PDF 就绪事件会再试
+      return;
+    }
+
+    if (Object.keys(found).length > 0) {
+      set((s) => {
+        const cur = s.sessions[id];
+        if (!cur) return s;
+        return {
+          sessions: { ...s.sessions, [id]: { ...cur, anchors: { ...cur.anchors, ...found } } },
+        };
+      });
+    }
+    // 两侧都锚定完了才谈得上词级比对（precise 内部还会再判一次两侧 PDF）
+    void get().ensurePrecise(id);
+  },
+
+  // ── D4：词级比对 + 裁剪图 ─────────────────────────────────────
+  precise: async (id) => {
+    const session = get().sessions[id];
+    if (!session || get().preciseBusy[id]) return;
+    const pdfBefore = session.pdfFiles.before;
+    const pdfAfter = session.pdfFiles.after;
+    if (!pdfBefore || !pdfAfter) return;
+    if (!isTexSource(session.path)) return;
+    if (session.hunks.length === 0) return;
+
+    // 只算锚点涉及的页：整本比对没有意义（也慢）
+    const pages = new Set<number>();
+    for (const hunk of session.hunks) {
+      for (const side of ["before", "after"] as const) {
+        const anchor = session.anchors[anchorKey(hunk.id, side)];
+        if (anchor) pages.add(anchor.page);
       }
     }
-    if (hit === 0) return;
-    set((s) => {
-      const cur = s.sessions[id];
-      if (!cur) return s;
-      return {
-        sessions: { ...s.sessions, [id]: { ...cur, anchors: { ...cur.anchors, ...found } } },
-      };
-    });
+    if (pages.size === 0) {
+      // 记下指纹：没有锚点时每次事件都重算一遍没有意义；锚点补上来后指纹变化会自然重跑
+      set((s) => ({
+        preciseFingerprint: { ...s.preciseFingerprint, [id]: preciseFingerprintOf(session) },
+      }));
+      patchSession(set, id, (s) => ({
+        ...s,
+        preciseError: "没有可对照的位置（Synctex 未命中，或该文件没被 TeX 读入）",
+      }));
+      return;
+    }
+
+    const fingerprint = preciseFingerprintOf(session);
+    set((s) => ({
+      preciseBusy: { ...s.preciseBusy, [id]: true },
+      preciseFingerprint: { ...s.preciseFingerprint, [id]: fingerprint },
+    }));
+    let before: PdfHandle | null = null;
+    let after: PdfHandle | null = null;
+    try {
+      [before, after] = await Promise.all([loadPdf(pdfBefore), loadPdf(pdfAfter)]);
+      const docBefore = before.doc;
+      const docAfter = after.doc;
+      const wanted = [...pages].sort((a, b) => a - b).slice(0, PRECISE_PAGE_LIMIT);
+
+      // 逐页取两侧词盒（同页码对齐；跨页漂移在 D5 用页指纹处理）
+      const pairs = [];
+      for (const page of wanted) {
+        if (page > docBefore.numPages || page > docAfter.numPages) continue;
+        const [beforeWords, afterWords] = await Promise.all([
+          pageWords(docBefore, page),
+          pageWords(docAfter, page),
+        ]);
+        pairs.push({ page, before: beforeWords, after: afterWords });
+      }
+      const changes = await runWordDiff(pairs);
+      const groupsByPage = new Map<number, ChangeGroup[]>(changes.map((c) => [c.page, c.groups]));
+      const regions = buildRegions(session.hunks, session.anchors, groupsByPage);
+
+      // 裁剪：同一页只渲染一次整页图，切完就释放位图 —— 24 页 × 2 侧的整页 canvas
+      // 同时驻留会吃掉几百 MB（A4@2x ≈ 8 MB/页），逐页渲染逐页释放最稳
+      const jobs = new Map<string, { side: DiffSide; page: number; items: { key: string; rect: PdfRect | null }[] }>();
+      for (const region of regions) {
+        if (!region.typeset) continue;
+        for (const side of ["before", "after"] as const) {
+          const rect = regionRect(region, side);
+          if (!rect) continue;
+          const pageKey = `${side}:${rect.page}`;
+          const job = jobs.get(pageKey) ?? { side, page: rect.page, items: [] };
+          job.items.push({ key: cropKey(region.hunkId, side), rect });
+          jobs.set(pageKey, job);
+        }
+      }
+
+      const crops: Record<string, string> = {};
+      for (const job of jobs.values()) {
+        const doc = job.side === "before" ? docBefore : docAfter;
+        try {
+          const size = await pageSize(doc, job.page);
+          const canvas = await renderPageCanvas(doc, job.page);
+          for (const item of job.items) {
+            if (!item.rect) continue;
+            crops[item.key] = cropDataUrl(canvas, item.rect, size.w, size.h);
+          }
+          // 立刻放掉位图：不依赖 GC 决定什么时候回收 8 MB
+          canvas.width = 0;
+          canvas.height = 0;
+        } catch {
+          // 该页渲染失败：这些卡片退回源码占位，不影响其余页
+        }
+      }
+
+      // 期间会话可能已被重拉（hunk 变了）：指纹不符就丢弃这批结果
+      const cur = get().sessions[id];
+      if (!cur || preciseFingerprintOf(cur) !== fingerprint) return;
+      set((s) => {
+        const now = s.sessions[id];
+        if (!now) return s;
+        return {
+          sessions: {
+            ...s.sessions,
+            [id]: {
+              ...now,
+              regions,
+              crops,
+              preciseError: null,
+              meta: { ...now.meta, stage: regions.length > 0 ? "precise" : now.meta.stage },
+            },
+          },
+        };
+      });
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      patchSession(set, id, (s) => ({ ...s, preciseError: text }));
+    } finally {
+      set((s) => ({ preciseBusy: { ...s.preciseBusy, [id]: false } }));
+      void before?.destroy();
+      void after?.destroy();
+    }
+  },
+
+  ensurePrecise: async (id) => {
+    const session = get().sessions[id];
+    if (!session || get().preciseBusy[id]) return;
+    if (!session.compiled.before || !session.compiled.after) return;
+    if (!session.pdfFiles.before || !session.pdfFiles.after) return;
+    if (get().preciseFingerprint[id] === preciseFingerprintOf(session)) return;
+    await get().precise(id);
   },
 
   cancelRefine: async (id) => {
@@ -328,9 +518,13 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       sessions: { ...s.sessions, [id]: next },
       progress: dropProgressKey(s.progress, `${id}:${side}`),
     }));
-    // 该侧 PDF 刚就绪：立刻补候选页，用户点 hunk 时不必等 Synctex 往返
+    // 该侧 PDF 刚就绪：立刻补候选页，用户点 hunk 时不必等 Synctex 往返；
+    // 两侧都就绪再跑词级比对（ensurePrecise 内部判两侧 compiled）
     if (next.compiled[side] && next.pdfFiles[side]) {
-      void get().locateSide(id, side);
+      void (async () => {
+        await get().locateSide(id, side);
+        await get().ensurePrecise(id);
+      })();
     }
   },
 
@@ -363,10 +557,16 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       delete refining[id];
       const refineFingerprint = { ...s.refineFingerprint };
       delete refineFingerprint[id];
+      const preciseBusy = { ...s.preciseBusy };
+      delete preciseBusy[id];
+      const preciseFingerprint = { ...s.preciseFingerprint };
+      delete preciseFingerprint[id];
       return {
         sessions,
         refining,
         refineFingerprint,
+        preciseBusy,
+        preciseFingerprint,
         progress: clearProgress(s.progress, id),
         activeId: s.activeId === id ? null : s.activeId,
         selectedHunkId: null,
@@ -384,6 +584,21 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
  */
 function refineFingerprintOf(session: ReviewSession): string {
   return `${session.meta.endpoint}|${session.hunks.map((h) => h.id).join(",")}`;
+}
+
+/**
+ * 词级比对的输入指纹：hunk 集合 + 锚点集合（含页码/坐标）。
+ * 锚点在两侧编译完成后分别补齐，只按 hunk 去重会让先完成的那次挡住后补的锚点。
+ */
+function preciseFingerprintOf(session: ReviewSession): string {
+  const anchors = Object.keys(session.anchors)
+    .sort()
+    .map((k) => {
+      const a = session.anchors[k];
+      return `${k}@${a.page},${a.x.toFixed(1)},${a.y.toFixed(1)}`;
+    })
+    .join(";");
+  return `${refineFingerprintOf(session)}#${anchors}`;
 }
 
 // ── D2 事件桥：全局只挂一次（DiffTab 挂载时调 initReviewBridge）─────────

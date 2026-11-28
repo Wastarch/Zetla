@@ -113,6 +113,10 @@ export const synctexApi = {
    *  root 为项目根：命中路径在磁盘上不存在时（项目搬迁）由后端重锚 */
   edit: (pdf: string, page: number, x: number, y: number, root: string | null) =>
     call<SyncTexHit | null>("synctex_edit", { pdf, page, x, y, root }),
+  /** D4：批量正查。一次审阅的几十个 hunk 只发一次 IPC（索引只载入一次），
+   *  回执与请求一一对应，未命中为 null（原顺序不变） */
+  batchView: (pdf: string, requests: { file: string; line: number; column?: number }[]) =>
+    call<(SyncTexHit | null)[]>("synctex_batch_view", { pdf, requests }),
 };
 
 // ── 模板 ──────────────────────────────────────────────────

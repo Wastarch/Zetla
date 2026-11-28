@@ -149,3 +149,27 @@ export function hunkLineOffsets(hunks: readonly SourceHunk[]): Map<string, numbe
   }
   return offsets;
 }
+
+/** 该 hunk 在列表里的位置（0-based）；不在列表里返回 -1（供卡头「2 / 5」） */
+export function hunkIndex(hunks: readonly SourceHunk[], id: string | null): number {
+  if (!id) return -1;
+  return hunks.findIndex((h) => h.id === id);
+}
+
+/**
+ * 上一处 / 下一处改动。
+ * - 未选中时：`dir > 0` 取第一处，否则取最后一处（卡头按钮在两端的禁用判据也要一致）；
+ * - 已在两端：返回 null（按钮置灰，不循环）。
+ */
+export function neighborHunkId(
+  hunks: readonly SourceHunk[],
+  currentId: string | null,
+  dir: -1 | 1,
+): string | null {
+  if (hunks.length === 0) return null;
+  const at = hunkIndex(hunks, currentId);
+  if (at < 0) return dir > 0 ? hunks[0].id : hunks[hunks.length - 1].id;
+  const next = at + dir;
+  if (next < 0 || next >= hunks.length) return null;
+  return hunks[next].id;
+}

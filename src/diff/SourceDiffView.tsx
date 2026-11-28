@@ -1,7 +1,7 @@
 // Diff 审阅 · 左栏源码视图（D1）：只读 hunk 行、双列行号、折叠、选中联动入口。
 // 数据来自 reviewStore 的 ReviewSession（hunk 由 hunkModel 组装，行号已对齐 git）；
 // 本组件不调 Git API，也不持有会话 —— 选中态由父级传入，保证与 PDF 侧联动同一份状态。
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chevron } from "@/ui/Chevron";
 import { hunkLineOffsets, summarizeHunks } from "./hunkModel";
 import { highlightDiffLines, type HighlightSegment } from "./highlight";
@@ -31,10 +31,22 @@ export interface SourceDiffViewProps {
   selectedHunkId: string | null;
   /** 选中某个 hunk（D3 起同时驱动右栏 PDF 跳页） */
   onHunkSelect: (id: string) => void;
+  /**
+   * D4 同步滚动：滚动到某处改动时把「顶边最近的那个 hunk」交给父级选中。
+   * 只在用户真的滚动时触发（rAF 节流），不会与父级的自动选中打架。
+   */
+  onHunkInView?: (id: string) => void;
 }
 
-export default function SourceDiffView({ session, selectedHunkId, onHunkSelect }: SourceDiffViewProps) {
+export default function SourceDiffView({
+  session,
+  selectedHunkId,
+  onHunkSelect,
+  onHunkInView,
+}: SourceDiffViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   // 换文件 / 换端点 = 换会话：折叠态不能跨会话复用，否则新 hunk 会莫名处于折叠态
   useEffect(() => {
@@ -59,6 +71,39 @@ export default function SourceDiffView({ session, selectedHunkId, onHunkSelect }
   );
 
   const allCollapsed = session.hunks.length > 0 && collapsed.size >= session.hunks.length;
+
+  /**
+   * 滚动联动：取「顶边最接近视口上沿」的 hunk（而不是第一个完全可见的），
+   * 这样短 hunk 连续滚过时选中态也会跟着走。
+   */
+  const handleScroll = useCallback(() => {
+    if (!onHunkInView) return;
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      const el = bodyRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top;
+      let best: string | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const section of el.querySelectorAll<HTMLElement>("[data-hunk-id]")) {
+        const dist = Math.abs(section.getBoundingClientRect().top - top - 8);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = section.dataset.hunkId ?? null;
+        }
+      }
+      if (best && best !== selectedHunkId) onHunkInView(best);
+    });
+  }, [onHunkInView, selectedHunkId]);
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    },
+    [],
+  );
 
   const toggle = useCallback((id: string) => {
     setCollapsed((prev) => {
@@ -106,13 +151,17 @@ export default function SourceDiffView({ session, selectedHunkId, onHunkSelect }
       {textMissing ? (
         <div className="source-diff-warn">文件较大或一侧不可得：仅显示行号与差异位置，正文未载入。</div>
       ) : null}
-      <div className="diff-pane-body">
+      <div className="diff-pane-body" ref={bodyRef} onScroll={handleScroll}>
         {session.hunks.map((hunk) => {
           const open = !collapsed.has(hunk.id);
           const selected = hunk.id === selectedHunkId;
           const base = lineOffsets.get(hunk.id) ?? 0;
           return (
-            <section className={`hunk-block${selected ? " selected" : ""}`} key={hunk.id}>
+            <section
+              className={`hunk-block${selected ? " selected" : ""}`}
+              key={hunk.id}
+              data-hunk-id={hunk.id}
+            >
               <div className="hunk-head">
                 <button
                   type="button"

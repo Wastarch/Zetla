@@ -93,6 +93,7 @@ pub fn run() {
             // SyncTeX 双向跳转（M1-4）
             commands::synctex::synctex_view,
             commands::synctex::synctex_edit,
+            commands::synctex::synctex_batch_view,
             // 模板引擎（M0-7）
             commands::template::list_templates,
             commands::template::get_template,

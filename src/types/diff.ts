@@ -41,14 +41,35 @@ export interface SourceHunk {
   lines: DiffLine[];
 }
 
-/** PDF 改动区：pt、距页顶向下，与 SyncTexHit 同坐标系 */
-export interface PdfRegion {
-  id: string;
+/** PDF 上的矩形（pt，y 自页顶向下，与 SyncTexHit 同坐标系） */
+export interface PdfRect {
   /** 1-based */
   page: number;
-  rect: { x: number; y: number; width: number; height: number };
-  kind: "added" | "removed" | "modified";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * PDF 改动区（D4）。
+ * 一处逻辑改动 = 一个 region，两侧各记自己的落点：before 是暂存区/HEAD 的页面位置，
+ * after 是工作区的页面位置 —— 行号不同、页码也可能不同，不能只存一份。
+ * 纯新增没有 before、纯删除没有 after（对应字段为 null）。
+ */
+export interface PdfRegion {
+  /** 与 hunkId 一一对应（一处改动一个区域），UI 选中态也用它 */
+  id: string;
   hunkId: string;
+  kind: "added" | "removed" | "modified";
+  before: PdfRect | null;
+  after: PdfRect | null;
+  /**
+   * 词级比对是否在这一处找到了可归因的文字变化。
+   * false = 改动没改变排版（注释、等价替换、只改了宏定义），
+   * 卡片据此提示而不是展示一张「看起来一样」的裁剪图。
+   */
+  typeset: boolean;
   sourceHint: { file: string; line: number } | null;
 }
 
@@ -109,6 +130,8 @@ export interface ReviewSession {
   sideErrors: { before: string | null; after: string | null };
   /** D3：该侧物化为空（空仓库 / 空暂存区 / 工作区无该文件） */
   emptySides: { before: boolean; after: boolean };
+  /** D4：词级比对失败的原因（不影响两侧 PDF 渲染，阶段停在「已编译 · 待比对」） */
+  preciseError: string | null;
   error: string | null;
 }
 

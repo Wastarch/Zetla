@@ -3,9 +3,12 @@
 // D2：挂载精算事件桥，头部显示两侧编译进度（事件带 side，两条进度各走各的键）。
 // D3：左右分栏 —— 左源码 hunk、右「修改前 / 修改后」两个 PDF 窗格；
 //     精算改为「进审阅即触发」（脏缓冲时暂停，保存后自动开跑）。
+// D4：右栏换成词级比对的精确区域 + 页面裁剪图；卡头/高亮可点回跳源码行；
+//     打开同步滚动（左栏滚动选改动、右栏翻页选该页首个改动）。
 // 端点语义按 git：未暂存 = 工作区 vs 暂存区、已暂存 = 暂存区 vs HEAD（与 Rust git_diff_hunks 一致）。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bus } from "@/core/bus";
+import { jumpToFile } from "@/editor/jump";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { BusEvents } from "@/ipc/events";
 import { useProjectStore } from "@/project/useProject";
@@ -13,6 +16,7 @@ import { Icon } from "@/ui/Icon";
 import { initReviewBridge, useReviewStore } from "./reviewStore";
 import { refineComplete, stageLabel } from "./refineModel";
 import { isTexSource, paneStatus } from "./pdfStageModel";
+import { hunkIndex, neighborHunkId } from "./hunkModel";
 import PdfSidePane from "./PdfSidePane";
 import SourceDiffView from "./SourceDiffView";
 import UnifiedDiffView from "./UnifiedDiffView";
@@ -50,6 +54,8 @@ export default function DiffTab() {
   const selectHunk = useReviewStore((s) => s.selectHunk);
   const progress = useReviewStore((s) => s.progress);
   const refining = useReviewStore((s) => (s.activeId ? !!s.refining[s.activeId] : false));
+  const syncScroll = useReviewStore((s) => s.syncScroll);
+  const setSyncScroll = useReviewStore((s) => s.setSyncScroll);
   // 未保存缓冲数：精算取的是工作区快照，脏时先等用户保存（设计 §5 保存门控）
   const dirty = useBuffersStore((s) => s.dirtyCount());
 
@@ -168,10 +174,41 @@ export default function DiffTab() {
     }
   }, [refine, session]);
 
+  /** 当前选中 hunk 在「工作区文件」里的行号：跳转要落在编辑器打开的那份文件上 */
+  const onJumpSource = useCallback(() => {
+    if (!session || !selectedHunkId) return;
+    const hunk = hunks.find((h) => h.id === selectedHunkId);
+    if (!hunk) return;
+    // 纯删除没有新侧行：落到删除点后一行（git 的 newStart 就是插入点）
+    const line = hunk.newRange[1] > 0 ? hunk.newRange[0] : hunk.oldRange[0];
+    if (line <= 0) return;
+    const root = session.root.replace(/[\\/]+$/, "");
+    jumpToFile(`${root}/${hunk.file.replace(/\\/g, "/")}`, line);
+  }, [session, hunks, selectedHunkId]);
+
+  const goNeighbor = useCallback(
+    (dir: -1 | 1) => {
+      const id = neighborHunkId(hunks, selectedHunkId, dir);
+      if (id) selectHunk(id);
+    },
+    [hunks, selectedHunkId, selectHunk],
+  );
+
+  /** 右栏翻页 → 左栏选中该页首个改动（设计 §6 同步滚动；关掉开关即不联动） */
+  const onPanePage = useCallback(
+    (side: DiffSide, page: number) => {
+      if (!syncScroll || !session) return;
+      const hit = hunks.find((h) => session.anchors[`${h.id}:${side}`]?.page === page);
+      if (hit) selectHunk(hit.id);
+    },
+    [syncScroll, session, hunks, selectHunk],
+  );
+
   if (!payload) return <div className="side-empty">没有可显示的差异内容</div>;
 
   const selectedHunk = selectedHunkId ? (hunks.find((h) => h.id === selectedHunkId) ?? null) : null;
   const sides: DiffSide[] = ["before", "after"];
+  const cardIndex = Math.max(1, hunkIndex(hunks, selectedHunkId) + 1);
 
   return (
     <div className="diff-pane">
@@ -216,6 +253,18 @@ export default function DiffTab() {
         ) : null}
         {fresh && meta && meta.stage !== "precise" && pdfEligible ? (
           <span className={`diff-stage ${meta.stage}`}>{stageLabel(session)}</span>
+        ) : null}
+        {!commit && pdfEligible ? (
+          <button
+            type="button"
+            className={`diff-pane-toggle${syncScroll ? " on" : ""}`}
+            title={syncScroll ? "关闭左右联动（左栏滚动 / 右栏翻页不再互相选中）" : "打开左右联动"}
+            disabled={!showPdf}
+            onClick={() => setSyncScroll(!syncScroll)}
+          >
+            <Icon name="sync" size={13} />
+            联动
+          </button>
         ) : null}
         {!commit && pdfEligible ? (
           <button
@@ -268,12 +317,20 @@ export default function DiffTab() {
           {session.error && !session.sideErrors.before && !session.sideErrors.after ? (
             <div className="diff-pane-warn">{session.error}</div>
           ) : null}
+          {pdfEligible && session.preciseError ? (
+            <div className="diff-pane-warn">词级比对未完成：{session.preciseError}</div>
+          ) : null}
           <div
             className={`diff-split${showPdfLive ? "" : " source-only"}`}
             ref={splitRef}
             style={showPdfLive ? { gridTemplateColumns: `minmax(0, 1fr) 5px ${Math.round(pdfRatio * 1000) / 10}%` } : undefined}
           >
-            <SourceDiffView session={session} selectedHunkId={selectedHunkId} onHunkSelect={selectHunk} />
+            <SourceDiffView
+              session={session}
+              selectedHunkId={selectedHunkId}
+              onHunkSelect={selectHunk}
+              onHunkInView={syncScroll ? selectHunk : undefined}
+            />
             {showPdfLive ? (
               <>
                 <div
@@ -304,6 +361,12 @@ export default function DiffTab() {
                         dirty={dirty}
                         onRetry={() => void onRetry()}
                         retrying={retrying}
+                        index={cardIndex}
+                        total={hunks.length}
+                        onPrev={() => goNeighbor(-1)}
+                        onNext={() => goNeighbor(1)}
+                        onJumpSource={onJumpSource}
+                        onPageChange={(page) => onPanePage(side, page)}
                       />
                     ))}
                   </div>

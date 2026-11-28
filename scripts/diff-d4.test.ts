@@ -1,0 +1,301 @@
+// Diff 审阅 · D4 纯逻辑单测：词级差分 / 矩形合并 / 近邻选择 / 区域组装 / 卡头导航
+// 运行：node --experimental-strip-types scripts/diff-d4.test.ts
+import {
+  boxOf,
+  buildRegions,
+  cleanWords,
+  cropBounds,
+  cropKey,
+  diffPageWords,
+  diffRuns,
+  hasCrop,
+  mergeBoxes,
+  pickNearBox,
+  regionRect,
+  tokenKey,
+  wordsToLines,
+  type ChangeGroup,
+  type WordBox,
+} from "../src/diff/wordDiffModel.ts";
+import { hunkIndex, neighborHunkId } from "../src/diff/hunkModel.ts";
+import { anchorMark, cardPlacement, rectMark } from "../src/diff/pdfStageModel.ts";
+import type { PdfAnchor, SourceHunk } from "../src/types/diff.ts";
+
+let failures = 0;
+let total = 0;
+function check(cond: boolean, msg: string) {
+  total++;
+  console.log((cond ? "  ✓ " : "  ✗ ") + msg);
+  if (!cond) failures++;
+}
+
+function near(a: number, b: number, eps = 0.01): boolean {
+  return Math.abs(a - b) <= eps;
+}
+
+/** 词盒工厂：行高 10pt，按 x 顺序排在一行上 */
+function word(text: string, x: number, y = 100, w?: number): WordBox {
+  return { text, x, y, w: w ?? Math.max(6, text.length * 5), h: 10 };
+}
+
+function hunk(over: Partial<SourceHunk> = {}): SourceHunk {
+  return {
+    id: "main.tex:2-2",
+    file: "main.tex",
+    oldRange: [2, 2],
+    newRange: [2, 2],
+    kind: "modified",
+    lines: [],
+    ...over,
+  };
+}
+
+console.log("D4 · 词级比对");
+
+// ── 词键归一 ─────────────────────────────────────────────────
+check(tokenKey("  a\u00a0 b  ") === "a b", "NBSP 当空格、折叠空白、去首尾");
+check(tokenKey("Alpha") === "Alpha", "大小写不折叠（\\alpha → \\Alpha 是真实改动）");
+check(tokenKey("   ") === "", "纯空白 → 空键");
+check(cleanWords([word("a", 0), word("  ", 10), word("b", 20)]).length === 2, "cleanWords 丢掉空白项");
+
+// ── Myers 改动段 ─────────────────────────────────────────────
+check(diffRuns(["a", "b"], ["a", "b"]).length === 0, "完全相同 → 无改动段");
+check(
+  (() => {
+    const r = diffRuns(["a", "b"], ["a", "b", "c"]);
+    return r.length === 1 && r[0].deleted.length === 0 && r[0].inserted.length === 1 && r[0].inserted[0] === 2;
+  })(),
+  "纯插入 → 一段、只记 b 侧下标",
+);
+check(
+  (() => {
+    const r = diffRuns(["a", "b", "c"], ["a", "c"]);
+    return r.length === 1 && r[0].deleted.length === 1 && r[0].deleted[0] === 1 && r[0].inserted.length === 0;
+  })(),
+  "纯删除 → 一段、只记 a 侧下标",
+);
+check(
+  (() => {
+    const r = diffRuns(["a", "b"], ["a", "c"]);
+    return r.length === 1 && r[0].deleted[0] === 1 && r[0].inserted[0] === 1;
+  })(),
+  "替换 → 同一段里既有删又有增",
+);
+check(
+  (() => {
+    const r = diffRuns(["x", "a", "b", "c", "y"], ["x", "a", "b2", "c", "y"]);
+    return r.length === 1 && r[0].deleted.length === 1;
+  })(),
+  "中间单点替换 → 只产生一段",
+);
+check(
+  (() => {
+    // 移动词：头部删除 + 尾部插入 = 两段互不相连
+    const r = diffRuns(["p", "a", "b", "q"], ["a", "b", "q", "p"]);
+    return r.length === 2;
+  })(),
+  "词被搬到另一处 → 两段（不硬凑成一整块）",
+);
+check(diffRuns([], []).length === 0, "两侧皆空 → 无改动");
+check(
+  (() => {
+    const r = diffRuns([], ["a", "b"]);
+    return r.length === 1 && r[0].inserted.length === 2;
+  })(),
+  "空侧 → 整段新增",
+);
+check(
+  (() => {
+    const r = diffRuns(["a", "b", "a"], ["a", "a"]);
+    return r.length === 1 && r[0].deleted[0] === 1;
+  })(),
+  "重复词（a b a → a a）只删中间那个",
+);
+
+// ── 矩形合并 ─────────────────────────────────────────────────
+check(
+  (() => {
+    const m = mergeBoxes([
+      { x: 10, y: 100, w: 20, h: 10 },
+      { x: 40, y: 100, w: 20, h: 10 },
+    ]);
+    return m.length === 1 && near(m[0].x, 10) && near(m[0].w, 50);
+  })(),
+  "同一行的两块并成一个行盒",
+);
+check(
+  (() => {
+    const m = mergeBoxes([
+      { x: 10, y: 100, w: 100, h: 10 },
+      { x: 10, y: 113, w: 100, h: 10 },
+    ]);
+    return m.length === 1 && near(m[0].h, 23);
+  })(),
+  "上下紧邻且横向重叠 → 并成块",
+);
+check(
+  (() => {
+    const m = mergeBoxes([
+      { x: 10, y: 100, w: 100, h: 10 },
+      { x: 10, y: 300, w: 100, h: 10 },
+    ]);
+    return m.length === 2;
+  })(),
+  "相距很远的行不合并",
+);
+check(mergeBoxes([{ x: 0, y: 0, w: 0, h: 10 }]).length === 0, "零宽盒子被丢掉");
+
+// ── 单页比对 ─────────────────────────────────────────────────
+check(diffPageWords([word("a", 10)], [word("a", 10)]).length === 0, "同页一致 → 无改动块");
+
+{
+  const groups = diffPageWords([word("alpha", 10), word("beta", 45)], [word("alpha", 10), word("gamma", 45)]);
+  check(groups.length === 1 && groups[0].kind === "modified", "单词替换 → 一处修改");
+  check(
+    !!groups[0].before && near(groups[0].before.x, 45) && !!groups[0].after && near(groups[0].after.x, 45),
+    "修改块的 before/after 各自落在对应侧的那个词上",
+  );
+}
+
+{
+  const groups = diffPageWords([word("a", 10)], [word("a", 10), word("b", 30, 100, 12)]);
+  check(groups.length === 1 && groups[0].kind === "added", "插入词 → 新增");
+  check(groups[0].before === null && !!groups[0].after, "新增没有 before 框");
+}
+
+{
+  const groups = diffPageWords([word("a", 10), word("b", 30, 100, 12)], [word("a", 10)]);
+  check(groups.length === 1 && groups[0].kind === "removed", "删除词 → 删除");
+  check(!!groups[0].before && groups[0].after === null, "删除没有 after 框");
+}
+
+check(
+  diffPageWords([word("a", 10), word("  ", 30)], [word("a", 10)]).length === 0,
+  "只差空白 → 不算改动（PDF 里的空白 item 不进比对）",
+);
+
+{
+  // 整段删除：两行都删、横向重叠 → 合成一个块
+  const before = [word("a", 10, 100, 20), word("bbb", 10, 115, 100), word("ccc", 10, 130, 90)];
+  const after = [word("a", 10, 100, 20)];
+  const groups = diffPageWords(before, after);
+  check(groups.length === 1 && groups[0].kind === "removed", "跨两行连续删除 → 一处");
+  check(!!groups[0].before && near(groups[0].before.y, 115) && near(groups[0].before.h, 25), "块覆盖两行高度");
+}
+
+{
+  // 两处相距很远（不同段落）的改动不能并成一个大框
+  const before = [word("a", 10, 100), word("b", 100, 400)];
+  const after = [word("x", 10, 100), word("y", 100, 400)];
+  const groups = diffPageWords(before, after);
+  check(groups.length === 2, "两处远隔的修改 → 两块");
+}
+
+// ── 行聚合（超大页的退化路径会用到）──────────────────────────
+{
+  const lines = wordsToLines([word("a", 10, 100, 20), word("b", 40, 100, 20), word("c", 10, 120, 20)]);
+  check(lines.length === 2, "按垂直重叠聚行");
+  check(lines[0].text === "a b", "同一行的词用空格拼回文本");
+  check(near(lines[0].box.w, 50), "行盒是整行并集");
+}
+
+// ── 近邻选择（hunk 锚点 → 该页改动块）─────────────────────────
+const nearGroups: ChangeGroup[] = [
+  { kind: "modified", before: { x: 10, y: 100, w: 50, h: 10 }, after: { x: 10, y: 100, w: 50, h: 10 } },
+  { kind: "added", before: null, after: { x: 10, y: 400, w: 50, h: 10 } },
+];
+const anchorAt = (y: number, h = 10): PdfAnchor => ({ page: 1, x: 10, y, w: 50, h });
+
+check(!!pickNearBox(nearGroups, "after", anchorAt(100)), "锚点在同一行 → 命中该块");
+check(pickNearBox(nearGroups, "after", anchorAt(100))!.y === 100, "挑的是距离最近的那块");
+check(pickNearBox(nearGroups, "before", anchorAt(400)) === null, "该侧没有框的块不参与（纯新增无修改前）");
+check(pickNearBox(nearGroups, "after", anchorAt(260)) === null, "超出容差不猜（260 距两块都远）");
+check(pickNearBox([], "after", anchorAt(100)) === null, "该页没有改动块 → null");
+check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after"), "boxOf 按侧取值");
+
+// ── 区域组装 ─────────────────────────────────────────────────
+{
+  const h = hunk({ id: "main.tex:2-2", oldRange: [2, 1], newRange: [2, 1] });
+  const anchors = {
+    "main.tex:2-2:before": anchorAt(100),
+    "main.tex:2-2:after": anchorAt(100),
+  };
+  const regions = buildRegions([h], anchors, new Map([[1, nearGroups]]));
+  check(regions.length === 1, "有锚点 → 组装出一条 region");
+  check(regions[0].typeset === true, "找到近邻块 → typeset=true");
+  check(regionRect(regions[0], "before")!.page === 1 && regionRect(regions[0], "after")!.page === 1, "两侧页码都记下来");
+  check(regions[0].sourceHint!.line === 2 && regions[0].sourceHint!.file === "main.tex", "sourceHint 用新侧行号（编辑器那份文件）");
+  check(hasCrop(regions[0], "before") && hasCrop(regions[0], "after"), "两侧都可裁剪");
+}
+
+{
+  // 注释改动：有锚点但页面上没有对应文字变化
+  const h = hunk({ id: "main.tex:2-2", newRange: [2, 1] });
+  const anchors = { "main.tex:2-2:after": anchorAt(100) };
+  const regions = buildRegions([h], anchors, new Map([[1, []]]));
+  check(regions[0].typeset === false, "没有近邻块 → typeset=false");
+  check(!!regions[0].after && near(regions[0].after!.y, 100), "区域退回锚点行盒（高亮仍指在那一行）");
+  check(regions[0].before === null, "该侧没有锚点 → 没有矩形");
+  check(!hasCrop(regions[0], "after"), "typeset=false 不出裁剪图");
+}
+
+{
+  // 纯新增：只有 after 锚点
+  const h = hunk({ id: "main.tex:0-3", oldRange: [0, 0], newRange: [3, 2], kind: "added" });
+  const anchors = { "main.tex:0-3:after": anchorAt(400) };
+  const regions = buildRegions([h], anchors, new Map([[1, nearGroups]]));
+  check(regions[0].before === null && !!regions[0].after, "纯新增只有修改后的矩形");
+  check(regions[0].kind === "added", "kind 沿用 hunk");
+}
+
+{
+  const h = hunk({ id: "main.tex:9-9" });
+  check(buildRegions([h], {}, new Map()).length === 0, "没有任何锚点 → 不产出 region");
+}
+
+{
+  // 纯删除：新侧 count=0 → sourceHint 退回旧侧行号
+  const h = hunk({ id: "main.tex:7-7", oldRange: [7, 2], newRange: [7, 0], kind: "removed" });
+  const anchors = { "main.tex:7-7:before": anchorAt(100) };
+  const regions = buildRegions([h], anchors, new Map([[1, nearGroups]]));
+  check(regions[0].sourceHint!.line === 7, "纯删除的跳转行号取删除点");
+}
+
+// ── 裁剪几何 ─────────────────────────────────────────────────
+{
+  const rect = { page: 1, x: 20, y: 30, width: 100, height: 12 };
+  const b = cropBounds(rect, 595, 842, 3);
+  check(near(b.x, 17) && near(b.y, 27) && near(b.w, 106) && near(b.h, 18), "裁剪外扩 pad 且尺寸正确");
+
+  const edge = cropBounds({ page: 1, x: 2, y: 1, width: 600, height: 900 }, 595, 842, 3);
+  check(near(edge.x, 0) && near(edge.y, 0), "越界区域夹到页面左上角");
+  check(near(edge.w, 595) && near(edge.h, 842), "越界区域夹到页面尺寸");
+}
+check(cropKey("main.tex:2-2", "after") === "main.tex:2-2:after", "裁剪图键 = hunkId:side");
+
+// ── 卡头导航 ─────────────────────────────────────────────────
+{
+  const hunks = [hunk({ id: "a" }), hunk({ id: "b" }), hunk({ id: "c" })];
+  check(hunkIndex(hunks, "b") === 1, "hunkIndex 返回 0-based 位置");
+  check(hunkIndex(hunks, "zzz") === -1 && hunkIndex(hunks, null) === -1, "找不到 / 未选中 → -1");
+  check(neighborHunkId(hunks, "b", 1) === "c", "下一处");
+  check(neighborHunkId(hunks, "b", -1) === "a", "上一处");
+  check(neighborHunkId(hunks, "c", 1) === null, "最后一处的「下一处」不可用（不循环）");
+  check(neighborHunkId(hunks, "a", -1) === null, "第一处的「上一处」不可用");
+  check(neighborHunkId(hunks, null, 1) === "a" && neighborHunkId(hunks, null, -1) === "c", "未选中时落到首/末");
+  check(neighborHunkId([], "a", 1) === null, "空列表 → null");
+}
+
+// ── 高亮的两种来源共用一套落点计算 ────────────────────────────
+{
+  const anchor = anchorAt(100, 8);
+  const mark = rectMark({ page: 1, x: 10, y: 100, width: 0, height: 0 });
+  check(near(mark.w, 4) && near(mark.h, 10), "零尺寸矩形按最小可见尺寸处理");
+  check(near(anchorMark(anchor).w, 50), "锚点转 MarkBox 保留几何");
+  const a = cardPlacement(anchorMark(anchor), 1, 100, 595, 842);
+  const b = cardPlacement(mark, 1, 100, 595, 842);
+  check(near(a.top, b.top), "锚点与精确矩形走同一个卡片落点算法");
+}
+
+console.log(`\nD4 ${total} 项：${total - failures} 通过 / ${failures} 失败`);
+process.exit(failures === 0 ? 0 : 1);

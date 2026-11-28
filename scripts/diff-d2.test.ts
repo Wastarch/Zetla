@@ -143,6 +143,14 @@ check(precise.meta.stage === "precise", "已到 precise 的会话不因一次失
 check(stageLabel(session()) === "精算中", "refining 且未齐 = 精算中");
 check(stageLabel(session({ meta: { ...session().meta, stage: "coarse" } })) === "粗结果", "coarse 文案");
 check(stageLabel(session({ meta: { ...session().meta, stage: "precise" } })) === "精确", "precise 文案");
+{
+  // 一侧为空（新增/删除整个文件）：另一侧编译完就是终态，不能一直显示「精算中」
+  const oneSide = session({
+    emptySides: { before: true, after: false },
+    compiled: { before: false, after: true },
+  });
+  check(stageLabel(oneSide) === "已编译 · 单侧对照", "单侧空 + 另一侧已编译 = 单侧对照");
+}
 
 check(emptySideText("before").includes("修改前"), "空 before 提示指向「修改前」");
 check(emptySideText("after").includes("修改后"), "空 after 提示指向「修改后」");

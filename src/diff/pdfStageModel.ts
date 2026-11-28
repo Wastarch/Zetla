@@ -2,7 +2,7 @@
 // 边界：不碰 store、不碰 IPC、不碰 DOM —— 只吃会话与几何数字，方便 Node 直测
 // （scripts/diff-d3.test.ts）。视图层只负责把这些值塞进样式。
 // 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §4 / §6 / §9（D3 切片）。
-import type { DiffLine, DiffSide, PdfAnchor, ReviewSession, SourceHunk } from "../types/diff";
+import type { DiffLine, DiffSide, PdfAnchor, PdfRect, ReviewSession, SourceHunk } from "../types/diff";
 
 /** anchors / crops 的键：hunk 与侧共同决定，before 与 after 各记各的 */
 export function anchorKey(hunkId: string, side: DiffSide): string {
@@ -153,12 +153,28 @@ export interface CardPlacement {
   below: boolean;
 }
 
+/** 页面上的矩形（pt，缩放前的纸张坐标）—— 高亮与卡片落点都只关心这个形状 */
+export interface MarkBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function anchorMark(anchor: PdfAnchor): MarkBox {
+  return { x: anchor.x, y: anchor.y, w: Math.max(anchor.w, 4), h: Math.max(anchor.h, 10) };
+}
+
+export function rectMark(rect: PdfRect): MarkBox {
+  return { x: rect.x, y: rect.y, w: Math.max(rect.width, 4), h: Math.max(rect.height, 10) };
+}
+
 /**
  * 占位卡在页面坐标系里的落点（px）。默认贴在高亮块正下方；下方空间不足时翻到上方，
  * 最后整体夹进页面内 —— 卡片绝不越出纸张边界（否则会盖到窗格滚动条上）。
  */
 export function cardPlacement(
-  anchor: PdfAnchor,
+  anchor: MarkBox,
   scale: number,
   cardH: number,
   pageW: number,
