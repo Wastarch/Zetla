@@ -3,9 +3,11 @@
 // 边界：本 store 是唯一知道「端点 → 拉哪个命令」的地方；视图层不直接调 Git API。
 // D2：新增精算编排（物化双侧 + 独立编译通道 + 缓存回执）与事件桥；
 //     编译事件带 (sessionId, side)，进度按 `${sessionId}:${side}` 分键存放，绝不串台。
-// 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §3 / §4 / §9。
+// D3：精算改为「进审阅即触发」（ensureRefined + 指纹去重），并为每个 (hunk, side)
+//     用 Synctex 正查候选页；查询必须打在该侧物化目录里的那份文件上（行号才属于该侧）。
+// 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §3 / §4 / §6 / §9。
 import { create } from "zustand";
-import { diffApi, projectApi } from "@/ipc/invoke";
+import { diffApi, projectApi, synctexApi } from "@/ipc/invoke";
 import { RustEvents, onKernelEvent } from "@/ipc/events";
 import { resolveRecipeSelection } from "@/compile/recipePicker";
 import { useBuffersStore } from "@/editor/useBuffers";
@@ -13,7 +15,8 @@ import { useSettingsStore } from "@/core/settings";
 import { useProjectStore } from "@/project/useProject";
 import { gitErrorText } from "@/modules/git/gitClient";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
-import { applyCompileResult, emptySideText } from "./refineModel";
+import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
+import { anchorKey, matFile, syncLine } from "./pdfStageModel";
 import type { CompileResult } from "@/types/compile";
 import type {
   DiffCompileFinished,
@@ -21,10 +24,14 @@ import type {
   DiffEndpoint,
   DiffSide,
   DiffSource,
+  PdfAnchor,
   ReviewAction,
   ReviewSession,
   SourceHunk,
 } from "@/types/diff";
+
+/** 单侧一次最多查多少个 hunk 的候选页（纯插入/大改动文件防止 IPC 风暴；D4 走批量命令） */
+const LOCATE_LIMIT = 60;
 
 /** 打开一次审阅所需的最小输入（DiffTab 从 buffer 载荷还原成它） */
 export interface ReviewSessionInput {
@@ -57,13 +64,19 @@ interface ReviewState {
   progress: Record<string, DiffCompileProgress>;
   /** D2：正在精算的会话（防重复触发；同一会话只允许一次 refine 在跑） */
   refining: Record<string, boolean>;
+  /** D3：自动精算去重 —— key=sessionId，值=精算指纹（端点 + hunk 集合）；同指纹不重复烧 CPU */
+  refineFingerprint: Record<string, string>;
   /** 建立/刷新会话并立即拉粗结果（hunk 秒出）；失败也会返回带 error 的会话 */
   startSession: (input: ReviewSessionInput) => Promise<ReviewSession>;
   /**
-   * D2：后台精算（物化双侧 → 编译双侧）。设计上「进审阅即触发，不设精算按钮」，
-   * 但 PDF 并排视图要到 D3 才有承载物，故 D2 只提供入口（控制台/后续切片调用）。
+   * D2：后台精算（物化双侧 → 编译双侧）。D3 起由 `ensureRefined` 自动调用，
+   * 也是窗格「重新编译」按钮的入口。
    */
   refine: (id: string) => Promise<void>;
+  /** D3：进审阅即触发（设计 §3）；同指纹已跑过则跳过，失败重试走 refine */
+  ensureRefined: (id: string) => Promise<void>;
+  /** D3：补全该侧所有 hunk 的 Synctex 候选页（已有锚点跳过；单点失败不阻断其余） */
+  locateSide: (id: string, side: DiffSide) => Promise<void>;
   /** 取消该会话两侧的精算（只杀自己的子进程） */
   cancelRefine: (id: string) => Promise<void>;
   /** 事件桥写入：合并一侧编译结果（缓存回执与 finished 事件共用同一路径） */
@@ -120,6 +133,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   syncScroll: true,
   progress: {},
   refining: {},
+  refineFingerprint: {},
 
   startSession: async (input) => {
     const id = reviewSessionId(input);
@@ -145,6 +159,12 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       pdfs: previous?.pdfs ?? { before: null, after: null },
       pdfFiles: previous?.pdfFiles ?? { before: null, after: null },
       compiled: previous?.compiled ?? { before: false, after: false },
+      // 换端点 = 换两侧内容：旧物化目录/锚点必须失效，否则会拿 before(暂存区) 的
+      // 候选页去标 after(HEAD) 的 PDF
+      matDirs: previous && previous.meta.endpoint === input.endpoint ? previous.matDirs : { before: null, after: null },
+      anchors: previous && previous.meta.endpoint === input.endpoint ? previous.anchors : {},
+      sideErrors: { before: null, after: null },
+      emptySides: { before: false, after: false },
       error: null,
     };
     // 先落会话：右栏/头部的样式与阶段指示立刻可渲染，不等 IPC
@@ -162,11 +182,14 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     }
   },
 
-  // ── D2：精算编排 ───────────────────────────────────────────────
+  // ── D2/D3：精算编排 ───────────────────────────────────────────
   // 顺序固定 before → after：after 侧要快照工作区，先编 before 能让缓存与失败提示更早出现。
   refine: async (id) => {
     const session = get().sessions[id];
     if (!session || get().refining[id]) return;
+    // 记指纹：自动触发看过这个指纹就不再重复（显式「重新编译」会走本函数重新记录）
+    const fp = refineFingerprintOf(session);
+    set((s) => ({ refineFingerprint: { ...s.refineFingerprint, [id]: fp } }));
     const { root, tree } = useProjectStore.getState();
     if (!root || !tree?.mainFile) {
       patchSession(set, id, (s) => ({ ...s, error: "未识别主文件，无法精算（请在项目配置里指定 mainFile）" }));
@@ -187,13 +210,24 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       refining: { ...s.refining, [id]: true },
       progress: clearProgress(s.progress, id),
     }));
-    patchSession(set, id, (s) => ({ ...s, error: null, meta: { ...s.meta, stage: "refining" } }));
+    patchSession(set, id, (s) => ({
+      ...s,
+      error: null,
+      sideErrors: { before: null, after: null },
+      emptySides: { before: false, after: false },
+      meta: { ...s.meta, stage: "refining" },
+    }));
 
     for (const side of ["before", "after"] as const) {
       try {
         const mat = await diffApi.materialize(root, id, side, session.meta.endpoint);
+        // 物化目录要记下来：Synctex 正查必须查「这一侧编译时读的那份文件」
+        patchSession(set, id, (s) => ({
+          ...s,
+          matDirs: { ...s.matDirs, [side]: mat.dir },
+        }));
         if (mat.empty) {
-          patchSession(set, id, (s) => ({ ...s, error: emptySideText(side) }));
+          patchSession(set, id, (s) => ({ ...markSideEmpty(s, side), error: emptySideText(side) }));
           continue;
         }
         const ack = await diffApi.compile({
@@ -214,11 +248,57 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         patchSession(set, id, (s) => ({
           ...s,
           error: text,
+          sideErrors: { ...s.sideErrors, [side]: text },
           meta: { ...s.meta, stage: "coarse" },
         }));
       }
     }
     set((s) => ({ refining: { ...s.refining, [id]: false } }));
+  },
+
+  ensureRefined: async (id) => {
+    const session = get().sessions[id];
+    if (!session || get().refining[id]) return;
+    // 没有 hunk 就没有可对照的内容：跑两次编译纯属浪费
+    if (session.hunks.length === 0) return;
+    if (get().refineFingerprint[id] === refineFingerprintOf(session)) return;
+    await get().refine(id);
+  },
+
+  locateSide: async (id, side) => {
+    const session = get().sessions[id];
+    if (!session) return;
+    const pdf = session.pdfFiles[side];
+    const dir = session.matDirs[side];
+    if (!pdf || !dir) return;
+    const file = matFile(dir, session.path);
+    if (!file) return;
+
+    const found: Record<string, PdfAnchor> = {};
+    let hit = 0;
+    for (const hunk of session.hunks.slice(0, LOCATE_LIMIT)) {
+      const key = anchorKey(hunk.id, side);
+      if (session.anchors[key]) continue;
+      const line = syncLine(hunk, side);
+      if (line === null) continue;
+      try {
+        const res = await synctexApi.view(file, line, 0, pdf);
+        if (!res) continue;
+        found[key] = { page: res.page, x: res.x, y: res.y, w: res.width, h: res.height };
+        hit += 1;
+      } catch {
+        // 没有 .synctex.gz（自定义流程关掉了 synctex）或单点失败：
+        // 不阻断其余 hunk，窗格退化为「未定位」提示
+      }
+    }
+    if (hit === 0) return;
+    set((s) => {
+      const cur = s.sessions[id];
+      if (!cur) return s;
+      return {
+        sessions: { ...s.sessions, [id]: { ...cur, anchors: { ...cur.anchors, ...found } } },
+      };
+    });
   },
 
   cancelRefine: async (id) => {
@@ -239,6 +319,10 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       sessions: { ...s.sessions, [id]: next },
       progress: dropProgressKey(s.progress, `${id}:${side}`),
     }));
+    // 该侧 PDF 刚就绪：立刻补候选页，用户点 hunk 时不必等 Synctex 往返
+    if (next.compiled[side] && next.pdfFiles[side]) {
+      void get().locateSide(id, side);
+    }
   },
 
   ingestProgress: (p) => {
@@ -268,9 +352,12 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       delete sessions[id];
       const refining = { ...s.refining };
       delete refining[id];
+      const refineFingerprint = { ...s.refineFingerprint };
+      delete refineFingerprint[id];
       return {
         sessions,
         refining,
+        refineFingerprint,
         progress: clearProgress(s.progress, id),
         activeId: s.activeId === id ? null : s.activeId,
         selectedHunkId: null,
@@ -281,6 +368,14 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     if (root) void diffApi.cleanup(root, id).catch(() => {});
   },
 }));
+
+/**
+ * 精算指纹：端点 + hunk 集合。同一份内容（hunk 不变）不重复编译；
+ * 保存/暂存/切端点导致 hunk 变化时会自动重跑。
+ */
+function refineFingerprintOf(session: ReviewSession): string {
+  return `${session.meta.endpoint}|${session.hunks.map((h) => h.id).join(",")}`;
+}
 
 // ── D2 事件桥：全局只挂一次（DiffTab 挂载时调 initReviewBridge）─────────
 
@@ -340,14 +435,8 @@ export function getReviewSession(id: string | null): ReviewSession | null {
   return useReviewStore.getState().sessions[id] ?? null;
 }
 
-// 开发期调试：暴露到全局，便于在控制台验证「物化 → 双侧编译 → 缓存命中」（仅 DEV，生产构建不携带）
-// 用法：__reviewStore.getState().refine(__reviewStore.getState().activeId)
-if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).__reviewStore = useReviewStore;
-}
-
-// 开发期调试：暴露到全局，便于在控制台验证「物化 → 双侧编译 → 缓存命中」（仅 DEV，生产构建不携带）
-// 用法：__reviewStore.getState().refine(__reviewStore.getState().activeId)
+// 开发期调试：暴露到全局，便于在控制台验证「物化 → 双侧编译 → 候选页」（仅 DEV，生产构建不携带）
+// 用法：__reviewStore.getState().ensureRefined(__reviewStore.getState().activeId)
 if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__reviewStore = useReviewStore;
 }

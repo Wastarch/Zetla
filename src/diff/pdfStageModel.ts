@@ -1,0 +1,183 @@
+// Diff 审阅 · D3 PDF 并排窗格的纯逻辑（候选页 / 缩放 / 占位卡 / 窗格状态）。
+// 边界：不碰 store、不碰 IPC、不碰 DOM —— 只吃会话与几何数字，方便 Node 直测
+// （scripts/diff-d3.test.ts）。视图层只负责把这些值塞进样式。
+// 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §4 / §6 / §9（D3 切片）。
+import type { DiffLine, DiffSide, PdfAnchor, ReviewSession, SourceHunk } from "../types/diff";
+
+/** anchors / crops 的键：hunk 与侧共同决定，before 与 after 各记各的 */
+export function anchorKey(hunkId: string, side: DiffSide): string {
+  return `${hunkId}:${side}`;
+}
+
+/**
+ * 该 hunk 在某一侧要查 Synctex 的 1-based 行号。
+ * - 该侧有行（count > 0）：取首行 —— 即改动开始的位置；
+ * - 纯插入/纯删除使该侧 count = 0：git 的 start 是「插入点前一行」，本身仍是有效行，
+ *   拿它查能落在改动附近的排版位置；
+ * - start = 0（文件最开头插入）：该侧没有对应位置，返回 null。
+ */
+export function syncLine(hunk: SourceHunk, side: DiffSide): number | null {
+  const [start, count] = side === "before" ? hunk.oldRange : hunk.newRange;
+  if (count > 0) return start;
+  return start > 0 ? start : null;
+}
+
+/** 该侧在这个 hunk 里是否有真实行（纯新增没有「修改前」行） */
+export function sideHasLines(hunk: SourceHunk, side: DiffSide): boolean {
+  return (side === "before" ? hunk.oldRange[1] : hunk.newRange[1]) > 0;
+}
+
+/**
+ * 物化目录 + 项目内相对路径 → 该侧快照里的文件绝对路径（正斜杠）。
+ * Synctex 正查必须查「这一侧编译时实际读的那份文件」：用真实项目路径会命中
+ * 另一侧的行号（after 是工作区、before 是暂存区/HEAD，行号并不相同）。
+ */
+export function matFile(dir: string | null, rel: string): string | null {
+  if (!dir) return null;
+  const root = dir.replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  return `${root}/${rel.replace(/\\/g, "/").replace(/^\/+/, "")}`;
+}
+
+/** 适合宽度的缩放：容器宽减去两侧留白，再夹到 [min, max] */
+export function fitScale(availW: number, pageW: number, pad = 12, min = 0.15, max = 2): number {
+  if (!Number.isFinite(availW) || !Number.isFinite(pageW) || pageW <= 0) return 1;
+  const raw = (availW - pad * 2) / pageW;
+  if (!Number.isFinite(raw) || raw <= 0) return min;
+  return Math.min(max, Math.max(min, Number(raw.toFixed(4))));
+}
+
+/** 页码夹取（1-based；总页数未知时按 1 页算） */
+export function clampPage(page: number, numPages: number): number {
+  const last = numPages > 0 ? numPages : 1;
+  if (!Number.isFinite(page)) return 1;
+  return Math.min(last, Math.max(1, Math.round(page)));
+}
+
+export interface CardLine {
+  /** 行首符号：`-` 删除 / `+` 新增 */
+  sign: "-" | "+";
+  /** 该侧行号（1-based） */
+  no: number | null;
+  text: string;
+}
+
+/**
+ * 占位卡正文：草稿阶段把该侧的源码行直接摆出来（D4 换成页面裁剪图）。
+ * 文本缺失（超 4 MiB / 编码不可解）时只留行号，不伪造内容。
+ */
+export function cardLines(
+  hunk: SourceHunk,
+  side: DiffSide,
+  max = 12,
+): { lines: CardLine[]; hidden: number } {
+  const want: DiffLine["kind"] = side === "before" ? "removed" : "added";
+  const lines: CardLine[] = [];
+  let hidden = 0;
+  for (const line of hunk.lines) {
+    if (line.kind !== want) continue;
+    if (lines.length >= max) {
+      hidden += 1;
+      continue;
+    }
+    const no = side === "before" ? line.oldNo : line.newNo;
+    const text = (side === "before" ? line.oldText : line.newText) ?? "";
+    lines.push({ sign: side === "before" ? "-" : "+", no, text });
+  }
+  return { lines, hidden };
+}
+
+/** 该侧改动行的行号区间文案（`12-15` / `12` / `—`） */
+export function rangeText(hunk: SourceHunk, side: DiffSide): string {
+  const [start, count] = side === "before" ? hunk.oldRange : hunk.newRange;
+  if (count <= 0) return "—";
+  return count === 1 ? `${start}` : `${start}-${start + count - 1}`;
+}
+
+export type PaneKind = "ready" | "compiling" | "failed" | "empty" | "dirty" | "idle";
+
+/** 窗格状态（`PdfSidePane` 的入参，纯数据） */
+export interface PaneStatus {
+  kind: PaneKind;
+  text: string;
+}
+
+export interface PaneStatusInput {
+  session: ReviewSession;
+  side: DiffSide;
+  /** 该侧正在编译（进度键存在或会话整体在精算） */
+  compiling: boolean;
+  /** 未保存缓冲数：精算有保存门控，脏时不该谎报「正在编译」 */
+  dirty: number;
+}
+
+/**
+ * 窗格状态与文案。顺序即优先级：有 PDF 就先显示 PDF（重编译期间不闪空），
+ * 再看空侧 / 单侧错误 / 编译中 / 保存门控 / 未开始。
+ */
+export function paneStatus({ session, side, compiling, dirty }: PaneStatusInput): PaneStatus {
+  if (session.compiled[side] && session.pdfFiles[side]) {
+    return { kind: "ready", text: compiling ? "重新编译中…" : "" };
+  }
+  if (session.emptySides[side]) {
+    return {
+      kind: "empty",
+      text:
+        side === "before"
+          ? "该侧没有内容（空仓库 / 空暂存区），无法生成「修改前」PDF"
+          : "工作区没有内容（文件已删除或未落盘），无法生成「修改后」PDF",
+    };
+  }
+  const err = session.sideErrors[side];
+  if (err) return { kind: "failed", text: err };
+  if (session.compiled[side]) return { kind: "failed", text: "编译成功但没拿到 PDF 路径" };
+  if (compiling) return { kind: "compiling", text: "正在编译…" };
+  if (dirty > 0) return { kind: "dirty", text: `有 ${dirty} 个文件未保存，保存后自动开始精算` };
+  return { kind: "idle", text: "尚未生成该侧 PDF" };
+}
+
+export interface CardPlacement {
+  left: number;
+  top: number;
+  width: number;
+  /** 卡片放在高亮块下方（true）还是被推到上方（false）—— 底部放不下时上翻 */
+  below: boolean;
+}
+
+/**
+ * 占位卡在页面坐标系里的落点（px）。默认贴在高亮块正下方；下方空间不足时翻到上方，
+ * 最后整体夹进页面内 —— 卡片绝不越出纸张边界（否则会盖到窗格滚动条上）。
+ */
+export function cardPlacement(
+  anchor: PdfAnchor,
+  scale: number,
+  cardH: number,
+  pageW: number,
+  pageH: number,
+  pad = 8,
+): CardPlacement {
+  const pagePxW = Math.max(0, pageW * scale);
+  const pagePxH = Math.max(0, pageH * scale);
+  const width = Math.max(120, pagePxW - pad * 2);
+  const maxTop = Math.max(pad, pagePxH - cardH - pad);
+  const belowTop = (anchor.y + anchor.h) * scale + 6;
+  const below = belowTop + cardH <= pagePxH - pad;
+  const top = below ? belowTop : anchor.y * scale - cardH - 6;
+  return {
+    left: pad,
+    top: Math.min(maxTop, Math.max(pad, top)),
+    width,
+    below,
+  };
+}
+
+/** 会话里已定位到候选页的 (hunk, side) 数量（头部的「已定位 n/m」提示用） */
+export function locatedCount(session: ReviewSession, side: DiffSide): { hit: number; total: number } {
+  let hit = 0;
+  let total = 0;
+  for (const hunk of session.hunks) {
+    if (syncLine(hunk, side) === null) continue;
+    total += 1;
+    if (session.anchors[anchorKey(hunk.id, side)]) hit += 1;
+  }
+  return { hit, total };
+}

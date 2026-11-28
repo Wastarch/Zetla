@@ -4,6 +4,7 @@ import {
   applyCompileResult,
   emptySideText,
   progressLine,
+  markSideEmpty,
   refineComplete,
   refineErrorText,
   stageLabel,
@@ -38,6 +39,10 @@ function session(over: Partial<ReviewSession> = {}): ReviewSession {
     pdfs: { before: null, after: null },
     pdfFiles: { before: null, after: null },
     compiled: { before: false, after: false },
+    matDirs: { before: null, after: null },
+    anchors: {},
+    sideErrors: { before: null, after: null },
+    emptySides: { before: false, after: false },
     error: null,
     ...over,
   };
@@ -112,6 +117,24 @@ check((retryOk.error ?? "").includes("chap/intro.tex"), "重试成功不悄悄�
 
 const cancelled = applyCompileResult(session(), "before", { ...failed(), status: "cancelled" });
 check(cancelled.meta.stage === "coarse" && cancelled.error === "精算编译已取消", "取消同样降级并有文案");
+
+// D3：单侧错误各记各的（两个窗格分别显示自己的失败）
+check((failedAfter.sideErrors.after ?? "").includes("chap/intro.tex"), "失败写进该侧 sideErrors");
+check(failedAfter.sideErrors.before === null, "另一侧的错误不被牵连");
+check(okBefore.sideErrors.before === null, "成功侧 sideErrors 为空");
+check(
+  applyCompileResult({ ...okBefore, sideErrors: { before: "旧错", after: null } }, "before", ok("/c/b.pdf"))
+    .sideErrors.before === null,
+  "重试成功清掉该侧旧错误",
+);
+
+// D3：空侧标记（不编译，窗格给可读提示）
+const emptyBefore = markSideEmpty(session({ compiled: { before: true, after: false } }), "before");
+check(emptyBefore.emptySides.before, "空侧被标记");
+check(!emptyBefore.compiled.before && emptyBefore.pdfFiles.before === null, "空侧清掉旧产物（避免显示上一轮的 PDF）");
+check(emptyBefore.sideErrors.before === null, "空侧不算编译失败");
+const revived = applyCompileResult(emptyBefore, "before", ok("/c/new.pdf"));
+check(!revived.emptySides.before && revived.compiled.before, "该侧重新有内容后空侧标记被清掉");
 
 const precise = applyCompileResult(session({ meta: { ...session().meta, stage: "precise" } }), "before", failed());
 check(precise.meta.stage === "precise", "已到 precise 的会话不因一次失败被拉回 coarse（避免闪烁）");

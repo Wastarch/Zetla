@@ -75,6 +75,16 @@ export interface DiffMeta {
   endpoint: DiffEndpoint;
 }
 
+/** D3：Synctex 正查命中（pt、距页顶向下；与 `PdfPageView` 的 highlight 同坐标系） */
+export interface PdfAnchor {
+  /** 1-based */
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** 审阅会话（单例 diff buffer 的载荷 v2） */
 export interface ReviewSession {
   id: string;
@@ -91,6 +101,14 @@ export interface ReviewSession {
   pdfFiles: { before: string | null; after: string | null };
   /** D2：两侧是否已编译成功。stage 进 precise 还要等 D4 的词级比对 */
   compiled: { before: boolean; after: boolean };
+  /** D3：两侧物化目录（Synctex 正查要把相对路径拼到该侧快照根上，不能用真实项目路径） */
+  matDirs: { before: string | null; after: string | null };
+  /** D3：每个 (hunk, side) 的候选页命中，键 `${hunkId}:${side}`；缺失 = 未定位到 */
+  anchors: Record<string, PdfAnchor>;
+  /** D3：单侧编译错误（两侧各自失败，不互相覆盖全局 error） */
+  sideErrors: { before: string | null; after: string | null };
+  /** D3：该侧物化为空（空仓库 / 空暂存区 / 工作区无该文件） */
+  emptySides: { before: boolean; after: boolean };
   error: string | null;
 }
 

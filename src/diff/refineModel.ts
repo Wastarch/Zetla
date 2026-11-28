@@ -20,9 +20,9 @@ export function refineErrorText(result: CompileResult): string | null {
 
 /**
  * 把一侧的编译结果并回会话：
- * - 成功：记下 PDF 路径 + compiled[side]=true；若此前因失败退回过 coarse，这里抬回 refining
- *   （已有一侧 PDF 就不再是纯粗阶段）；
- * - 失败/取消：stage 回退 coarse（设计 §3「失败降级」），粗结果保留，错误挂到 error；
+ * - 成功：记下 PDF 路径 + compiled[side]=true，清掉该侧错误与空侧标记；
+ * - 失败/取消：stage 回退 coarse（设计 §3「失败降级」），粗结果保留，错误同时挂到
+ *   全局 error 与该侧 sideErrors（D3 起两个窗格各自显示自己的失败，不互相覆盖）；
  * - 两侧都成功时 stage 仍是 refining —— precise 要等 D4 的词级比对落地。
  */
 export function applyCompileResult(
@@ -33,6 +33,11 @@ export function applyCompileResult(
   const ok = result.status === "ok" && !!result.pdfPath;
   const compiled = { ...session.compiled, [side]: ok };
   const pdfFiles = { ...session.pdfFiles, [side]: ok ? (result.pdfPath ?? null) : null };
+  const sideErrors = {
+    ...session.sideErrors,
+    [side]: ok ? null : (refineErrorText(result) ?? "精算编译失败"),
+  };
+  const emptySides = ok ? { ...session.emptySides, [side]: false } : session.emptySides;
   const failed = !ok;
   const stage = failed
     ? session.meta.stage === "refining"
@@ -45,8 +50,24 @@ export function applyCompileResult(
     ...session,
     compiled,
     pdfFiles,
+    sideErrors,
+    emptySides,
     error: failed ? (refineErrorText(result) ?? session.error) : session.error,
     meta: { ...session.meta, stage },
+  };
+}
+
+/**
+ * 该侧物化为空（空仓库 / 空暂存区 / 工作区里没有该文件）：
+ * 不编译，标记成「空侧」让窗格给可读提示而不是当编译失败。
+ */
+export function markSideEmpty(session: ReviewSession, side: DiffSide): ReviewSession {
+  return {
+    ...session,
+    emptySides: { ...session.emptySides, [side]: true },
+    sideErrors: { ...session.sideErrors, [side]: null },
+    compiled: { ...session.compiled, [side]: false },
+    pdfFiles: { ...session.pdfFiles, [side]: null },
   };
 }
 

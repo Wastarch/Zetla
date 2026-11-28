@@ -10153,6 +10153,235 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .diff-refine-side.done { color: var(--diff-add); }
 .diff-refine-done { margin-left: auto; flex: 0 0 auto; color: var(--diff-add); }
 
+/* ── D3 分栏：左源码、右 PDF 对照（修改前 / 修改后） ─────────────
+   整个 diff 面板在纸面上，分隔线/文字一律 --diff-*，不消费 --line/--txt-*。 */
+.diff-pane-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--diff-rule);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--diff-dim);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.diff-pane-toggle:hover { border-color: var(--diff-accent); color: var(--diff-ink); }
+.diff-pane-toggle.on {
+  background: var(--diff-sel);
+  border-color: var(--diff-accent);
+  color: var(--diff-accent);
+}
+.diff-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.diff-split-resizer {
+  cursor: col-resize;
+  background: transparent;
+  border-left: 1px solid var(--diff-rule);
+}
+.diff-split-resizer:hover,
+.diff-split-resizer.dragging { background: var(--diff-sel); }
+.diff-split > .source-diff { min-width: 0; }
+.diff-split-pdf {
+  min-width: 0;
+  min-height: 0;
+  /* 容器查询：PDF 区变窄时两个窗格改成上下叠（窄屏下并排会两边都看不清） */
+  container-type: inline-size;
+}
+.pdf-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.pdf-compare > .pdf-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  border-left: 1px solid var(--diff-rule);
+}
+.pdf-compare > .pdf-pane:first-child { border-left: 0; }
+@container (max-width: 560px) {
+  .pdf-compare { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .pdf-compare > .pdf-pane + .pdf-pane {
+    border-left: 0;
+    border-top: 1px solid var(--diff-rule);
+  }
+}
+
+/* 单侧窗格：头部只有「标签 + 页码 + 缩放」，其余预览控件在半栏宽里是噪音 */
+.pdf-pane-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--diff-rule);
+  background: rgba(34, 36, 42, 0.03);
+  color: var(--diff-dim);
+  font-size: 10.5px;
+}
+.pdf-pane-label { flex: 0 0 auto; font-weight: 600; }
+.pdf-pane-label[data-side="before"] { color: var(--diff-del); }
+.pdf-pane-label[data-side="after"] { color: var(--diff-add); }
+.pdf-pane-page,
+.pdf-pane-zoom { display: inline-flex; align-items: center; gap: 1px; }
+.pdf-pane-pageno { font-variant-numeric: tabular-nums; }
+.pdf-pane-spacer { flex: 1 1 auto; }
+.pdf-pane-ibtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--diff-dim);
+  cursor: pointer;
+}
+.pdf-pane-ibtn:hover:not(:disabled) { background: var(--diff-sel); color: var(--diff-ink); }
+.pdf-pane-ibtn:disabled { opacity: 0.4; cursor: default; }
+.pdf-pane-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: rgba(34, 36, 42, 0.045);
+}
+.pdf-pane-stage { position: relative; margin: 10px auto; }
+.pdf-pane-mark {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 1.5px solid var(--diff-accent);
+  background: rgba(43, 98, 207, 0.12);
+  border-radius: 2px;
+}
+.pdf-pane-mark[data-side="before"] { border-color: var(--diff-del); background: rgba(194, 56, 47, 0.12); }
+.pdf-pane-mark[data-side="after"] { border-color: var(--diff-add); background: rgba(33, 138, 92, 0.13); }
+.pdf-pane-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 22px 14px 14px;
+  min-height: 100%;
+  color: var(--diff-dim);
+  font-size: 11.5px;
+  text-align: center;
+}
+.pdf-pane-empty.failed { color: var(--diff-del); }
+.pdf-pane-msg { margin: 0; max-width: 34ch; line-height: 1.55; }
+.pdf-pane-progress {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--diff-dim);
+  font-family: ui-monospace, Consolas, "Courier New", monospace;
+  font-size: 10px;
+  opacity: 0.8;
+}
+.pdf-pane-note {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-top: 1px solid var(--diff-rule);
+  color: var(--diff-mod);
+  font-size: 10px;
+}
+.pdf-pane-reload {
+  position: absolute;
+  right: 8px;
+  top: 28px;
+  z-index: 6;
+  padding: 1px 7px;
+  border: 1px solid var(--diff-rule);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--diff-dim);
+  font-size: 10px;
+  cursor: pointer;
+}
+.pdf-pane-reload:hover { border-color: var(--diff-accent); color: var(--diff-ink); }
+.pdf-pane-card { position: absolute; z-index: 4; }
+.pdf-pane-card.flow { position: static; width: 100%; margin-top: 2px; text-align: left; }
+.pdf-pane-card.pinned { left: 8px; right: 8px; bottom: 8px; }
+
+/* 对照卡（D3 源码占位）：修改前红底 / 修改后绿底，属画布内容表面例外（UI_INVENTORY I-10） */
+.change-card {
+  border: 1px solid var(--diff-rule);
+  border-radius: 4px;
+  background: var(--paper);
+  box-shadow: 0 3px 10px rgba(24, 28, 36, 0.14);
+  overflow: hidden;
+  text-align: left;
+}
+.change-card[data-side="before"] { border-color: rgba(194, 56, 47, 0.42); }
+.change-card[data-side="after"] { border-color: rgba(33, 138, 92, 0.42); }
+.change-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+  color: var(--diff-dim);
+}
+.change-card[data-side="before"] .change-card-head { background: rgba(194, 56, 47, 0.09); }
+.change-card[data-side="after"] .change-card-head { background: rgba(33, 138, 92, 0.09); }
+.cc-side { font-weight: 600; }
+.change-card[data-side="before"] .cc-side { color: var(--diff-del); }
+.change-card[data-side="after"] .cc-side { color: var(--diff-add); }
+.cc-kind {
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 9.5px;
+  line-height: 13px;
+}
+.cc-kind[data-kind="added"] { color: var(--diff-add); }
+.cc-kind[data-kind="removed"] { color: var(--diff-del); }
+.cc-kind[data-kind="modified"] { color: var(--diff-mod); }
+.cc-where {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, Consolas, "Courier New", monospace;
+}
+.cc-page { flex: 0 0 auto; }
+.cc-body {
+  max-height: 168px;
+  overflow: auto;
+  padding: 2px 0;
+  font-family: ui-monospace, Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--diff-ink);
+  background: var(--paper);
+}
+.cc-line { display: flex; gap: 6px; padding: 0 8px; white-space: pre; }
+.cc-line[data-kind="added"] { background: rgba(64, 160, 96, 0.14); }
+.cc-line[data-kind="removed"] { background: rgba(200, 72, 72, 0.13); }
+.cc-no { flex: 0 0 26px; text-align: right; color: var(--diff-dim); user-select: none; }
+.cc-sign { flex: 0 0 8px; user-select: none; }
+.cc-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cc-none,
+.cc-more { padding: 4px 8px; color: var(--diff-dim); font-size: 10.5px; }
+
 /* ── D1 源码 hunk 视图 ─────────────────────────────────── */
 .source-diff { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .source-diff-bar {

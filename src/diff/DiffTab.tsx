@@ -1,14 +1,19 @@
 // Diff 审阅 · diff 伪标签页容器。
-// D1：改为「会话 + 端点切换 + 结构化 hunk」；提交视角（Git Graph 打开）仍走 v1 统一 diff。
+// D1：会话 + 端点切换 + 结构化 hunk；提交视角（Git Graph 打开）仍走 v1 统一 diff。
 // D2：挂载精算事件桥，头部显示两侧编译进度（事件带 side，两条进度各走各的键）。
+// D3：左右分栏 —— 左源码 hunk、右「修改前 / 修改后」两个 PDF 窗格；
+//     精算改为「进审阅即触发」（脏缓冲时暂停，保存后自动开跑）。
 // 端点语义按 git：未暂存 = 工作区 vs 暂存区、已暂存 = 暂存区 vs HEAD（与 Rust git_diff_hunks 一致）。
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { bus } from "@/core/bus";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { BusEvents } from "@/ipc/events";
 import { useProjectStore } from "@/project/useProject";
+import { Icon } from "@/ui/Icon";
 import { initReviewBridge, useReviewStore } from "./reviewStore";
 import { refineComplete, stageLabel } from "./refineModel";
+import { paneStatus } from "./pdfStageModel";
+import PdfSidePane from "./PdfSidePane";
 import SourceDiffView from "./SourceDiffView";
 import UnifiedDiffView from "./UnifiedDiffView";
 import type { DiffEndpoint, DiffSide } from "@/types/diff";
@@ -26,22 +31,39 @@ const SIDE_LABEL: Record<DiffSide, string> = {
   after: "修改后",
 };
 
+/** 分栏下限：源码 ≥320 / PDF 区 ≥300（§8「不侵占 App 级布局」） */
+const MIN_SOURCE_W = 320;
+const MIN_PDF_W = 300;
+/** PDF 区占分栏宽度的比例（跨标签页记忆，切来切去不跳变） */
+let lastPdfRatio = 0.46;
+
 export default function DiffTab() {
   const payload = useBuffersStore(
     (s) => s.buffers.find((b) => b.kind === "diff")?.diff ?? null,
   );
   const root = useProjectStore((s) => s.root);
   const startSession = useReviewStore((s) => s.startSession);
+  const ensureRefined = useReviewStore((s) => s.ensureRefined);
+  const refine = useReviewStore((s) => s.refine);
   const session = useReviewStore((s) => (s.activeId ? s.sessions[s.activeId] ?? null : null));
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
   const progress = useReviewStore((s) => s.progress);
   const refining = useReviewStore((s) => (s.activeId ? !!s.refining[s.activeId] : false));
+  // 未保存缓冲数：精算取的是工作区快照，脏时先等用户保存（设计 §5 保存门控）
+  const dirty = useBuffersStore((s) => s.dirtyCount());
 
   const [view, setView] = useState<View>(payload?.staged ? "index" : "worktree");
   const [busy, setBusy] = useState(true);
   /** 改盘代次：SCM 暂存/丢弃后只发总线事件，不重开标签，靠它触发重拉 */
   const [revision, setRevision] = useState(0);
+  const [showPdf, setShowPdf] = useState(true);
+  const [pdfRatio, setPdfRatio] = useState(lastPdfRatio);
+  const [retrying, setRetrying] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  const splitRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef(false);
 
   const path = payload?.path ?? null;
   const untracked = !!payload?.untracked;
@@ -83,12 +105,69 @@ export default function DiffTab() {
     };
   }, [root, path, untracked, commit, view, revision, startSession]);
 
-  if (!payload) return <div className="side-empty">没有可显示的差异内容</div>;
-
   const switchable = !commit && !untracked;
   const meta = session?.meta ?? null;
   // 会话键含端点与路径：切视角后新会话到达前，旧会话不该被当成当前视角的数据渲染
-  const fresh = !!session && session.path === payload.path && session.meta.endpoint === ENDPOINT_OF[view];
+  const fresh = !!session && session.path === payload?.path && session.meta.endpoint === ENDPOINT_OF[view];
+  const hunks = fresh && session ? session.hunks : [];
+
+  // D3：进审阅即触发精算。同一个 hunk 指纹只跑一次；脏缓冲时暂停（保存后自动开跑）。
+  useEffect(() => {
+    if (!fresh || !session || commit) return;
+    if (session.hunks.length === 0 || dirty > 0) return;
+    void ensureRefined(session.id);
+  }, [fresh, session, commit, dirty, ensureRefined]);
+
+  // 默认选中第一处改动：右栏立刻有页可看，不用先点一下才知道 PDF 在哪
+  useEffect(() => {
+    if (!fresh || !session) return;
+    if (selectedHunkId && session.hunks.some((h) => h.id === selectedHunkId)) return;
+    if (session.hunks.length > 0) selectHunk(session.hunks[0].id);
+  }, [fresh, session, selectedHunkId, selectHunk]);
+
+  // 分栏拖拽：指针事件 + window 监听（与项目内其它 resizer 一致）
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!dragRef.current) return;
+      const el = splitRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pdfPx = rect.right - e.clientX;
+      const minPdf = MIN_PDF_W / rect.width;
+      const maxPdf = 1 - MIN_SOURCE_W / rect.width;
+      const next = Math.min(Math.max(pdfPx / rect.width, Math.min(minPdf, maxPdf)), Math.max(minPdf, maxPdf));
+      lastPdfRatio = next;
+      setPdfRatio(next);
+    };
+    const onUp = () => {
+      if (!dragRef.current) return;
+      dragRef.current = false;
+      setDragging(false);
+      document.body.classList.remove("col-resizing");
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
+  const onRetry = useCallback(async () => {
+    if (!session) return;
+    setRetrying(true);
+    try {
+      await refine(session.id);
+    } finally {
+      setRetrying(false);
+    }
+  }, [refine, session]);
+
+  if (!payload) return <div className="side-empty">没有可显示的差异内容</div>;
+
+  const selectedHunk = selectedHunkId ? (hunks.find((h) => h.id === selectedHunkId) ?? null) : null;
+  const sides: DiffSide[] = ["before", "after"];
 
   return (
     <div className="diff-pane">
@@ -134,12 +213,23 @@ export default function DiffTab() {
         {fresh && meta && meta.stage !== "precise" ? (
           <span className={`diff-stage ${meta.stage}`}>{stageLabel(session)}</span>
         ) : null}
+        {!commit ? (
+          <button
+            type="button"
+            className={`diff-pane-toggle${showPdf ? " on" : ""}`}
+            title={showPdf ? "收起 PDF 对照（只留源码）" : "展开 PDF 对照"}
+            onClick={() => setShowPdf((v) => !v)}
+          >
+            <Icon name="pdf" size={13} />
+            PDF
+          </button>
+        ) : null}
       </div>
 
       {fresh && session && (refining || meta?.stage === "refining") ? (
         <div className="diff-refine-bar" title="两侧 PDF 独立编译；事件按侧区分，互不取消">
           <span className="diff-refine-title">精算</span>
-          {(["before", "after"] as const).map((side) => {
+          {sides.map((side) => {
             const p = progress[`${session.id}:${side}`];
             const done = session.compiled[side];
             return (
@@ -150,6 +240,7 @@ export default function DiffTab() {
             );
           })}
           {refineComplete(session) ? <span className="diff-refine-done">两侧已编译</span> : null}
+          {retrying ? <span className="diff-refine-done">重新编译中…</span> : null}
         </div>
       ) : null}
 
@@ -165,8 +256,52 @@ export default function DiffTab() {
         </div>
       ) : (
         <>
-          {session.error ? <div className="diff-pane-warn">{session.error}</div> : null}
-          <SourceDiffView session={session} selectedHunkId={selectedHunkId} onHunkSelect={selectHunk} />
+          {session.error && !session.sideErrors.before && !session.sideErrors.after ? (
+            <div className="diff-pane-warn">{session.error}</div>
+          ) : null}
+          <div
+            className={`diff-split${showPdf ? "" : " source-only"}`}
+            ref={splitRef}
+            style={showPdf ? { gridTemplateColumns: `minmax(0, 1fr) 5px ${Math.round(pdfRatio * 1000) / 10}%` } : undefined}
+          >
+            <SourceDiffView session={session} selectedHunkId={selectedHunkId} onHunkSelect={selectHunk} />
+            {showPdf ? (
+              <>
+                <div
+                  className={`diff-split-resizer${dragging ? " dragging" : ""}`}
+                  title="拖拽调整源码/PDF 宽度"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    dragRef.current = true;
+                    setDragging(true);
+                    document.body.classList.add("col-resizing");
+                  }}
+                />
+                <div className="diff-split-pdf">
+                  <div className="pdf-compare">
+                    {sides.map((side) => (
+                      <PdfSidePane
+                        key={side}
+                        side={side}
+                        session={session}
+                        hunk={selectedHunk}
+                        status={paneStatus({
+                          session,
+                          side,
+                          compiling: refining || !!progress[`${session.id}:${side}`],
+                          dirty,
+                        })}
+                        progress={progress[`${session.id}:${side}`]?.current ?? null}
+                        dirty={dirty}
+                        onRetry={() => void onRetry()}
+                        retrying={retrying}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </div>
         </>
       )}
     </div>
