@@ -179,7 +179,9 @@ export function ProjectSettingsDialog() {
   async function save() {
     if (!root) return;
     const mf = draft.mainFile.trim();
-    if (mf && (mf.startsWith("/") || mf.startsWith("\\") || mf.includes(".."))) {
+    // 与后端 clean_rel 同口径：盘符绝对路径（E:\x）不以 / 开头，必须单独拦
+    const driveAbs = /^[A-Za-z]:[\\/]/.test(mf);
+    if (mf && (mf.startsWith("/") || mf.startsWith("\\") || mf.includes("..") || driveAbs)) {
       setErr("主文件必须为项目内的相对路径");
       return;
     }

@@ -26,7 +26,9 @@ use super::git::{find_git, GitError};
 const MAX_HASH_FILES: usize = 20_000;
 const MAX_HASH_BYTES: u64 = 512 * 1024 * 1024;
 /// 缓存 key 前缀：格式变更（如纳入 TeX 版本）时递增，旧目录自然失效
-const CACHE_SALT: &[u8] = b"zetla-diff-cache-v1\0";
+/// v2：修正「主文件传绝对路径导致两侧都编译真实工作区」的串侧 bug，并让 key 里的主文件
+///     改为项目根相对（v1 存的是绝对路径，跨机器/改路径都不命中）。v1 落盘内容不可信，整体弃用。
+const CACHE_SALT: &[u8] = b"zetla-diff-cache-v2\0";
 
 /// 编译产物 / 辅助文件后缀：不进内容 hash（同内容不同遍数不该换 key）
 const AUX_SUFFIXES: &[&str] = &[
@@ -378,6 +380,41 @@ fn hash_tree(dir: &Path) -> Option<(String, u32)> {
     Some((hex::encode(h.finalize()), files.len() as u32))
 }
 
+/// 把主文件路径归一成「项目根相对 + 正斜杠」。
+///
+/// 为什么必须做：前端传的 `ProjectTree.mainFile` 是**绝对路径**（`project.rs::config_main_file`
+/// 返回 `root.join(mf)`），而 `Path::join` 遇到绝对路径会**丢掉前面的物化目录** ——
+/// 于是 before / after 两侧都去编译真实工作区里的同一个文件，PDF 一左一右看着一样、
+/// 缓存还把「按物化内容算出的 key」配上「真实工作区的产物」（串侧 + 缓存污染）。
+/// 这里统一剥掉项目根前缀，并拒绝任何逃出项目根的写法。
+fn project_rel(root: &Path, main_file: &str) -> Result<String, String> {
+    let raw = main_file.trim().replace('\\', "/");
+    if raw.is_empty() {
+        return Err("主文件不能为空".to_string());
+    }
+    let has_drive = raw.len() >= 3
+        && raw.as_bytes()[1] == b':'
+        && raw.as_bytes()[0].is_ascii_alphabetic()
+        && raw.as_bytes()[2] == b'/';
+    let rel = if raw.starts_with('/') || has_drive {
+        let root_posix = root.to_string_lossy().replace('\\', "/");
+        let root_posix = root_posix.trim_end_matches('/');
+        let head = raw.get(..root_posix.len()).unwrap_or_default();
+        let rest = raw.get(root_posix.len()..).unwrap_or_default();
+        // rest 必须以分隔符开头：否则 E:\proj2\x 会被当成 E:\proj 的子路径
+        if root_posix.is_empty() || !head.eq_ignore_ascii_case(root_posix) || !rest.starts_with('/') {
+            return Err(format!("主文件必须位于项目根内：{main_file}"));
+        }
+        rest.trim_start_matches('/').to_string()
+    } else {
+        raw
+    };
+    if rel.is_empty() || rel.split('/').any(|s| s.is_empty() || s == "..") {
+        return Err(format!("主文件路径不合法：{main_file}"));
+    }
+    Ok(rel)
+}
+
 /// 缓存 key：内容 hash 可用时才返回（不可用 = 本次不缓存，仍照常编译）
 fn cache_key(engine: &str, recipe: &str, main_rel: &str, digest: Option<&str>) -> Option<String> {
     let digest = digest?;
@@ -464,8 +501,8 @@ pub async fn diff_compile(
 ) -> Result<DiffCompileAck, String> {
     let side = Side::parse(&side)?;
     let root_path = PathBuf::from(&root);
-    let main_rel = crate::commands::project::clean_rel("主文件", Some(main_file))?
-        .ok_or_else(|| "主文件不能为空".to_string())?;
+    // 前端给的是绝对路径（见 project_rel 注释）：必须先归一，否则 src.join(绝对) 会丢掉物化目录
+    let main_rel = project_rel(&root_path, &main_file)?;
     let main_abs = Path::new(&main_rel);
 
     let base = review_root(&app, &root_path, &session_id)?;
@@ -473,7 +510,8 @@ pub async fn diff_compile(
     if !src.is_dir() {
         return Err("该侧内容尚未物化，请先调用 git_materialize".to_string());
     }
-    if !src.join(main_abs).is_file() {
+    let main_at = src.join(main_abs);
+    if !main_at.starts_with(&src) || !main_at.is_file() {
         return Err(format!(
             "物化目录里没有主文件：{main_rel}（主文件可能未提交 / 被 .gitignore 排除）"
         ));
@@ -523,8 +561,9 @@ pub async fn diff_compile(
         session_id: session_id.clone(),
         side: side.as_str().to_string(),
         seq,
-        root: root_path,
-        main: src.join(main_abs),
+        // 工作区根 = 该侧物化目录：Recipe 里的 %WS% 也只该看见这份快照，绝不回指真实项目
+        root: src.clone(),
+        main: main_at,
         out: out_dir,
         engine: engine.clone(),
         recipe,
@@ -620,6 +659,43 @@ pub async fn diff_review_cleanup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 前端 `ProjectTree.mainFile` 是绝对路径：不归一就会让两侧编译同一个真实工作区文件
+    #[test]
+    fn project_rel_strips_root_and_blocks_escape() {
+        let root = Path::new(r"E:\测试\test");
+        assert_eq!(project_rel(root, r"E:\测试\test\main.tex").unwrap(), "main.tex");
+        assert_eq!(
+            project_rel(root, r"e:\测试\test\chap\a.tex").unwrap(),
+            "chap/a.tex",
+            "盘符/根前缀大小写不敏感，且统一成正斜杠"
+        );
+        assert_eq!(
+            project_rel(root, "E:/测试/test/main.tex").unwrap(),
+            "main.tex",
+            "已经是 POSIX 风格也要认"
+        );
+        assert_eq!(project_rel(root, "main.tex").unwrap(), "main.tex");
+        assert_eq!(
+            project_rel(root, r".\chap\a.tex").unwrap(),
+            "./chap/a.tex",
+            "显式 ./ 不在禁止列表（Path::join 会自行消解），保留原样"
+        );
+        // 逃出项目根的各种写法都必须拒绝，而不是「拼在物化目录后面凑巧能用」
+        assert!(project_rel(root, r"D:\别处\main.tex").is_err(), "根外绝对路径");
+        assert!(project_rel(root, r"E:\测试\test2\main.tex").is_err(), "同前缀兄弟目录");
+        assert!(project_rel(root, r"..\main.tex").is_err());
+        assert!(project_rel(root, r"chap\..\..\main.tex").is_err());
+        assert!(project_rel(root, "  ").is_err());
+        assert!(project_rel(root, "/main.tex").is_err(), "POSIX 绝对路径无从判定根");
+
+        // 关键性质：归一后的相对路径拼回物化目录，cwd 必须仍在该侧目录内
+        let src = Path::new(r"E:\p\.git\zetla\review\abc\before");
+        let rel = project_rel(Path::new(r"E:\p"), r"E:\p\chap\main.tex").unwrap();
+        let main_at = src.join(&rel);
+        assert_eq!(main_at.parent().unwrap(), src.join("chap"));
+        assert!(main_at.starts_with(src), "绝不能因为 join 丢掉物化目录");
+    }
 
     #[test]
     fn side_and_endpoint_parse_reject_unknown() {
