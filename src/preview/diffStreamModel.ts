@@ -1,0 +1,161 @@
+// Preview 内嵌差异流 · 纯数据组装（零运行时 store/IPC/DOM，Node strip-types 可直测）。
+// 把 ReviewSession 的 hunk 行、两侧裁剪图与页码组装成「修改前（红）/ 修改后（绿）」
+// 两条 band；词级高亮用 diffRuns 在两侧源码行的词序列上算，落在真正改动的词上。
+// 与 DiffTab 共用同一个会话（selectedHunkId 天然同步），这里不重复拉 hunk / 编译。
+// 设计参考 docs/dev/预览面板Diff样式原型.html；内容表面例外见 UI_INVENTORY I-11。
+import { diffRuns, cropKey } from "../diff/wordDiffModel.ts";
+import { cardLines, type CardLine } from "../diff/pdfStageModel.ts";
+import type { DiffEndpoint, DiffSide, ReviewSession, SourceHunk } from "../types/diff.ts";
+
+export interface DiffWord {
+  text: string;
+  /** true = 这一词在该侧被改动（深红/深绿高亮） */
+  changed: boolean;
+}
+
+export interface DiffStreamLine {
+  no: number | null;
+  sign: "-" | "+";
+  words: DiffWord[];
+}
+
+export interface DiffStreamBand {
+  side: DiffSide;
+  lines: DiffStreamLine[];
+  /** 该侧排版裁剪图（dataURL）；null = 退回源码行 */
+  crop: string | null;
+  /** 该侧 PDF 定位页码（1-based）；null = 未定位 */
+  page: number | null;
+  /** 该侧有真实行（纯新增的 before / 纯删除的 after 为 false） */
+  hasLines: boolean;
+}
+
+export interface DiffStreamBlock {
+  hunk: SourceHunk;
+  /** 1-based 序号，与「修改 n / m」一致 */
+  index: number;
+  before: DiffStreamBand;
+  after: DiffStreamBand;
+}
+
+// ── 词级高亮 ─────────────────────────────────────────────────
+
+/**
+ * 拆成「词」「空白」片段（保留原文，便于还原整行坐标）。
+ * 中文没有词间空格：整句当一个 token 会让追加一个逗号也高亮整段，
+ * 因此 CJK 按单字切、ASCII 按单词切，标点与 LaTeX 命令单独成词 —— 与
+ * pdf.js 词盒（每个汉字常是独立 item）的粒度一致。
+ */
+function tokenize(text: string): DiffWord[] {
+  const parts =
+    text.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]|[A-Za-z0-9_\\]+|\s+|[\s\S]/g) ?? [];
+  return parts.map((t) => ({ text: t, changed: false }));
+}
+
+/** 比对键：空白归一，避免缩进/空格宽度制造噪声；词用 tokenKey 折叠内部空白 */
+function wordKey(w: DiffWord): string {
+  return /^\s+$/.test(w.text) ? " " : w.text.replace(/\u00a0/g, " ").trim();
+}
+
+/** 多行的词拼成扁平数组，行间插 \n 哨兵 */
+function flatten(lines: readonly CardLine[]): DiffWord[] {
+  const out: DiffWord[] = [];
+  lines.forEach((line, i) => {
+    if (i > 0) out.push({ text: "\n", changed: false });
+    out.push(...tokenize(line.text));
+  });
+  return out;
+}
+
+/** 按 \n 哨兵把扁平词还原成行 */
+function regroup(words: readonly DiffWord[], template: readonly CardLine[]): DiffStreamLine[] {
+  if (template.length === 0) return [];
+  const out: DiffStreamLine[] = [];
+  let cur: DiffWord[] = [];
+  let row = 0;
+  for (const w of words) {
+    if (w.text === "\n") {
+      const line = template[row];
+      out.push({ no: line?.no ?? null, sign: line?.sign ?? "+", words: cur });
+      cur = [];
+      row += 1;
+    } else {
+      cur.push(w);
+    }
+  }
+  const last = template[row];
+  out.push({ no: last?.no ?? null, sign: last?.sign ?? "+", words: cur });
+  return out;
+}
+
+/**
+ * 两侧行的词级差分：把 removed/added 下标映射回各自的词，标 changed。
+ * 空白/标点也算词，但比对键归一，视觉上只会加深真正变化的词。
+ */
+export function wordDiffLines(
+  beforeLines: readonly CardLine[],
+  afterLines: readonly CardLine[],
+): { before: DiffStreamLine[]; after: DiffStreamLine[] } {
+  const a = flatten(beforeLines);
+  const b = flatten(afterLines);
+  const runs = diffRuns(a.map(wordKey), b.map(wordKey));
+  for (const run of runs) {
+    for (const i of run.deleted) if (a[i]) a[i]!.changed = true;
+    for (const i of run.inserted) if (b[i]) b[i]!.changed = true;
+  }
+  return { before: regroup(a, beforeLines), after: regroup(b, afterLines) };
+}
+
+// ── 会话 → 流 ────────────────────────────────────────────────
+
+function bandFor(
+  session: ReviewSession,
+  hunk: SourceHunk,
+  side: DiffSide,
+  lines: DiffStreamLine[],
+): DiffStreamBand {
+  const region = session.regions.find((r) => r.hunkId === hunk.id);
+  const rect = side === "before" ? region?.before : region?.after;
+  return {
+    side,
+    lines,
+    crop: session.crops[cropKey(hunk.id, side)] ?? null,
+    page: rect?.page ?? null,
+    hasLines: lines.length > 0,
+  };
+}
+
+/** 会话的 hunk 按顺序展开成改动块；空会话返回空数组 */
+export function buildDiffStream(session: ReviewSession): DiffStreamBlock[] {
+  return session.hunks.map((hunk, i) => {
+    const before = cardLines(hunk, "before");
+    const after = cardLines(hunk, "after");
+    const diff = wordDiffLines(before.lines, after.lines);
+    return {
+      hunk,
+      index: i + 1,
+      before: bandFor(session, hunk, "before", diff.before),
+      after: bandFor(session, hunk, "after", diff.after),
+    };
+  });
+}
+
+/** band 的展示页码文案（与原型「修改 1 / main.tex : 21」配套） */
+export function bandPageText(band: DiffStreamBand): string {
+  if (band.page) return `第 ${band.page} 页`;
+  return band.side === "before" ? "无对应位置" : "未定位";
+}
+
+/**
+ * 预览面板能否用这个会话渲染差异流。
+ * openDiff 不写 sessionId（commit 视角更是 v1 统一 diff、无会话），左侧 DiffTab
+ * 建立的 activeId 必须按 path + endpoint 双重校验，才不会把上一次的会话或提交
+ * diff 误显示成当前文件的排版差异。
+ */
+export function sessionMatchesPreview(
+  session: ReviewSession | null,
+  input: { path: string; endpoint: DiffEndpoint; commit?: string | null } | null,
+): boolean {
+  if (!session || !input || input.commit) return false;
+  return session.path === input.path && session.meta.endpoint === input.endpoint;
+}

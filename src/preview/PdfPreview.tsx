@@ -14,8 +14,14 @@ import {
 import { useAppStore } from "@/core/store";
 import { useSettingsStore } from "@/core/settings";
 import { base as fileBase } from "@/project/useProject";
+import { useBuffersStore } from "@/editor/useBuffers";
 import { Icon } from "@/ui/Icon";
 import { MenuItem } from "@/ui/kit";
+import { initReviewBridge, useReviewStore } from "@/diff/reviewStore";
+import type { DiffEndpoint } from "@/types/diff";
+import { sessionMatchesPreview } from "./diffStreamModel";
+import PdfDiffStream from "./PdfDiffStream";
+import "./pdfDiffStream.css";
 import { usePdfDoc } from "./usePdfDoc";
 import { usePdfFind } from "./pdfFind";
 import { openExternal, resolveDestPage, type PageLink } from "./pdfNav";
@@ -62,8 +68,35 @@ export function PdfPreview({
   // M1-18c：实时预览重编译后的静默锚定目标（只滚动、不闪高亮）
   const pdfAnchor = useAppStore((s) => s.pdfAnchor);
 
+  // 差异模式：左侧打开「差异审阅」buffer 且会话属于当前文件时，右侧预览显示排版差异流。
+  // 会话由 DiffTab 建立（startSession / 精算事件桥），这里只读同一份，不重复拉 hunk / 编译。
+  const diffBuffer = useBuffersStore((s) =>
+    s.buffers.find((b) => b.path === s.activePath && b.kind === "diff") ?? null,
+  );
+  // openDiff 不写 sessionId（commit 视角更是 v1 统一 diff、无会话），因此按
+  // path + endpoint 双重校验 activeId，避免把上一次的会话或提交 diff 误显示成差异流。
+  const diffEndpoint: DiffEndpoint = diffBuffer?.diff?.staged ? "index-vs-head" : "worktree-vs-head";
+  const diffMatch = diffBuffer?.diff
+    ? { path: diffBuffer.diff.path, endpoint: diffEndpoint, commit: diffBuffer.diff.commit }
+    : null;
+  const diffSession = useReviewStore((s) => {
+    const session = s.activeId ? s.sessions[s.activeId] ?? null : null;
+    return sessionMatchesPreview(session, diffMatch) ? session : null;
+  });
+  const dirty = useBuffersStore((s) => s.dirtyCount());
+  const [diffClosed, setDiffClosed] = useState(false);
+  useEffect(() => {
+    // 预览可能先于 DiffTab 挂载，补齐事件桥（幂等）
+    initReviewBridge();
+  }, []);
+  // 换文件/关差异 buffer 时重置「关闭差异」状态
+  useEffect(() => {
+    setDiffClosed(false);
+  }, [diffBuffer?.diff?.sessionId, diffBuffer?.diff?.path]);
+
   // 标签页模式（path 指定）与右侧预览（store 驱动）解耦；interactive 决定是否支持 synctex 反向跳转
   const interactive = path == null;
+  const showDiffStream = interactive && !!diffBuffer && !!diffSession && !diffClosed;
   const pdfPath = path ?? storePdfPath;
   const effectiveRev = path != null ? (rev ?? 0) : storeRev;
 
@@ -508,6 +541,11 @@ export function PdfPreview({
       <div className="pv-head">
         <Icon name="pdf" style={{ color: "var(--txt-3)" }} />
         <h2 title={pdfPath ?? undefined}>{title}</h2>
+        {showDiffStream && (
+          <span className="pv-stale" title="正在显示左侧差异审阅对应的排版差异；点击右侧按钮返回普通 PDF">
+            差异模式
+          </span>
+        )}
         {stale && (
           <span className="pv-stale" title="本次编译失败，显示的是上一次成功的结果">
             未更新
@@ -520,6 +558,7 @@ export function PdfPreview({
         )}
       </div>
 
+      {!showDiffStream && (
       <div className="pv-tools">
         <button
           type="button"
@@ -684,8 +723,9 @@ export function PdfPreview({
           <Icon name="search" />
         </button>
       </div>
+      )}
 
-      {find.open && (
+      {find.open && !showDiffStream && (
         <PdfFindBar
           query={find.query}
           onQuery={find.setQuery}
@@ -699,7 +739,14 @@ export function PdfPreview({
       )}
 
       <div className="pv-body" ref={bodyRef}>
-        {side !== "none" && doc && (
+        {showDiffStream && diffSession ? (
+          <PdfDiffStream
+            session={diffSession}
+            dirty={dirty}
+            onBackToPdf={() => setDiffClosed(true)}
+          />
+        ) : null}
+        {!showDiffStream && side !== "none" && doc && (
           <>
             <PdfSidebar
               doc={doc}
@@ -720,6 +767,7 @@ export function PdfPreview({
           </>
         )}
 
+        {!showDiffStream && (
         <div className="pdf-scroll" ref={setScrollEl} onScroll={onScroll}>
           {!pdfPath ? (
             <div className="pdf-empty">
@@ -763,6 +811,7 @@ export function PdfPreview({
           )}
           {loading && doc && <div className="pdf-loading">更新中…</div>}
         </div>
+        )}
       </div>
     </aside>
   );

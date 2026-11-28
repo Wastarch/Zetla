@@ -1,0 +1,141 @@
+// Preview 内嵌差异流 · 纯逻辑单测：词级高亮 / 会话→对照块组装 / 裁剪图与页码
+// 运行：node --experimental-strip-types scripts/diff-stream.test.ts
+import { buildDiffStream, wordDiffLines, bandPageText, sessionMatchesPreview } from "../src/preview/diffStreamModel.ts";
+import type { ReviewSession, SourceHunk, DiffLine } from "../src/types/diff.ts";
+
+let failures = 0;
+let total = 0;
+function check(cond: boolean, msg: string) {
+  total++;
+  console.log((cond ? "  ✓ " : "  ✗ ") + msg);
+  if (!cond) failures++;
+}
+
+function line(kind: DiffLine["kind"], oldNo: number | null, newNo: number | null, oldText: string | null, newText: string | null): DiffLine {
+  return { kind, oldNo, newNo, oldText, newText };
+}
+
+function hunk(id: string, lines: DiffLine[]): SourceHunk {
+  return {
+    id,
+    file: "main.tex",
+    oldRange: [10, lines.filter((l) => l.kind !== "added").length],
+    newRange: [10, lines.filter((l) => l.kind !== "removed").length],
+    kind: "modified",
+    lines,
+  };
+}
+
+function session(hunks: SourceHunk[]): ReviewSession {
+  return {
+    id: "git:worktree-vs-head:main.tex",
+    root: "E:/test",
+    path: "main.tex",
+    untracked: false,
+    meta: {
+      source: "git",
+      baseLabel: "暂存区",
+      targetLabel: "工作区",
+      generatedAt: "2026-01-01T00:00:00Z",
+      stage: "precise",
+      endpoint: "worktree-vs-head",
+    },
+    hunks,
+    regions: [],
+    crops: {},
+    pdfs: { before: null, after: null },
+    pdfFiles: { before: null, after: null },
+    compiled: { before: true, after: true },
+    matDirs: { before: null, after: null },
+    anchors: {},
+    sideErrors: { before: null, after: null },
+    emptySides: { before: false, after: false },
+    preciseError: null,
+    error: null,
+  };
+}
+
+console.log("=== 词级高亮 ===");
+{
+  const { before, after } = wordDiffLines(
+    [{ sign: "-", no: 10, text: "你好，Zetla！本文档由 ctex 模板生成。" }],
+    [{ sign: "+", no: 10, text: "你好，Zetla！本文档由 ctex 模板生成，测试改动。" }],
+  );
+  const bChanged = before[0].words.filter((w) => w.changed).map((w) => w.text).join("");
+  const aChanged = after[0].words.filter((w) => w.changed).map((w) => w.text).join("");
+  check(bChanged === "", `纯追加：修改前无删词（实际 ${JSON.stringify(bChanged)}）`);
+  check(aChanged.includes("测试改动"), `纯追加：修改后高亮新词（实际 ${JSON.stringify(aChanged)}）`);
+}
+{
+  const { before, after } = wordDiffLines(
+    [{ sign: "-", no: 3, text: "算法 alpha = 1" }],
+    [{ sign: "+", no: 3, text: "算法 alpha = 2" }],
+  );
+  const bChanged = before[0].words.filter((w) => w.changed).map((w) => w.text).join("");
+  const aChanged = after[0].words.filter((w) => w.changed).map((w) => w.text).join("");
+  check(bChanged === "1", `替换：修改前高亮旧值（实际 ${JSON.stringify(bChanged)}）`);
+  check(aChanged === "2", `替换：修改后高亮新值（实际 ${JSON.stringify(aChanged)}）`);
+}
+{
+  const { before, after } = wordDiffLines([], [{ sign: "+", no: 5, text: "全文新增" }]);
+  check(before.length === 0, "纯新增侧：空 band 无行（组件据此显示占位文案）");
+  check(after[0].words.every((w) => w.changed), "纯新增侧：所有词高亮");
+}
+
+console.log("=== 会话 → 流 ===");
+{
+  const h = hunk("h1", [
+    line("context", 10, 10, "引言", "引言"),
+    line("removed", 11, null, "旧句。", null),
+    line("added", null, 11, null, "新句。"),
+  ]);
+  const s = session([h]);
+  const model = buildDiffStream(s);
+  check(model.length === 1, "一处 hunk → 一块");
+  check(model[0].index === 1, "index 从 1 开始");
+  check(model[0].before.hasLines && model[0].after.hasLines, "两侧都有源码行");
+  check(model[0].before.crop === null && model[0].after.crop === null, "无裁剪图时为 null");
+  check(model[0].before.page === null, "无 region 时页码 null");
+  check(bandPageText(model[0].before) === "无对应位置", "无页码文案");
+  check(bandPageText(model[0].after) === "未定位", "after 无页码文案");
+  check(model[0].before.lines[0].sign === "-" && model[0].after.lines[0].sign === "+", "行符号保持");
+}
+{
+  const h = hunk("h2", [line("added", null, 20, null, "纯新增内容")]);
+  const s = session([h]);
+  s.crops["h2:after"] = "data:image/png;base64,AAAA";
+  s.regions = [
+    {
+      id: "h2",
+      hunkId: "h2",
+      kind: "added",
+      before: null,
+      after: { page: 3, x: 10, y: 20, width: 100, height: 12 },
+      typeset: true,
+      sourceHint: { file: "main.tex", line: 20 },
+    },
+  ];
+  const model = buildDiffStream(s);
+  check(model[0].after.crop === s.crops["h2:after"], "after 裁剪图取自会话");
+  check(model[0].after.page === 3 && bandPageText(model[0].after) === "第 3 页", "页码来自 region");
+  check(!model[0].before.hasLines, "纯新增无 before 行");
+}
+{
+  const model = buildDiffStream(session([]));
+  check(model.length === 0, "空会话 → 空流");
+}
+
+console.log("=== 预览会话匹配（防误显示）===");
+{
+  const s = session([]);
+  const ok = { path: "main.tex", endpoint: "worktree-vs-head" as const };
+  check(sessionMatchesPreview(s, ok), "path + endpoint 一致 → 显示差异流");
+  check(!sessionMatchesPreview(s, { ...ok, path: "other.tex" }), "path 不同 → 不显示");
+  check(!sessionMatchesPreview(s, { ...ok, endpoint: "index-vs-head" }), "endpoint 不同 → 不显示");
+  check(!sessionMatchesPreview(s, { ...ok, commit: "abc123" }), "commit 视角（v1 diff）→ 不显示");
+  check(!sessionMatchesPreview(null, ok), "无会话 → 不显示");
+  check(!sessionMatchesPreview(s, null), "无 diff buffer → 不显示");
+}
+
+console.log(`\n${failures === 0 ? "PASS" : "FAIL"} ${total - failures}/${total}`);
+if (failures > 0) process.exit(1);
