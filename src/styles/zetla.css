@@ -10209,43 +10209,7 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.diff-split-resizer {
-  cursor: col-resize;
-  background: transparent;
-  border-left: 1px solid var(--diff-rule);
-}
-.diff-split-resizer:hover,
-.diff-split-resizer.dragging { background: var(--diff-sel); }
 .diff-split > .source-diff { min-width: 0; }
-.diff-split-pdf {
-  min-width: 0;
-  min-height: 0;
-  /* 容器查询：PDF 区变窄时两个窗格改成上下叠（窄屏下并排会两边都看不清） */
-  container-type: inline-size;
-}
-.pdf-compare {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-}
-.pdf-compare > .pdf-pane {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  border-left: 1px solid var(--diff-rule);
-}
-.pdf-compare > .pdf-pane:first-child { border-left: 0; }
-@container (max-width: 560px) {
-  .pdf-compare { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-  .pdf-compare > .pdf-pane + .pdf-pane {
-    border-left: 0;
-    border-top: 1px solid var(--diff-rule);
-  }
-}
 
 /* 单侧窗格：头部只有「标签 + 页码 + 缩放」，其余预览控件在半栏宽里是噪音 */
 .pdf-pane-head {
