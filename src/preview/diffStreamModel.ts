@@ -6,7 +6,7 @@
 import { diffRuns, cropKey } from "../diff/wordDiffModel.ts";
 import { cardLines, type CardLine } from "../diff/pdfStageModel.ts";
 import { SVG_CLIP_PAD } from "../diff/mupdfClip.ts";
-import type { DiffEndpoint, DiffSide, ReviewMark, ReviewSession, SourceHunk } from "../types/diff.ts";
+import type { DiffEndpoint, DiffSide, PdfRect, ReviewMark, ReviewSession, SourceHunk } from "../types/diff.ts";
 
 export interface DiffWord {
   text: string;
@@ -124,6 +124,7 @@ function bandFor(
   hunk: SourceHunk,
   side: DiffSide,
   lines: DiffStreamLine[],
+  pageW?: number,
 ): DiffStreamBand {
   const region = session.regions.find((r) => r.hunkId === hunk.id);
   const rect = side === "before" ? region?.before : region?.after;
@@ -136,8 +137,22 @@ function bandFor(
     marks: session.marks[cropKey(hunk.id, side)] ?? [],
     page: rect?.page ?? null,
     hasLines: lines.length > 0,
-    ptW: rect ? rect.width + SVG_CLIP_PAD * 2 : null,
+    ptW: rect ? cropDisplayWidth(rect, pageW) : null,
   };
+}
+
+/**
+ * 裁剪区域的「实际」pt 宽度：与 mupdfClip.clipGeometry 的夹取完全一致
+ * （x-pad 夹到 0、x+w+pad 夹到 pageW），PNG 兜底的 cropBounds 也是同一规则。
+ * 之前直接用 rect.width + 2×pad，region 靠近页缘时显示宽 > 裁剪内容宽，
+ * img 被浏览器拉伸 —— 250% 缩放下裁图文字明显变形就是这个原因。
+ * pageW 未知时退回未夹取值（非 PDF 纸面语境，误差可忽略）。
+ */
+export function cropDisplayWidth(rect: PdfRect, pageW?: number, pad = SVG_CLIP_PAD): number {
+  if (!pageW || pageW <= 0) return rect.width + pad * 2;
+  const x0 = Math.max(0, rect.x - pad);
+  const x1 = Math.min(pageW, rect.x + rect.width + pad);
+  return Math.max(1, x1 - x0);
 }
 
 // 导言区（\documentclass 到 \begin{document} 之间）的配置改动不属于「正文排版差异」，
@@ -163,8 +178,10 @@ export function visibleHunks(session: ReviewSession): SourceHunk[] {
   return session.hunks.filter((hunk) => !isPreambleHunk(hunk));
 }
 
-/** 会话的可见 hunk 按顺序展开成改动块；空会话返回空数组 */
-export function buildDiffStream(session: ReviewSession): DiffStreamBlock[] {
+/** 会话的可见 hunk 按顺序展开成改动块；空会话返回空数组。
+ *  pageW（PDF pt 页宽）用于把裁剪区宽度夹进页界 —— 与 MuPDF 裁剪同规则，
+ *  裁图按 `ptW × scale` 显示时文字才不会在页缘被拉伸。 */
+export function buildDiffStream(session: ReviewSession, pageW?: number): DiffStreamBlock[] {
   return visibleHunks(session).map((hunk, i) => {
     const before = cardLines(hunk, "before");
     const after = cardLines(hunk, "after");
@@ -172,8 +189,8 @@ export function buildDiffStream(session: ReviewSession): DiffStreamBlock[] {
     return {
       hunk,
       index: i + 1,
-      before: bandFor(session, hunk, "before", diff.before),
-      after: bandFor(session, hunk, "after", diff.after),
+      before: bandFor(session, hunk, "before", diff.before, pageW),
+      after: bandFor(session, hunk, "after", diff.after, pageW),
     };
   });
 }
@@ -193,22 +210,22 @@ export interface InlinePlacement {
   height: number;
 }
 
-/** 把任一来源的矩形（精算 region / 主 PDF Synctex 命中）统一成条带落点 */
+/**
+ * 把任一来源的矩形（精算 region / 主 PDF Synctex 命中）统一成条带落点。
+ *
+ * 卡片宽度恒等于纸宽（x=0、width=pageW）：修改框是长在纸面上的一整条，
+ * 与纸张同宽、随缩放同步伸缩 —— 卡内裁图按 `ptW × scale` 显示，任何缩放
+ * 档位下文字都与页面正文同字号，也不会再越过纸缘。
+ */
 export function placementFromRect(
   rect: { page: number; x: number; y: number; width: number; height: number },
   pageW: number,
 ): InlinePlacement {
-  const margin = Math.max(24, pageW * 0.1);
-  // 锚点偶尔会落在页外（跨页合并 / 坐标系差异）：先夹进纸面，再决定铺多宽。
-  // 真机出现过卡片从段落右侧一直伸到面板外，就是只取了 rect.x 没夹右边界。
-  const x = Math.max(0, Math.min(rect.x, Math.max(0, pageW - 24)));
-  const desired = Math.max(rect.width, pageW - margin * 2);
   return {
     page: rect.page,
-    x,
+    x: 0,
     y: rect.y,
-    // 宽度至少铺到右页边距，但不能越过纸面右边界
-    width: Math.max(12, Math.min(desired, pageW - x)),
+    width: Math.max(12, pageW),
     height: Math.max(rect.height, 12),
   };
 }
@@ -263,7 +280,7 @@ export interface InlineDiffGroup {
  */
 export function inlineDiffItems(session: ReviewSession, pageW: number): InlineDiffItem[] {
   const out: InlineDiffItem[] = [];
-  for (const block of buildDiffStream(session)) {
+  for (const block of buildDiffStream(session, pageW)) {
     const region = session.regions.find((r) => r.hunkId === block.hunk.id);
     const rect = region?.after ?? region?.before;
     if (!rect) continue;

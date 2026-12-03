@@ -133,6 +133,25 @@ console.log("=== 会话 → 流 ===");
   check(model[0].after.ptW === 106, "band 带 ptW（region 宽 + 两侧 pad），供裁图按页面缩放显示");
   check(model[0].before.ptW === null, "纯新增侧无 region 矩形 → ptW null");
   check(!model[0].before.hasLines, "纯新增无 before 行");
+
+  // 页缘夹取：region 顶到页右缘时 ptW 必须按 clipGeometry 的同一规则夹进页界，
+  // 否则 img 显示宽 > 裁剪内容宽，250% 缩放下裁图文字被拉伸变形
+  const s3 = session([h]);
+  s3.regions = [
+    {
+      id: "h2",
+      hunkId: "h2",
+      kind: "added",
+      before: null,
+      after: { page: 3, x: 590, y: 20, width: 30, height: 12 },
+      typeset: true,
+      sourceHint: { file: "main.tex", line: 20 },
+    },
+  ];
+  check(buildDiffStream(s3)[0]!.after.ptW === 36,
+    "无 pageW 时退回未夹取值（rect.width + 2×pad = 36）");
+  check(buildDiffStream(s3, 612)[0]!.after.ptW === 25,
+    "pageW=612 时右侧被夹到页界：ptW = min(612, x+w+pad) − max(0, x−pad) = 25");
 }
 {
   const model = buildDiffStream(session([]));
@@ -168,7 +187,7 @@ console.log("=== 整页原位条带落点 ===");
   ];
   const p = inlinePlacement(s, h.id, 612);
   check(!!p && p.page === 2 && p.y === 240, "优先用 region.after 的页码与 y");
-  check(!!p && p.width >= 468, "宽度铺到页边距，不只是一个词的宽度");
+  check(!!p && p.x === 0 && p.width === 612, "卡片与纸张同宽：x=0、width=pageW");
   check(!!p && p.height >= 14, "最小高度保留改动矩形高度");
 
   const s2 = session([h]);
@@ -242,12 +261,14 @@ console.log("=== PDF 原位内嵌 ===");
 
   const groups = groupInlineDiffs(items.filter((i) => i.page === 1));
   check(groups.length === 1 && groups[0]!.items.length === 2, "同页相邻改动并成一张卡，避免压叠");
-  check(groups[0]!.y === 100 && groups[0]!.width >= 220, "合并组从最上方改动开始、取最大宽度");
+  check(groups[0]!.y === 100 && groups[0]!.x === 0 && groups[0]!.width === 595,
+    "合并组从最上方改动开始、铺满纸宽");
   check(groupInlineDiffs(items).length === 2, "跨页改动不合并");
   check(groupInlineDiffs([]).length === 0, "空输入安全");
 
+  // 全纸宽定位：任何缩放档位下卡片右缘 = 纸右缘，不会越界，也不会比纸窄
   const edge = placementFromRect({ page: 1, x: 520, y: 100, width: 80, height: 12 }, 595);
-  check(edge.x + edge.width <= 595, "靠右锚点的卡片不越出纸面右边界");
+  check(edge.x === 0 && edge.width === 595, "靠右锚点同样铺满纸宽（x=0）");
   check(placementFromRect({ page: 1, x: -30, y: 100, width: 80, height: 12 }, 595).x === 0,
     "越界左锚点夹到页首");
   check(placementFromRect({ page: 1, x: 100, y: 100, width: 10, height: 2 }, 595).height >= 12,
