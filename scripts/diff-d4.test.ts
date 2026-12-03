@@ -222,13 +222,29 @@ check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after")
   // 真机截图里卡片跑到右边缘、绿带只剩一个 `3` 就是这里退化了。
   const anchor: PdfAnchor = { page: 1, x: 72, y: 300, w: 420, h: 72 };
   const word = { x: 370, y: 330, w: 9, h: 11 };
-  const box = anchorRegionBox(anchor, word);
+  const box = anchorRegionBox(anchor, [word]);
   check(box.x === 72 && box.y === 300, "多行锚点：卡片左/上缘回到整段起点");
   check(near(box.w, 420) && near(box.h, 72), "多行锚点：裁图覆盖整段而不是单个词");
-  check(anchorRegionBox(anchor, null).x === 72, "多行无词盒时退回锚点框");
+  check(anchorRegionBox(anchor, []).x === 72, "多行无词盒时退回锚点框");
   // 一个很长的源码行在 PDF 里折成多行时，Synctex 只给单行锚点；仍要保留整行上下文
-  const single = anchorRegionBox({ page: 1, x: 72, y: 300, w: 420, h: 11 }, word);
+  const single = anchorRegionBox({ page: 1, x: 72, y: 300, w: 420, h: 11 }, [word]);
   check(single.x === 72 && near(single.w, 420), "单行锚点也不被单个词盒带偏");
+}
+
+{
+  // 近邻词盒的纵向失控：页面另一头的误归因词盒（整页重复填充文本最容易触发）
+  // 不允许把裁剪区撑成大半页 —— 真机上「绿带裁出整页截图」就是它。
+  const anchor: PdfAnchor = { page: 1, x: 72, y: 300, w: 420, h: 14 };
+  const farWord = { x: 72, y: 700, w: 300, h: 12 };
+  const box = anchorRegionBox(anchor, [farWord]);
+  check(near(box.y, 300) && near(box.h, 14), "行带之外的近邻词盒不参与裁剪区");
+  // 与行带只沾边（≤2pt）的也不算证据
+  const edgeWord = { x: 72, y: 315, w: 100, h: 2 };
+  check(near(anchorRegionBox(anchor, [edgeWord]).h, 14), "只沾到行带边缘的词盒被忽略");
+  // 与行带相交的部分才并入：跨带词盒只贡献带内那一截
+  const crossing = { x: 50, y: 295, w: 460, h: 40 };
+  const clipped = anchorRegionBox(anchor, [crossing]);
+  check(near(clipped.y, 295) && near(clipped.h, 40), "相交词盒按行带裁开后再并入");
 }
 
 {
@@ -241,6 +257,20 @@ check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after")
   const regions = buildRegions([h], anchors, new Map(), new Map([[1, groups]]));
   check(regionRect(regions[0], "after")!.x === 72, "区域定位不再被单个词盒带偏");
   check(near(regionRect(regions[0], "after")!.height, 72), "区域高度保留整段改动");
+}
+
+{
+  // 词级比对误归因到页面另一头（巨型误归因块，中心仍在锚点容差内）：
+  // 区域仍收敛在锚点行带附近 —— 真机上「绿带裁出大半页截图」就是它。
+  const h = hunk({ id: "main.tex:22-22", oldRange: [22, 1], newRange: [22, 1] });
+  const anchors = { "main.tex:22-22:after": { page: 1, x: 72, y: 300, w: 420, h: 14 } };
+  const groups: ChangeGroup[] = [
+    { kind: "modified", before: null, after: { x: 50, y: 120, w: 480, h: 400 } },
+  ];
+  const regions = buildRegions([h], anchors, new Map(), new Map([[1, groups]]));
+  const rect = regionRect(regions[0], "after")!;
+  check(rect.y >= 270 && rect.y + rect.height <= 344, "误归因大块被行带夹住，裁剪区不再是大半页");
+  check(near(rect.width, 480), "横向仍保留近邻块的上下文宽度");
 }
 
 // ── 区域组装 ─────────────────────────────────────────────────
@@ -309,6 +339,34 @@ console.log("=== 整段 Synctex 锚点 ===");
   check(!!merged && near(merged.x, 60) && near(merged.y, 100), "外接框从最左最上开始");
   check(!!merged && near(merged.w, 200) && near(merged.h, 26), "外接框覆盖整段而不是首行");
   check(mergeSyncHits([null]) === null, "全 miss 不产出锚点");
+}
+
+{
+  // Synctex 对没有排版输出的行回退「最近行号」，命中可能游离到标题/别处：
+  // 外接必须按 y 聚类取最大簇，游离命中不拖大锚点框（真机绿带裁出大半页的另一半根因）
+  const merged = mergeSyncHits([
+    { page: 1, x: 72, y: 92, width: 300, height: 12 },   // 游离命中（标题区）
+    { page: 1, x: 72, y: 300, width: 420, height: 12 },  // 改动行 1
+    { page: 1, x: 72, y: 314, width: 400, height: 12 },  // 改动行 2
+    { page: 1, x: 72, y: 328, width: 430, height: 12 },  // 改动行 3
+  ]);
+  check(!!merged && near(merged.y, 300) && near(merged.h, 40), "游离远处命中不并入最大簇");
+  check(!!merged && near(merged.x, 72) && near(merged.w, 430), "簇内外接框覆盖整段改动行");
+}
+
+{
+  // 段落/页面级大盒子（h 数百 pt）不是行盒：有行盒记录时只取行盒
+  const merged = mergeSyncHits([
+    { page: 1, x: 72, y: 100, width: 450, height: 320 }, // 段落 vbox
+    { page: 1, x: 72, y: 100, width: 420, height: 12 },  // 首个显示行
+    { page: 1, x: 72, y: 114, width: 400, height: 12 },  // 次个显示行
+  ]);
+  check(!!merged && near(merged.h, 26), "行盒优先：大盒子不把锚点撑成整段空框");
+  // 整行只有大盒子时才兜底放行（该行确实只命中段落盒）
+  const only = mergeSyncHits([{ page: 1, x: 72, y: 100, width: 450, height: 320 }]);
+  check(!!only && near(only.h, 320), "没有行盒时退回大盒子本身");
+  // 零几何命中不参与
+  check(mergeSyncHits([{ page: 1, x: 72, y: 100, width: 0, height: 12 }]) === null, "零宽命中丢弃");
 }
 
 console.log("=== 裁图任务（不再依赖 typeset 判定） ===");

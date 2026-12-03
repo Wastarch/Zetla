@@ -18,6 +18,12 @@ export interface DiffCardProps {
   comment: string;
   /** 两侧 PDF 还没编译完 / 正在精算：裁图占位文案用「对照中」 */
   awaitingTypeset: boolean;
+  /**
+   * 页面缩放。裁图按「区域 pt 宽 × scale」显示，与页面文字同尺寸 ——
+   * 裁图看起来是排进 PDF 里的一段字，而不是一张贴上去的截图。
+   * 原位覆盖层必须传；非 PDF 纸面语境不传时按 1（pt=px）显示。
+   */
+  scale?: number;
   onSelect: () => void;
   onJumpSource: () => void;
   onAction: (action: HunkAction) => void;
@@ -34,6 +40,7 @@ export default function DiffCard({
   acting,
   comment,
   awaitingTypeset,
+  scale = 1,
   onSelect,
   onJumpSource,
   onAction,
@@ -100,8 +107,8 @@ export default function DiffCard({
 
       {!folded ? (
         <div className="dc-body">
-          {pureAdd ? null : <BandView band={before} awaiting={awaitingTypeset} />}
-          {pureDelete ? null : <BandView band={after} awaiting={awaitingTypeset} />}
+          {pureAdd ? null : <BandView band={before} awaiting={awaitingTypeset} scale={scale} />}
+          {pureDelete ? null : <BandView band={after} awaiting={awaitingTypeset} scale={scale} />}
           {comment && !editing ? (
             <button
               type="button"
@@ -183,9 +190,19 @@ export default function DiffCard({
 /**
  * 一条 band：浅红/浅绿底 + 2px 左侧边，正文只显示 LaTeX 编译后的排版裁剪图，
  * 裁图上叠加 Papilot 式词级标记（before=被删词删除线，after=新增词高亮）。
+ * 裁图按页面缩放显示且底色透明（SVG/PNG 均无白底），文字直接排在 band 背景色上 ——
+ * 与原页面同字号的段落 + 彩色 band，就是「在 PDF 里渲染了一个修改框」的观感。
  * 不再把源码行塞进卡片——这是 Papilot 式阅读器与 IDE diff 的分界线。
  */
-function BandView({ band, awaiting }: { band: DiffStreamBand; awaiting: boolean }) {
+function BandView({
+  band,
+  awaiting,
+  scale,
+}: {
+  band: DiffStreamBand;
+  awaiting: boolean;
+  scale: number;
+}) {
   const mark = band.side === "before" ? "−" : "+";
   const label = band.side === "before" ? "修改前" : "修改后";
   return (
@@ -194,7 +211,12 @@ function BandView({ band, awaiting }: { band: DiffStreamBand; awaiting: boolean 
       <div className="dc-band-body">
         {band.render === "crop" && band.crop ? (
           <div className="dc-crop-wrap">
-            <img className="dc-crop" src={band.crop} alt={`${label}排版裁剪`} />
+            <img
+              className="dc-crop"
+              src={band.crop}
+              alt={`${label}排版裁剪`}
+              style={band.ptW ? { width: `${band.ptW * scale}px` } : undefined}
+            />
             {band.marks.map((m, i) => (
               <span
                 key={i}

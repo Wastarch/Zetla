@@ -5,6 +5,7 @@
 // 设计参考 docs/dev/预览面板Diff样式原型.html；内容表面例外见 UI_INVENTORY I-11。
 import { diffRuns, cropKey } from "../diff/wordDiffModel.ts";
 import { cardLines, type CardLine } from "../diff/pdfStageModel.ts";
+import { SVG_CLIP_PAD } from "../diff/mupdfClip.ts";
 import type { DiffEndpoint, DiffSide, ReviewMark, ReviewSession, SourceHunk } from "../types/diff.ts";
 
 export interface DiffWord {
@@ -32,6 +33,12 @@ export interface DiffStreamBand {
   page: number | null;
   /** 该侧有真实行（纯新增的 before / 纯删除的 after 为 false） */
   hasLines: boolean;
+  /**
+   * 裁剪区域的 pt 宽度（region 宽 + 两侧 pad，未夹页界）：卡片按 `ptW × scale`
+   * 设定裁图显示宽度，让裁图文字与页面文字同尺寸 —— 裁图才像排进 PDF 里，
+   * 而不是一张贴上去的截图。null = 无裁剪区。
+   */
+  ptW: number | null;
 }
 
 export interface DiffStreamBlock {
@@ -129,6 +136,7 @@ function bandFor(
     marks: session.marks[cropKey(hunk.id, side)] ?? [],
     page: rect?.page ?? null,
     hasLines: lines.length > 0,
+    ptW: rect ? rect.width + SVG_CLIP_PAD * 2 : null,
   };
 }
 

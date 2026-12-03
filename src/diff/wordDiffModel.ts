@@ -451,23 +451,38 @@ function anchorBox(anchor: PdfAnchor): Box {
  * `locateSide` 已把整处改动的所有行合并成一个锚点外接框；即使只命中一行源码，
  * 那一行也可能在 PDF 里折成多视觉行。词级比对给出的近邻块常常只是其中一个词
  * （真机里整段新增只剩一个 `3`），单独用它会让卡片跑到右侧、裁图只剩一个字。
- * 这里始终取锚点框与词盒的并集：定位回到改动行的起点，裁图带上下文。
- * `typeset` 仍按是否命中词盒记，语义不受影响。
+ * 这里取锚点框与**全部**近邻词盒的并集：定位回到改动行的起点，裁图带上下文。
+ *
+ * 近邻盒只保留与「锚点行带」（上下各放宽 `NEAR_BAND_PAD` pt）垂直相交的部分：
+ * 改动词必然落在改动行的排版带内，一个远在页面另一头的近邻盒是词级比对的
+ * 误归因（整页重复填充文本最容易触发）——真机上绿带因此裁出过大半页。
+ * 横向不夹：锚点偶尔是窄盒，行内左右延伸是合理的上下文。
  */
-export function anchorRegionBox(anchor: PdfAnchor, near: Box | null): Box {
+export const NEAR_BAND_PAD = 30;
+
+export function anchorRegionBox(anchor: PdfAnchor, near: readonly (Box | null)[]): Box {
   const base = anchorBox(anchor);
-  if (!near) return base;
-  const left = Math.min(base.x, near.x);
-  const top = Math.min(base.y, near.y);
-  const right = Math.max(base.x + base.w, near.x + near.w);
-  const bottom = Math.max(base.y + base.h, near.y + near.h);
-  return { x: left, y: top, w: right - left, h: bottom - top };
+  const bandTop = base.y - NEAR_BAND_PAD;
+  const bandBottom = base.y + base.h + NEAR_BAND_PAD;
+  let box = base;
+  for (const n of near) {
+    if (!n || n.w <= 0 || n.h <= 0) continue;
+    const top = Math.max(n.y, bandTop);
+    const bottom = Math.min(n.y + n.h, bandBottom);
+    if (bottom - top <= 2) continue; // 只沾到行带边缘的不算证据
+    box = union(box, { x: n.x, y: top, w: n.w, h: bottom - top });
+  }
+  return box;
 }
 
 /**
  * 会话的 anchors + 各页改动块 → 每个 hunk 一条 region。
  * 有锚点却没有近邻改动块 ⇒ `typeset=false`：改动没改变排版（注释/等价替换），
  * 区域退回锚点行盒（高亮仍指在源码对应的那一行），但卡片不展示裁剪图。
+ *
+ * 区域 = 锚点行带 ∪ 容差内全部近邻词盒与行带的垂直交集（见 anchorRegionBox）：
+ * 裁剪图显示的正是「改动的那段字」，既不会被单个词盒缩成一个字，
+ * 也不会被页面另一头的误归因词盒撑成整页截图。
  *
  * 两侧分组分开传（D5）：页对齐后 before 第 3 页对应 after 第 4 页是常态，
  * 一份「按页码索引」的表会让两侧互相覆盖（3→4 与 4→5 同时存在时 key=4 冲突）。
@@ -484,10 +499,21 @@ export function buildRegions(
     const aAfter = anchors[anchorKey(hunk.id, "after")] ?? null;
     if (!aBefore && !aAfter) continue;
 
-    const bNear = aBefore ? pickNearBox(beforeGroups.get(aBefore.page) ?? [], "before", aBefore) : null;
-    const aNear = aAfter ? pickNearBox(afterGroups.get(aAfter.page) ?? [], "after", aAfter) : null;
-    const bBox = aBefore ? anchorRegionBox(aBefore, bNear) : null;
-    const aBox = aAfter ? anchorRegionBox(aAfter, aNear) : null;
+    // 容差内的全部近邻改动组（不止最近一块）：它们的词盒并进区域，
+    // 一段改动被 mergeBoxes 拆成多块时才不会只裁到其中一块。
+    const nearBoxes = (side: DiffSide, anchor: PdfAnchor, groups: readonly ChangeGroup[]): Box[] =>
+      groups
+        .filter((g) => {
+          const box = boxOf(g, side);
+          if (!box) return false;
+          const tol = Math.max(Math.max(anchor.h, 6) * 2.5, 18);
+          return Math.abs(box.y + box.h / 2 - (anchor.y + anchor.h / 2)) <= tol;
+        })
+        .map((g) => boxOf(g, side)!);
+    const bNears = aBefore ? nearBoxes("before", aBefore, beforeGroups.get(aBefore.page) ?? []) : [];
+    const aNears = aAfter ? nearBoxes("after", aAfter, afterGroups.get(aAfter.page) ?? []) : [];
+    const bBox = aBefore ? anchorRegionBox(aBefore, bNears) : null;
+    const aBox = aAfter ? anchorRegionBox(aAfter, aNears) : null;
     const line = hunk.newRange[1] > 0 ? hunk.newRange[0] : hunk.oldRange[0];
 
     out.push({
@@ -496,7 +522,7 @@ export function buildRegions(
       kind: hunk.kind,
       before: aBefore && bBox ? toRect(aBefore.page, bBox) : null,
       after: aAfter && aBox ? toRect(aAfter.page, aBox) : null,
-      typeset: Boolean(bNear || aNear),
+      typeset: bNears.length > 0 || aNears.length > 0,
       sourceHint: { file: hunk.file, line },
     });
   }

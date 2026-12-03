@@ -193,6 +193,7 @@ export function InlineDiffOverlay({
                 acting={acting}
                 comment={hunkComments[commentKey(session.id, block.hunk.id)] ?? ""}
                 awaitingTypeset={awaiting}
+                scale={scale}
                 onSelect={() => selectHunk(block.hunk.id)}
                 onJumpSource={() => {
                   const line =

@@ -57,8 +57,8 @@
   background: rgba(255, 255, 255, 0.96);
   border-bottom: 1px solid var(--pvd-rule);
 }
-.dc-inline .dc-meta { margin-bottom: 4px; }
-.dc-inline .dc-band { padding: 6px 9px; }
+.dc-inline .dc-meta { margin-bottom: 3px; }
+.dc-inline .dc-band { padding: 3px 8px; }
 .dc-inline .dc-crop-wrap { margin: 0; }
 .dc-inline + .dc-inline { margin-top: 2px; }
 
@@ -167,14 +167,15 @@
   position: relative;
   width: fit-content;
   max-width: 100%;
-  margin: 2px 0 6px;
+  margin: 0;
 }
+/* 裁图按「区域 pt 宽 × 页面缩放」显示（DiffCard 内联设定），文字与原页面同字号；
+   底色透明（MuPDF SVG / PNG 都不铺白底），文字直接排在 band 背景色上 ——
+   没有白底接缝与圆角，才像在 PDF 里渲染了一个修改框，而不是贴了一张截图 */
 .dc-crop {
   display: block;
   max-width: 100%;
   height: auto;
-  border-radius: 2px;
-  background: #fff; /* 排版图始终是纸面，不随主题反色 */
 }
 /* Papilot 式词级标记：绝对定位在裁图上（百分比），不拦截卡片交互 */
 .dc-word-mark {

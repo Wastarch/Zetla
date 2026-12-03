@@ -130,6 +130,8 @@ console.log("=== 会话 → 流 ===");
   const model = buildDiffStream(s);
   check(model[0].after.crop === s.crops["h2:after"], "after 裁剪图取自会话");
   check(model[0].after.page === 3 && bandPageText(model[0].after) === "第 3 页", "页码来自 region");
+  check(model[0].after.ptW === 106, "band 带 ptW（region 宽 + 两侧 pad），供裁图按页面缩放显示");
+  check(model[0].before.ptW === null, "纯新增侧无 region 矩形 → ptW null");
   check(!model[0].before.hasLines, "纯新增无 before 行");
 }
 {

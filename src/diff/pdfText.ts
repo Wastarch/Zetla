@@ -76,9 +76,9 @@ export async function renderPageCanvas(
   canvas.height = Math.max(1, Math.ceil(viewport.height));
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建 canvas 上下文");
-  // PDF 页面本身不透明白底，但导出的 PNG 会保留 alpha：暗色主题下透明区看起来是黑的
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // 不铺白底：LaTeX 页面本身不画背景，保持透明。裁剪图叠在差异卡的浅红/浅绿
+  // band 上时没有「贴了一张白底截图」的接缝，看起来就像文字直接排在 band 里
+  // （像素比对两侧都是同一套透明底，不受影响）。
   await page.render({ canvas: null, canvasContext: ctx, viewport }).promise;
   return canvas;
 }
@@ -102,8 +102,7 @@ export function cropDataUrl(
   out.height = Math.max(1, Math.round(sh));
   const ctx = out.getContext("2d");
   if (!ctx) throw new Error("无法创建裁剪 canvas 上下文");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, out.width, out.height);
+  // 保留透明底：与 MuPDF SVG 裁剪同一观感（文字直接排在 band 背景色上）
   ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, out.width, out.height);
   return out.toDataURL("image/png");
 }

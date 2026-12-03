@@ -53,11 +53,27 @@ export type SyncHitGeometry = {
 };
 
 /**
- * 多行命中合并成一个锚点：取命中最多的一页（跨页时不硬拼成跨页矩形），
- * 再取同页所有行盒的外接矩形。null 表示该侧没有可用命中。
+ * 行盒的高度上限（pt）。段落/页面级的 vbox（h 数百 pt）不是我们要的：
+ * 裁剪图里出现整段甚至整页的空框，看起来就是「贴了一张截图」。
+ * pick_hit 已优先选行盒，这里再滤一道 —— 整行只有大盒子记录时才兜底放行。
+ */
+const SYNC_LINE_LIKE_MAX_H = 45;
+
+/** 两个命中之间的空隙超过这个值（≈3 行）就算另一处，不并进同一簇 */
+const SYNC_CLUSTER_GAP = 50;
+
+/**
+ * 多行命中合并成一个锚点。三道消毒，专治真机上「绿带裁出大半页」的坏框：
+ * 1) 只保留有效几何；
+ * 2) 行盒优先 —— 段落/页面级大盒子只在该行没有任何行盒记录时兜底参与；
+ * 3) 按 y 聚类后只取命中最多的一簇 —— Synctex 对没有排版输出的行会回退
+ *    「最近行号」，命中可能游离到标题/别处，直接外接会把裁剪区撑到整页。
+ * 跨页时仍取命中最多的一页。null 表示该侧没有可用命中。
  */
 export function mergeSyncHits(hits: readonly (SyncHitGeometry | null)[]): PdfAnchor | null {
-  const valid = hits.filter((h): h is SyncHitGeometry => !!h && h.page > 0);
+  const valid = hits.filter(
+    (h): h is SyncHitGeometry => !!h && h.page > 0 && h.width > 0 && h.height > 0,
+  );
   if (valid.length === 0) return null;
   const counts = new Map<number, number>();
   for (const h of valid) counts.set(h.page, (counts.get(h.page) ?? 0) + 1);
@@ -70,10 +86,36 @@ export function mergeSyncHits(hits: readonly (SyncHitGeometry | null)[]): PdfAnc
     }
   }
   const onPage = valid.filter((h) => h.page === page);
-  const x = Math.min(...onPage.map((h) => h.x));
-  const y = Math.min(...onPage.map((h) => h.y));
-  const right = Math.max(...onPage.map((h) => h.x + h.width));
-  const bottom = Math.max(...onPage.map((h) => h.y + h.height));
+  const lineLike = onPage.filter((h) => h.height <= SYNC_LINE_LIKE_MAX_H);
+  const pool = lineLike.length > 0 ? lineLike : onPage;
+
+  // y 聚类：按 y 排序，空隙超限断簇；取命中最多的一簇（平局取先出现的一簇，
+  // 即改动起点附近）。游离的误命中自然落单，不会拖大外接框。
+  const sorted = pool.slice().sort((a, b) => a.y - b.y);
+  const clusters: SyncHitGeometry[][] = [];
+  let cur: SyncHitGeometry[] = [];
+  let curBottom = -Infinity;
+  for (const h of sorted) {
+    if (cur.length === 0 || h.y - curBottom <= SYNC_CLUSTER_GAP) {
+      cur.push(h);
+      curBottom = Math.max(curBottom, h.y + h.height);
+    } else {
+      clusters.push(cur);
+      cur = [h];
+      curBottom = h.y + h.height;
+    }
+  }
+  if (cur.length > 0) clusters.push(cur);
+
+  let cluster = clusters[0]!;
+  for (const c of clusters) {
+    if (c.length > cluster.length) cluster = c;
+  }
+
+  const x = Math.min(...cluster.map((h) => h.x));
+  const y = Math.min(...cluster.map((h) => h.y));
+  const right = Math.max(...cluster.map((h) => h.x + h.width));
+  const bottom = Math.max(...cluster.map((h) => h.y + h.height));
   return { page, x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
 }
 
