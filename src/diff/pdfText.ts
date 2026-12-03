@@ -19,11 +19,16 @@ export interface PdfHandle {
   destroy: () => Promise<void>;
 }
 
-/** 读盘 → pdf.js 文档（no-store：同一路径重编译后也可能是新内容） */
-export async function loadPdf(path: string): Promise<PdfHandle> {
+/** 读盘拿 PDF 字节（no-store：同一路径重编译后也可能是新内容） */
+export async function loadPdfBytes(path: string): Promise<ArrayBuffer> {
   const res = await fetch(convertFileSrc(path), { cache: "no-store" });
   if (!res.ok) throw new Error(`读取 PDF 失败（HTTP ${res.status}）`);
-  const data = new Uint8Array(await res.arrayBuffer());
+  return res.arrayBuffer();
+}
+
+/** 读盘 → pdf.js 文档 */
+export async function loadPdf(path: string): Promise<PdfHandle> {
+  const data = new Uint8Array(await loadPdfBytes(path));
   const task = getDocument({ data });
   const doc = await task.promise;
   return { doc, destroy: () => task.destroy() };

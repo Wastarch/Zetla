@@ -119,7 +119,7 @@ export interface ReviewSession {
   meta: DiffMeta;
   hunks: SourceHunk[];
   regions: PdfRegion[];
-  /** 对照卡裁剪图 dataURL；key = `${regionId}:${side}`，side = "before" | "after" */
+  /** 对照卡裁剪图 dataURL（MuPDF 矢量 SVG 优先，失败回退 PNG）；key = `${regionId}:${side}` */
   crops: Record<string, string>;
   /** 合成 PDF 的本地资源 URL（blob:），pdf.js 直接消费（D3 起填充） */
   pdfs: { before: string | null; after: string | null };

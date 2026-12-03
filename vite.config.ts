@@ -14,6 +14,11 @@ export default defineConfig(() => ({
     __TAURI_PLATFORM__: JSON.stringify(process.env.TAURI_ENV_PLATFORM ?? process.platform),
   },
 
+  // MuPDF.js 自身用了顶层 await，worker 必须以 ES module 输出（调用处本来就是 type:"module"）
+  worker: {
+    format: "es",
+  },
+
   // 与 tsconfig paths 对齐："@/*" -> "src/*"
   resolve: {
     alias: {

@@ -37,12 +37,15 @@ import { actionDoneText, actionKey, sessionHunkActions, type HunkAction } from "
 import {
   cropDataUrl,
   loadPdf,
+  loadPdfBytes,
   pageSize,
   pageWords,
   pixelChangeBoxes,
   renderPageCanvas,
   type PdfHandle,
 } from "./pdfText";
+import { runMuPDFClips } from "./mupdfSvgRunner";
+import type { MuPDFClipJob, MuPDFClipPage } from "./mupdfClip";
 import type { CompileResult } from "@/types/compile";
 import type { PagePair as WordDiffPair } from "./wordDiff.worker";
 import type { PDFDocumentProxy } from "@/preview/pdfjs";
@@ -522,12 +525,53 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       }
 
       const crops: Record<string, string> = {};
+
+      // 矢量裁剪优先：MuPDF 按区域直接导 SVG（卡片仍是同一个 <img>，无需改渲染）。
+      // WASM 加载/Worker/单张 SVG 超限任何一步失败都只回退到下面的 PNG，不能影响审阅。
+      if (jobs.size > 0) try {
+        const sizeCache = new Map<string, { w: number; h: number }>();
+        const svgPages = async (side: DiffSide, doc: PDFDocumentProxy): Promise<MuPDFClipPage[]> => {
+          const out: MuPDFClipPage[] = [];
+          for (const job of jobs.values()) {
+            if (job.side !== side) continue;
+            const cacheKey = `${side}:${job.page}`;
+            let size = sizeCache.get(cacheKey);
+            if (!size) {
+              size = await pageSize(doc, job.page);
+              sizeCache.set(cacheKey, size);
+            }
+            const items = job.items
+              .filter((item): item is { key: string; rect: PdfRect } => item.rect !== null)
+              .map((item) => ({ key: item.key, rect: item.rect }));
+            if (items.length) out.push({ page: job.page, pageW: size.w, pageH: size.h, items });
+          }
+          return out;
+        };
+        const [svgBeforePages, svgAfterPages] = await Promise.all([
+          svgPages("before", docBefore),
+          svgPages("after", docAfter),
+        ]);
+        const [beforeBytes, afterBytes] = await Promise.all([
+          svgBeforePages.length ? loadPdfBytes(pdfBefore) : Promise.resolve(null),
+          svgAfterPages.length ? loadPdfBytes(pdfAfter) : Promise.resolve(null),
+        ]);
+        const clipJobs: MuPDFClipJob[] = [];
+        if (beforeBytes) clipJobs.push({ id: 1, pdfBytes: beforeBytes, pages: svgBeforePages });
+        if (afterBytes) clipJobs.push({ id: 2, pdfBytes: afterBytes, pages: svgAfterPages });
+        Object.assign(crops, await runMuPDFClips(clipJobs));
+      } catch (e) {
+        console.warn("[diff] MuPDF 矢量裁剪失败，改用 PNG：", e);
+      }
+
+      // PNG 兜底/兼容：只补 MuPDF 没给的键，同一页仍只渲染一次整页图
       for (const job of jobs.values()) {
+        const missing = job.items.filter((item) => item.rect && !crops[item.key]);
+        if (!missing.length) continue;
         const doc = job.side === "before" ? docBefore : docAfter;
         try {
           const size = await pageSize(doc, job.page);
           const canvas = await renderPageCanvas(doc, job.page);
-          for (const item of job.items) {
+          for (const item of missing) {
             if (!item.rect) continue;
             crops[item.key] = cropDataUrl(canvas, item.rect, size.w, size.h);
           }
