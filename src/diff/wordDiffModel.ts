@@ -340,6 +340,25 @@ function anchorBox(anchor: PdfAnchor): Box {
 }
 
 /**
+ * Synctex 锚点 + 词级改动块 → 真正要裁剪 / 定位的矩形。
+ *
+ * `locateSide` 已把整处改动的所有行合并成一个锚点外接框；即使只命中一行源码，
+ * 那一行也可能在 PDF 里折成多视觉行。词级比对给出的近邻块常常只是其中一个词
+ * （真机里整段新增只剩一个 `3`），单独用它会让卡片跑到右侧、裁图只剩一个字。
+ * 这里始终取锚点框与词盒的并集：定位回到改动行的起点，裁图带上下文。
+ * `typeset` 仍按是否命中词盒记，语义不受影响。
+ */
+export function anchorRegionBox(anchor: PdfAnchor, near: Box | null): Box {
+  const base = anchorBox(anchor);
+  if (!near) return base;
+  const left = Math.min(base.x, near.x);
+  const top = Math.min(base.y, near.y);
+  const right = Math.max(base.x + base.w, near.x + near.w);
+  const bottom = Math.max(base.y + base.h, near.y + near.h);
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/**
  * 会话的 anchors + 各页改动块 → 每个 hunk 一条 region。
  * 有锚点却没有近邻改动块 ⇒ `typeset=false`：改动没改变排版（注释/等价替换），
  * 区域退回锚点行盒（高亮仍指在源码对应的那一行），但卡片不展示裁剪图。
@@ -359,17 +378,19 @@ export function buildRegions(
     const aAfter = anchors[anchorKey(hunk.id, "after")] ?? null;
     if (!aBefore && !aAfter) continue;
 
-    const bBox = aBefore ? pickNearBox(beforeGroups.get(aBefore.page) ?? [], "before", aBefore) : null;
-    const aBox = aAfter ? pickNearBox(afterGroups.get(aAfter.page) ?? [], "after", aAfter) : null;
+    const bNear = aBefore ? pickNearBox(beforeGroups.get(aBefore.page) ?? [], "before", aBefore) : null;
+    const aNear = aAfter ? pickNearBox(afterGroups.get(aAfter.page) ?? [], "after", aAfter) : null;
+    const bBox = aBefore ? anchorRegionBox(aBefore, bNear) : null;
+    const aBox = aAfter ? anchorRegionBox(aAfter, aNear) : null;
     const line = hunk.newRange[1] > 0 ? hunk.newRange[0] : hunk.oldRange[0];
 
     out.push({
       id: hunk.id,
       hunkId: hunk.id,
       kind: hunk.kind,
-      before: aBefore ? toRect(aBefore.page, bBox ?? anchorBox(aBefore)) : null,
-      after: aAfter ? toRect(aAfter.page, aBox ?? anchorBox(aAfter)) : null,
-      typeset: Boolean(bBox || aBox),
+      before: aBefore && bBox ? toRect(aBefore.page, bBox) : null,
+      after: aAfter && aBox ? toRect(aAfter.page, aBox) : null,
+      typeset: Boolean(bNear || aNear),
       sourceHint: { file: hunk.file, line },
     });
   }

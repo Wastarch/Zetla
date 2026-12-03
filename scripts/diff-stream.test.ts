@@ -6,6 +6,7 @@ import {
   bandPageText,
   sessionMatchesPreview,
   inlinePlacement,
+  placementFromRect,
   inlineDiffItems,
   groupInlineDiffs,
   isPreambleHunk,
@@ -241,6 +242,13 @@ console.log("=== PDF 原位内嵌 ===");
   check(groups[0]!.y === 100 && groups[0]!.width >= 220, "合并组从最上方改动开始、取最大宽度");
   check(groupInlineDiffs(items).length === 2, "跨页改动不合并");
   check(groupInlineDiffs([]).length === 0, "空输入安全");
+
+  const edge = placementFromRect({ page: 1, x: 520, y: 100, width: 80, height: 12 }, 595);
+  check(edge.x + edge.width <= 595, "靠右锚点的卡片不越出纸面右边界");
+  check(placementFromRect({ page: 1, x: -30, y: 100, width: 80, height: 12 }, 595).x === 0,
+    "越界左锚点夹到页首");
+  check(placementFromRect({ page: 1, x: 100, y: 100, width: 10, height: 2 }, 595).height >= 12,
+    "极薄锚点给最小可见高度");
 }
 
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} ${total - failures}/${total}`);

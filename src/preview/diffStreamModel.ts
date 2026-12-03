@@ -187,13 +187,17 @@ export function placementFromRect(
   rect: { page: number; x: number; y: number; width: number; height: number },
   pageW: number,
 ): InlinePlacement {
-  const margin = Math.min(rect.x, Math.max(24, pageW * 0.1));
+  const margin = Math.max(24, pageW * 0.1);
+  // 锚点偶尔会落在页外（跨页合并 / 坐标系差异）：先夹进纸面，再决定铺多宽。
+  // 真机出现过卡片从段落右侧一直伸到面板外，就是只取了 rect.x 没夹右边界。
+  const x = Math.max(0, Math.min(rect.x, Math.max(0, pageW - 24)));
+  const desired = Math.max(rect.width, pageW - margin * 2);
   return {
     page: rect.page,
-    x: rect.x,
+    x,
     y: rect.y,
-    // 宽度至少铺到右页边距，条带才像 Papilot 那样是一整行，而不是只框住一个词
-    width: Math.max(rect.width, pageW - margin * 2),
+    // 宽度至少铺到右页边距，但不能越过纸面右边界
+    width: Math.max(12, Math.min(desired, pageW - x)),
     height: Math.max(rect.height, 12),
   };
 }

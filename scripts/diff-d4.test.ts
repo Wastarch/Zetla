@@ -5,6 +5,7 @@ import {
   buildRegions,
   cleanWords,
   cropBounds,
+  anchorRegionBox,
   cropJobsForRegions,
   cropKey,
   diffPageWords,
@@ -213,6 +214,32 @@ check(pickNearBox(nearGroups, "before", anchorAt(400)) === null, "该侧没有�
 check(pickNearBox(nearGroups, "after", anchorAt(260)) === null, "超出容差不猜（260 距两块都远）");
 check(pickNearBox([], "after", anchorAt(100)) === null, "该页没有改动块 → null");
 check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after"), "boxOf 按侧取值");
+
+{
+  // 整段新增：Synctex 锚点跨 6 行，词盒只框到中间一个词。
+  // 真机截图里卡片跑到右边缘、绿带只剩一个 `3` 就是这里退化了。
+  const anchor: PdfAnchor = { page: 1, x: 72, y: 300, w: 420, h: 72 };
+  const word = { x: 370, y: 330, w: 9, h: 11 };
+  const box = anchorRegionBox(anchor, word);
+  check(box.x === 72 && box.y === 300, "多行锚点：卡片左/上缘回到整段起点");
+  check(near(box.w, 420) && near(box.h, 72), "多行锚点：裁图覆盖整段而不是单个词");
+  check(anchorRegionBox(anchor, null).x === 72, "多行无词盒时退回锚点框");
+  // 一个很长的源码行在 PDF 里折成多行时，Synctex 只给单行锚点；仍要保留整行上下文
+  const single = anchorRegionBox({ page: 1, x: 72, y: 300, w: 420, h: 11 }, word);
+  check(single.x === 72 && near(single.w, 420), "单行锚点也不被单个词盒带偏");
+}
+
+{
+  // 整段锚点 + 近邻词盒：buildRegions 也必须使用整段框
+  const h = hunk({ id: "main.tex:22-24", oldRange: [22, 3], newRange: [22, 3] });
+  const anchors = { "main.tex:22-24:after": { page: 1, x: 72, y: 300, w: 420, h: 72 } };
+  const groups: ChangeGroup[] = [
+    { kind: "added", before: null, after: { x: 370, y: 330, w: 9, h: 11 } },
+  ];
+  const regions = buildRegions([h], anchors, new Map(), new Map([[1, groups]]));
+  check(regionRect(regions[0], "after")!.x === 72, "区域定位不再被单个词盒带偏");
+  check(near(regionRect(regions[0], "after")!.height, 72), "区域高度保留整段改动");
+}
 
 // ── 区域组装 ─────────────────────────────────────────────────
 {
