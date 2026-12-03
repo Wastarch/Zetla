@@ -5,6 +5,7 @@ import {
   buildRegions,
   cleanWords,
   cropBounds,
+  cropJobsForRegions,
   cropKey,
   diffPageWords,
   diffRuns,
@@ -18,7 +19,7 @@ import {
   type WordBox,
 } from "../src/diff/wordDiffModel.ts";
 import { hunkIndex, neighborHunkId } from "../src/diff/hunkModel.ts";
-import { anchorMark, cardPlacement, rectMark } from "../src/diff/pdfStageModel.ts";
+import { anchorMark, cardPlacement, mergeSyncHits, rectMark, syncLines } from "../src/diff/pdfStageModel.ts";
 import type { PdfAnchor, SourceHunk } from "../src/types/diff.ts";
 
 let failures = 0;
@@ -236,7 +237,7 @@ check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after")
   check(regions[0].typeset === false, "没有近邻块 → typeset=false");
   check(!!regions[0].after && near(regions[0].after!.y, 100), "区域退回锚点行盒（高亮仍指在那一行）");
   check(regions[0].before === null, "该侧没有锚点 → 没有矩形");
-  check(!hasCrop(regions[0], "after"), "typeset=false 不出裁剪图");
+  check(hasCrop(regions[0], "after"), "typeset=false 仍有锚点行盒可裁剪（显示排版本身）");
 }
 
 {
@@ -251,6 +252,55 @@ check(boxOf(nearGroups[1], "before") === null && !!boxOf(nearGroups[1], "after")
 {
   const h = hunk({ id: "main.tex:9-9" });
   check(buildRegions([h], {}, new Map(), new Map()).length === 0, "没有任何锚点 → 不产出 region");
+}
+
+console.log("=== 整段 Synctex 锚点 ===");
+{
+  const h = hunk({
+    id: "main.tex:20-26",
+    oldRange: [20, 1],
+    newRange: [22, 5],
+    lines: [
+      { kind: "context", oldNo: 20, newNo: 20, oldText: "前文", newText: "前文" },
+      { kind: "added", oldNo: null, newNo: 22, oldText: null, newText: "第一行" },
+      { kind: "added", oldNo: null, newNo: 23, oldText: null, newText: "第二行" },
+      { kind: "added", oldNo: null, newNo: 24, oldText: null, newText: "第三行" },
+    ],
+  });
+  check(syncLines(h, "after").join(",") === "22,23,24", "整段新增逐行查，不取上下文");
+  check(syncLines(h, "before").length === 1 && syncLines(h, "before")[0] === 20, "没有删除行时退回插入点");
+
+  const merged = mergeSyncHits([
+    { page: 1, x: 60, y: 100, width: 200, height: 12 },
+    { page: 1, x: 60, y: 114, width: 180, height: 12 },
+    null,
+    { page: 2, x: 60, y: 20, width: 100, height: 12 },
+  ]);
+  check(!!merged && merged.page === 1, "跨页时选命中最多的一页");
+  check(!!merged && near(merged.x, 60) && near(merged.y, 100), "外接框从最左最上开始");
+  check(!!merged && near(merged.w, 200) && near(merged.h, 26), "外接框覆盖整段而不是首行");
+  check(mergeSyncHits([null]) === null, "全 miss 不产出锚点");
+}
+
+console.log("=== 裁图任务（不再依赖 typeset 判定） ===");
+{
+  const h1 = hunk({ id: "main.tex:2-2", newRange: [2, 1] });
+  const h2 = hunk({ id: "main.tex:0-3", oldRange: [0, 0], newRange: [3, 2], kind: "added" });
+  const anchors = {
+    "main.tex:2-2:before": anchorAt(100),
+    "main.tex:2-2:after": anchorAt(100),
+    "main.tex:0-3:after": anchorAt(400),
+  };
+  const regions = buildRegions([h1, h2], anchors, new Map(), new Map());
+  check(regions[0]!.typeset === false, "两条区域都没命中词盒");
+  const jobs = cropJobsForRegions(regions);
+  check(jobs.length === 2, "按 side:page 归组：before:1 与 after:1");
+  check(jobs.some((j) => j.side === "before" && j.items.some((i) => i.key === cropKey(h1.id, "before"))),
+    "typeset=false 的两侧也会出裁图任务");
+  check(jobs.every((j) => j.items.every((i) => i.rect !== null)), "裁图任务矩形都非空");
+  check(!jobs.some((j) => j.items.some((i) => i.key === cropKey(h2.id, "before"))),
+    "纯新增不虚构修改前裁图");
+  check(cropJobsForRegions([]).length === 0, "没有 region → 没有裁图任务");
 }
 
 {

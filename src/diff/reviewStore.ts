@@ -21,8 +21,8 @@ import { gitErrorText } from "@/modules/git/gitClient";
 import { publishGitMutation } from "@/modules/git/gitMutations";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
-import { anchorKey, isTexSource, matFile, syncLine } from "./pdfStageModel";
-import { buildRegions, cropKey, regionRect, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
+import { anchorKey, isTexSource, matFile, mergeSyncHits, syncLines } from "./pdfStageModel";
+import { buildRegions, cropJobsForRegions, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
 import { runWordDiff } from "./wordDiffRunner";
 import {
   alignPages,
@@ -56,7 +56,6 @@ import type {
   DiffSide,
   DiffSource,
   PdfAnchor,
-  PdfRect,
   PdfRegion,
   ReviewAction,
   ReviewSession,
@@ -65,6 +64,9 @@ import type {
 
 /** 单侧一次最多查多少个 hunk 的候选页（纯插入/大改动文件防止 IPC 风暴；D4 已走批量命令） */
 const LOCATE_LIMIT = 60;
+
+/** 单侧一次 Synctex 批量查询的行数上限（整段改动按行查，防止长文把 batch 撑爆） */
+const SYNC_LINE_BUDGET = 400;
 
 /** 词级比对最多处理多少页（一处审阅的改动通常落在几页内；超出的页不做裁剪） */
 const PRECISE_PAGE_LIMIT = 24;
@@ -383,13 +385,17 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     const file = matFile(dir, session.path);
     if (!file) return;
 
-    // 只查还没锚定、且该侧有有效行号的 hunk；一次 IPC 发完（后端索引只载入一次）
-    const queue: { hunk: SourceHunk; line: number }[] = [];
+    // 只查还没锚定的 hunk，且把整处改动的每一行都查一遍：裁图要覆盖整段正文，
+    // 不能只框住首行。一次 IPC 发完（后端索引只载入一次），总行数设上限防长文卡死。
+    const queue: { hunk: SourceHunk; lines: number[] }[] = [];
+    let budget = SYNC_LINE_BUDGET;
     for (const hunk of session.hunks.slice(0, LOCATE_LIMIT)) {
       if (session.anchors[anchorKey(hunk.id, side)]) continue;
-      const line = syncLine(hunk, side);
-      if (line === null) continue;
-      queue.push({ hunk, line });
+      const lines = syncLines(hunk, side).slice(0, budget);
+      if (lines.length === 0) continue;
+      budget -= lines.length;
+      queue.push({ hunk, lines });
+      if (budget <= 0) break;
     }
     if (queue.length === 0) {
       void get().ensurePrecise(id);
@@ -400,18 +406,13 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     try {
       const hits = await synctexApi.batchView(
         pdf,
-        queue.map((q) => ({ file, line: q.line })),
+        queue.flatMap((q) => q.lines.map((line) => ({ file, line }))),
       );
-      for (let i = 0; i < queue.length; i++) {
-        const hit = hits[i];
-        if (!hit) continue;
-        found[anchorKey(queue[i].hunk.id, side)] = {
-          page: hit.page,
-          x: hit.x,
-          y: hit.y,
-          w: hit.width,
-          h: hit.height,
-        };
+      let cursor = 0;
+      for (const q of queue) {
+        const merged = mergeSyncHits(hits.slice(cursor, cursor + q.lines.length));
+        cursor += q.lines.length;
+        if (merged) found[anchorKey(q.hunk.id, side)] = merged;
       }
     } catch {
       // 没有 .synctex.gz（自定义流程关掉了 synctex）或 IPC 失败：整侧放弃，
@@ -509,30 +510,19 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       // D5 像素兜底：纯公式/插图页几乎没有文字项，词级比对找不到变化 —— 用位图再试一次
       regions = await applyPixelFallback(docBefore, docAfter, regions, session, align);
 
-      // 裁剪：同一页只渲染一次整页图，切完就释放位图 —— 24 页 × 2 侧的整页 canvas
-      // 同时驻留会吃掉几百 MB（A4@2x ≈ 8 MB/页），逐页渲染逐页释放最稳
-      const jobs = new Map<string, { side: DiffSide; page: number; items: { key: string; rect: PdfRect | null }[] }>();
-      for (const region of regions) {
-        if (!region.typeset) continue;
-        for (const side of ["before", "after"] as const) {
-          const rect = regionRect(region, side);
-          if (!rect) continue;
-          const pageKey = `${side}:${rect.page}`;
-          const job = jobs.get(pageKey) ?? { side, page: rect.page, items: [] };
-          job.items.push({ key: cropKey(region.hunkId, side), rect });
-          jobs.set(pageKey, job);
-        }
-      }
+      // 裁剪：有 Synctex 锚点的两侧都出图（typeset=false 时退回锚点行盒），
+      // 不再让「词级比对没找到变化」把卡片打回源码行。按 side:page 归组，同页只处理一次。
+      const jobs = cropJobsForRegions(regions);
 
       const crops: Record<string, string> = {};
 
       // 矢量裁剪优先：MuPDF 按区域直接导 SVG（卡片仍是同一个 <img>，无需改渲染）。
       // WASM 加载/Worker/单张 SVG 超限任何一步失败都只回退到下面的 PNG，不能影响审阅。
-      if (jobs.size > 0) try {
+      if (jobs.length > 0) try {
         const sizeCache = new Map<string, { w: number; h: number }>();
         const svgPages = async (side: DiffSide, doc: PDFDocumentProxy): Promise<MuPDFClipPage[]> => {
           const out: MuPDFClipPage[] = [];
-          for (const job of jobs.values()) {
+          for (const job of jobs) {
             if (job.side !== side) continue;
             const cacheKey = `${side}:${job.page}`;
             let size = sizeCache.get(cacheKey);
@@ -540,10 +530,9 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
               size = await pageSize(doc, job.page);
               sizeCache.set(cacheKey, size);
             }
-            const items = job.items
-              .filter((item): item is { key: string; rect: PdfRect } => item.rect !== null)
-              .map((item) => ({ key: item.key, rect: item.rect }));
-            if (items.length) out.push({ page: job.page, pageW: size.w, pageH: size.h, items });
+            if (job.items.length) {
+              out.push({ page: job.page, pageW: size.w, pageH: size.h, items: job.items });
+            }
           }
           return out;
         };
@@ -564,8 +553,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       }
 
       // PNG 兜底/兼容：只补 MuPDF 没给的键，同一页仍只渲染一次整页图
-      for (const job of jobs.values()) {
-        const missing = job.items.filter((item) => item.rect && !crops[item.key]);
+      for (const job of jobs) {
+        const missing = job.items.filter((item) => !crops[item.key]);
         if (!missing.length) continue;
         const doc = job.side === "before" ? docBefore : docAfter;
         try {
@@ -579,7 +568,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
           canvas.width = 0;
           canvas.height = 0;
         } catch {
-          // 该页渲染失败：这些卡片退回源码占位，不影响其余页
+          // 该页渲染失败：这些卡片显示排版占位，不影响其余页
         }
       }
 

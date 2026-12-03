@@ -199,5 +199,24 @@ console.log("=== 导言区过滤 ===");
     "全是导言区改动 → 空流");
 }
 
+console.log("=== 正文只渲染排版图 ===");
+{
+  const h = hunk("body", [
+    line("removed", 22, null, "旧正文", null),
+    line("added", null, 22, null, "新正文"),
+  ]);
+  const s = session([h]);
+  const without = buildDiffStream(s)[0]!;
+  check(without.before.render === "pending" && without.after.render === "pending",
+    "无裁图时两侧都进占位，不回退源码行");
+  check(without.before.lines.length > 0 && without.after.lines.length > 0,
+    "源码行仍留在模型里（供词级差分与空侧判断），但不经 render 字段进入卡片");
+
+  s.crops[`${h.id}:after`] = "data:image/svg+xml;charset=utf-8,<svg/>";
+  const withCrop = buildDiffStream(s)[0]!;
+  check(withCrop.after.render === "crop" && withCrop.before.render === "pending",
+    "哪侧有排版图哪侧进裁图分支，另一侧仍是占位");
+}
+
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} ${total - failures}/${total}`);
 if (failures > 0) process.exit(1);

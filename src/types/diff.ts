@@ -65,9 +65,9 @@ export interface PdfRegion {
   before: PdfRect | null;
   after: PdfRect | null;
   /**
-   * 词级比对是否在这一处找到了可归因的文字变化。
-   * false = 改动没改变排版（注释、等价替换、只改了宏定义），
-   * 卡片据此提示而不是展示一张「看起来一样」的裁剪图。
+   * 词级/像素比对是否在这一处找到了可归因的文字变化。
+   * false 时区域退回 Synctex 锚点行盒；仍然会裁出两侧排版图，
+   * 只是没有精确词盒可用于额外高亮。
    */
   typeset: boolean;
   sourceHint: { file: string; line: number } | null;

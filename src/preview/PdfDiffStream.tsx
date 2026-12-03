@@ -212,7 +212,7 @@ export default function PdfDiffStream({
       ) : null}
       {session.preciseError ? (
         <div className="pv-diff-status warn" title={session.preciseError}>
-          排版比对未完成：{session.preciseError}（下方仍显示源码对照）
+          排版比对未完成：{session.preciseError}（下方卡片显示排版占位）
         </div>
       ) : null}
 
@@ -238,6 +238,9 @@ export default function PdfDiffStream({
                 actions={actions}
                 acting={acting}
                 comment={hunkComments[commentKey(session.id, block.hunk.id)] ?? ""}
+                awaitingTypeset={
+                  refining || dirty > 0 || !session.compiled.before || !session.compiled.after
+                }
                 onSelect={() => selectHunk(block.hunk.id)}
                 onJumpSource={() => onJumpSource(block)}
                 onAction={(action) => onHunkAction(action, block.hunk.id)}

@@ -404,8 +404,39 @@ export function cropBounds(
   return { x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
 }
 
-/** 该 hunk 两侧是否有可裁剪的精确区域（卡片据此决定展示裁剪图还是源码占位） */
+/** 该 hunk 在该侧是否有可裁剪的排版区域 */
 export function hasCrop(region: PdfRegion | null | undefined, side: DiffSide): boolean {
-  if (!region || !region.typeset) return false;
+  if (!region) return false;
   return regionRect(region, side) !== null;
+}
+
+export interface CropItem {
+  key: string;
+  rect: PdfRect;
+}
+
+export interface CropPageJob {
+  side: DiffSide;
+  page: number;
+  items: CropItem[];
+}
+
+/**
+ * 有 Synctex 锚点就应该裁出那一处的排版图，不必等词级/像素比对确认「发生了变化」。
+ * `typeset=false` 只说明没找到可归因的词盒，区域退回锚点行盒；Papilot 式审阅要显示的
+ * 正是这段排版本身，所以两种区域都出图。按 side:page 归组，同页只渲染一次。
+ */
+export function cropJobsForRegions(regions: readonly PdfRegion[]): CropPageJob[] {
+  const jobs = new Map<string, CropPageJob>();
+  for (const region of regions) {
+    for (const side of ["before", "after"] as const) {
+      const rect = regionRect(region, side);
+      if (!rect) continue;
+      const key = `${side}:${rect.page}`;
+      const job = jobs.get(key) ?? { side, page: rect.page, items: [] };
+      job.items.push({ key: cropKey(region.hunkId, side), rect });
+      jobs.set(key, job);
+    }
+  }
+  return [...jobs.values()];
 }

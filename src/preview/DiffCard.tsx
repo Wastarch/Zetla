@@ -6,7 +6,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { Icon } from "@/ui/Icon";
 import type { HunkAction, HunkActionState } from "@/diff/actionModel";
-import { plainDiffWords } from "./latexPlain";
 import type { DiffStreamBand, DiffStreamBlock } from "./diffStreamModel";
 
 export interface DiffCardProps {
@@ -17,6 +16,8 @@ export interface DiffCardProps {
   acting: boolean;
   /** 该 hunk 的批注（按 session+hunk 存于 reviewStore） */
   comment: string;
+  /** 两侧 PDF 还没编译完 / 正在精算：裁图占位文案用「对照中」 */
+  awaitingTypeset: boolean;
   onSelect: () => void;
   onJumpSource: () => void;
   onAction: (action: HunkAction) => void;
@@ -32,6 +33,7 @@ export default function DiffCard({
   actions,
   acting,
   comment,
+  awaitingTypeset,
   onSelect,
   onJumpSource,
   onAction,
@@ -98,8 +100,8 @@ export default function DiffCard({
 
       {!folded ? (
         <div className="dc-body">
-          {pureAdd ? null : <BandView band={before} />}
-          {pureDelete ? null : <BandView band={after} />}
+          {pureAdd ? null : <BandView band={before} awaiting={awaitingTypeset} />}
+          {pureDelete ? null : <BandView band={after} awaiting={awaitingTypeset} />}
           {comment && !editing ? (
             <button
               type="button"
@@ -178,41 +180,28 @@ export default function DiffCard({
   );
 }
 
-/** 一条 band：深红/深绿底 + 2px 左侧边；原始 LaTeX 已转纯文本 */
-function BandView({ band }: { band: DiffStreamBand }) {
+/**
+ * 一条 band：深红/深绿底 + 2px 左侧边，正文只显示 LaTeX 编译后的排版裁剪图。
+ * 不再把源码行塞进卡片——这是 Papilot 式阅读器与 IDE diff 的分界线。
+ */
+function BandView({ band, awaiting }: { band: DiffStreamBand; awaiting: boolean }) {
   const mark = band.side === "before" ? "−" : "+";
+  const label = band.side === "before" ? "修改前" : "修改后";
   return (
     <div className={`dc-band ${band.side}`}>
       <span className="dc-band-mark" aria-hidden="true">{mark}</span>
       <div className="dc-band-body">
-        {band.crop ? (
-          <img
-            className="dc-crop"
-            src={band.crop}
-            alt={`${band.side === "before" ? "修改前" : "修改后"}排版裁剪`}
-          />
-        ) : null}
-        {!band.crop && band.lines.length > 0 ? (
-          <div className="dc-lines">
-            {band.lines.map((line, i) => (
-              <div className="dc-line" key={i}>
-                {line.no != null ? <span className="dc-line-no">{line.no}</span> : null}
-                <span className="dc-line-text">
-                  {plainDiffWords(line.words).map((w, j) => (
-                    <span key={j} className={w.changed ? "hl" : undefined}>
-                      {w.text}
-                    </span>
-                  ))}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {!band.hasLines && !band.crop ? (
-          <span className="dc-empty">
-            {band.side === "before" ? "修改前没有对应行" : "修改后没有对应行"}
+        {band.render === "crop" && band.crop ? (
+          <img className="dc-crop" src={band.crop} alt={`${label}排版裁剪`} />
+        ) : (
+          <span className="dc-pending">
+            {awaiting
+              ? "排版对照中…"
+              : !band.hasLines
+                ? `${label}没有对应的排版位置`
+                : `${label}的排版图暂不可用`}
           </span>
-        ) : null}
+        )}
       </div>
     </div>
   );

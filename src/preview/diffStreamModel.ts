@@ -1,6 +1,6 @@
 // Preview 内嵌差异流 · 纯数据组装（零运行时 store/IPC/DOM，Node strip-types 可直测）。
-// 把 ReviewSession 的 hunk 行、两侧裁剪图与页码组装成「修改前（红）/ 修改后（绿）」
-// 两条 band；词级高亮用 diffRuns 在两侧源码行的词序列上算，落在真正改动的词上。
+// 把 ReviewSession 的两侧裁剪图与页码组装成「修改前（红）/ 修改后（绿）」两条 band。
+// 卡片正文只认排版裁图；源码行只用于判断纯新增/纯删除和保留词级差分能力，不进阅读器。
 // 与 DiffTab 共用同一个会话（selectedHunkId 天然同步），这里不重复拉 hunk / 编译。
 // 设计参考 docs/dev/预览面板Diff样式原型.html；内容表面例外见 UI_INVENTORY I-11。
 import { diffRuns, cropKey } from "../diff/wordDiffModel.ts";
@@ -22,8 +22,10 @@ export interface DiffStreamLine {
 export interface DiffStreamBand {
   side: DiffSide;
   lines: DiffStreamLine[];
-  /** 该侧排版裁剪图（dataURL）；null = 退回源码行 */
+  /** 该侧排版裁剪图（dataURL）；null = 只显示占位，绝不回退源码行 */
   crop: string | null;
+  /** 卡片正文的呈现方式：排版裁图 or 等待/不可用占位 */
+  render: "crop" | "pending";
   /** 该侧 PDF 定位页码（1-based）；null = 未定位 */
   page: number | null;
   /** 该侧有真实行（纯新增的 before / 纯删除的 after 为 false） */
@@ -116,10 +118,12 @@ function bandFor(
 ): DiffStreamBand {
   const region = session.regions.find((r) => r.hunkId === hunk.id);
   const rect = side === "before" ? region?.before : region?.after;
+  const crop = session.crops[cropKey(hunk.id, side)] ?? null;
   return {
     side,
     lines,
-    crop: session.crops[cropKey(hunk.id, side)] ?? null,
+    crop,
+    render: crop ? "crop" : "pending",
     page: rect?.page ?? null,
     hasLines: lines.length > 0,
   };

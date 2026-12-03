@@ -22,6 +22,61 @@ export function syncLine(hunk: SourceHunk, side: DiffSide): number | null {
   return start > 0 ? start : null;
 }
 
+/**
+ * 该侧整处改动的全部源码行（去重、限量）。只查首行会让一段新增文字只裁到第一行，
+ * 与 Papilot 那种「整段排版对照」不一致；这里一次批量查完再合并成一个矩形。
+ * 混合行（context）不查，避免把没改动的上下文也框进去。
+ */
+export function syncLines(hunk: SourceHunk, side: DiffSide, max = 12): number[] {
+  const want: DiffLine["kind"] = side === "before" ? "removed" : "added";
+  const out: number[] = [];
+  for (const line of hunk.lines) {
+    if (line.kind !== want) continue;
+    const no = side === "before" ? line.oldNo : line.newNo;
+    if (no !== null && no > 0 && !out.includes(no)) out.push(no);
+    if (out.length >= max) break;
+  }
+  if (out.length === 0) {
+    const fallback = syncLine(hunk, side);
+    if (fallback !== null) out.push(fallback);
+  }
+  return out;
+}
+
+/** Synctex 命中的几何部分（与 IPC 返回结构兼容，便于纯逻辑测试） */
+export type SyncHitGeometry = {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * 多行命中合并成一个锚点：取命中最多的一页（跨页时不硬拼成跨页矩形），
+ * 再取同页所有行盒的外接矩形。null 表示该侧没有可用命中。
+ */
+export function mergeSyncHits(hits: readonly (SyncHitGeometry | null)[]): PdfAnchor | null {
+  const valid = hits.filter((h): h is SyncHitGeometry => !!h && h.page > 0);
+  if (valid.length === 0) return null;
+  const counts = new Map<number, number>();
+  for (const h of valid) counts.set(h.page, (counts.get(h.page) ?? 0) + 1);
+  let page = valid[0]!.page;
+  let best = 0;
+  for (const [p, n] of counts) {
+    if (n > best) {
+      best = n;
+      page = p;
+    }
+  }
+  const onPage = valid.filter((h) => h.page === page);
+  const x = Math.min(...onPage.map((h) => h.x));
+  const y = Math.min(...onPage.map((h) => h.y));
+  const right = Math.max(...onPage.map((h) => h.x + h.width));
+  const bottom = Math.max(...onPage.map((h) => h.y + h.height));
+  return { page, x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
+}
+
 /** 该侧在这个 hunk 里是否有真实行（纯新增没有「修改前」行） */
 export function sideHasLines(hunk: SourceHunk, side: DiffSide): boolean {
   return (side === "before" ? hunk.oldRange[1] : hunk.newRange[1]) > 0;

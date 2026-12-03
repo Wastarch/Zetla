@@ -169,24 +169,8 @@
   user-select: none;
 }
 .dc-band-body { flex: 1 1 auto; min-width: 0; }
-/* 没有排版裁图时才显示源码行；限高避免一处改动把整页拉成长卷 */
-.dc-lines { max-height: 280px; overflow: auto; }
-.dc-line { display: flex; gap: 6px; }
-.dc-line-no {
-  flex: none;
-  font-size: 10px;
-  opacity: 0.45;
-  font-variant-numeric: tabular-nums;
-  user-select: none;
-}
-.dc-line-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.dc-band .hl { padding: 0 2px; border-radius: 2px; }
-.dc-band.before .hl {
-  background: var(--pvd-before-hl);
-  text-decoration: line-through;
-  text-decoration-color: rgba(255, 255, 255, 0.75);
-}
-.dc-band.after .hl { background: var(--pvd-after-hl); box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.2); }
+/* 裁图还没就绪时的占位；绝不把 .tex 源码行塞回阅读器 */
+.dc-pending { font-style: italic; opacity: 0.72; }
 .dc-crop {
   display: block;
   max-width: 100%;
