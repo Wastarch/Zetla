@@ -54,6 +54,7 @@ function session(hunks: SourceHunk[]): ReviewSession {
     hunks,
     regions: [],
     crops: {},
+    marks: {},
     pdfs: { before: null, after: null },
     pdfFiles: { before: null, after: null },
     compiled: { before: true, after: true },
@@ -249,6 +250,18 @@ console.log("=== PDF 原位内嵌 ===");
     "越界左锚点夹到页首");
   check(placementFromRect({ page: 1, x: 100, y: 100, width: 10, height: 2 }, 595).height >= 12,
     "极薄锚点给最小可见高度");
+}
+
+console.log("=== band 携带词级标记 ===");
+{
+  const h = hunk("body", [line("removed", 22, null, "旧", null), line("added", null, 22, null, "新")]);
+  const s = session([h]);
+  check(buildDiffStream(s)[0]!.before.marks.length === 0 && buildDiffStream(s)[0]!.after.marks.length === 0,
+    "无 marks 时 band 空数组兜底");
+  s.marks[`${h.id}:after`] = [{ left: 10, top: 25, width: 20, height: 50 }];
+  const stream = buildDiffStream(s);
+  check(stream[0]!.after.marks.length === 1 && stream[0]!.before.marks.length === 0,
+    "哪侧有标记哪侧带出，另一侧仍空");
 }
 
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} ${total - failures}/${total}`);

@@ -22,7 +22,7 @@ import { publishGitMutation } from "@/modules/git/gitMutations";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
 import { anchorKey, isTexSource, matFile, mergeSyncHits, syncLines } from "./pdfStageModel";
-import { buildRegions, cropJobsForRegions, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
+import { buildRegions, buildWordMarks, cropJobsForRegions, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
 import { runWordDiff } from "./wordDiffRunner";
 import {
   alignPages,
@@ -246,6 +246,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       // 精确区域与裁剪图都是 anchors 的派生结果：换端点就整批作废
       regions: sameEndpoint ? (previous?.regions ?? []) : [],
       crops: sameEndpoint ? (previous?.crops ?? {}) : {},
+      marks: sameEndpoint ? (previous?.marks ?? {}) : {},
       pdfs: sameEndpoint ? (previous?.pdfs ?? { before: null, after: null }) : { before: null, after: null },
       pdfFiles: sameEndpoint
         ? (previous?.pdfFiles ?? { before: null, after: null })
@@ -320,6 +321,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       anchors: {},
       regions: [],
       crops: {},
+      marks: {},
       preciseError: null,
       sideErrors: { before: null, after: null },
       emptySides: { before: false, after: false },
@@ -515,11 +517,12 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       const jobs = cropJobsForRegions(regions);
 
       const crops: Record<string, string> = {};
+      // 页尺寸缓存：MuPDF 裁剪与词级标记共用；声明在 try 外，标记不依赖矢量裁剪是否成功
+      const sizeCache = new Map<string, { w: number; h: number }>();
 
       // 矢量裁剪优先：MuPDF 按区域直接导 SVG（卡片仍是同一个 <img>，无需改渲染）。
       // WASM 加载/Worker/单张 SVG 超限任何一步失败都只回退到下面的 PNG，不能影响审阅。
       if (jobs.length > 0) try {
-        const sizeCache = new Map<string, { w: number; h: number }>();
         const svgPages = async (side: DiffSide, doc: PDFDocumentProxy): Promise<MuPDFClipPage[]> => {
           const out: MuPDFClipPage[] = [];
           for (const job of jobs) {
@@ -575,6 +578,15 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       // 期间会话可能已被重拉（hunk 变了）：指纹不符就丢弃这批结果
       const cur = get().sessions[id];
       if (!cur || preciseFingerprintOf(cur) !== fingerprint) return;
+      // Papilot 式词级标记：与 regions/crops 同批原子写入，生命周期严格一致。
+      // 词盒来自 runWordDiff 的原始结果（未 merge），百分比相对裁图矩形（pad=3，两条裁剪路径一致）。
+      const marks = buildWordMarks(
+        regions,
+        session.anchors,
+        beforeGroups,
+        afterGroups,
+        (side, page) => sizeCache.get(`${side}:${page}`) ?? null,
+      );
       set((s) => {
         const now = s.sessions[id];
         if (!now) return s;
@@ -585,6 +597,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
               ...now,
               regions,
               crops,
+              marks,
               preciseError: null,
               meta: { ...now.meta, stage: regions.length > 0 ? "precise" : now.meta.stage },
             },

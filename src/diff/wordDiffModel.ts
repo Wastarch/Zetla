@@ -4,7 +4,7 @@
 // 为什么按词比而不是按字符/行：PDF 里一行文本被拆成大量 item，字符级比对会产生几百个
 // 碎片矩形；词级 LCS 既能定位「改了哪几个字」，又能把这些词的盒子并成一块可裁剪的区域。
 // 设计真源 docs/dev/Git客户端集成/Diff展示页面设计.md §6 / §9（D4 切片）。
-import type { DiffSide, PdfAnchor, PdfRect, PdfRegion, SourceHunk } from "../types/diff";
+import type { DiffSide, PdfAnchor, PdfRect, PdfRegion, ReviewMark, SourceHunk } from "../types/diff";
 import { anchorKey } from "./pdfStageModel.ts";
 
 /** pdf.js 文本项换算出的词盒（pt，y 自页顶向下；scale = 1 基准） */
@@ -31,6 +31,12 @@ export interface ChangeGroup {
   kind: RegionKind;
   before: Box | null;
   after: Box | null;
+  /**
+   * 该侧**逐词**的原始矩形（未 merge；Papilot 式词级标记用）。
+   * 超大页的粗路径只有行盒，填空数组 —— 宁可无标记也不给假标记。
+   */
+  beforeWords: Box[];
+  afterWords: Box[];
 }
 
 /**
@@ -219,15 +225,17 @@ export function diffPageWords(before: readonly WordBox[], after: readonly WordBo
   );
   const groups: ChangeGroup[] = [];
   for (const run of runs) {
-    const beforeRects = mergeBoxes(boxesOfWords(a, run.deleted));
-    const afterRects = mergeBoxes(boxesOfWords(b, run.inserted));
+    const beforeWords = boxesOfWords(a, run.deleted);
+    const afterWords = boxesOfWords(b, run.inserted);
+    const beforeRects = mergeBoxes(beforeWords);
+    const afterRects = mergeBoxes(afterWords);
     const kind: RegionKind =
       run.deleted.length > 0 && run.inserted.length > 0
         ? "modified"
         : run.inserted.length > 0
           ? "added"
           : "removed";
-    groups.push(...pairRects(kind, beforeRects, afterRects));
+    groups.push(...pairRects(kind, beforeRects, afterRects, beforeWords, afterWords));
   }
   return groups;
 }
@@ -242,18 +250,42 @@ function boxesOfWords(words: readonly WordBox[], pick: readonly number[]): Box[]
   return out;
 }
 
-/** 两侧矩形按顺序配对（通常各只有一块；多块时宁可配错也不要丢框） */
-function pairRects(kind: RegionKind, before: readonly Box[], after: readonly Box[]): ChangeGroup[] {
+/**
+ * 两侧矩形按顺序配对（通常各只有一块；多块时宁可配错也不要丢框）。
+ * 词盒按「中心点落在哪个合并矩形内」分给对应下标的 group：mergeBoxes 只做并集，
+ * 每个词盒至少被一个矩形包含；多矩形重叠时重复归属可接受（消费端按锚点就近挑组）。
+ */
+function pairRects(
+  kind: RegionKind,
+  before: readonly Box[],
+  after: readonly Box[],
+  beforeWords: readonly Box[],
+  afterWords: readonly Box[],
+): ChangeGroup[] {
   const n = Math.max(before.length, after.length);
   const out: ChangeGroup[] = [];
   for (let i = 0; i < n; i++) {
+    const bRect = before.length > 0 ? (before[Math.min(i, before.length - 1)] ?? null) : null;
+    const aRect = after.length > 0 ? (after[Math.min(i, after.length - 1)] ?? null) : null;
     out.push({
       kind,
-      before: before.length > 0 ? (before[Math.min(i, before.length - 1)] ?? null) : null,
-      after: after.length > 0 ? (after[Math.min(i, after.length - 1)] ?? null) : null,
+      before: bRect,
+      after: aRect,
+      beforeWords: wordsInRect(beforeWords, bRect),
+      afterWords: wordsInRect(afterWords, aRect),
     });
   }
   return out;
+}
+
+/** 中心点落在矩形内的词盒；rect 为 null（纯新增/删除的另一侧）时返回空 */
+function wordsInRect(words: readonly Box[], rect: Box | null): Box[] {
+  if (!rect) return [];
+  return words.filter((w) => {
+    const cx = w.x + w.w / 2;
+    const cy = w.y + w.h / 2;
+    return cx >= rect.x && cx <= rect.x + rect.w && cy >= rect.y && cy <= rect.y + rect.h;
+  });
 }
 
 /** 行文本 + 行盒（按垂直重叠聚行） */
@@ -292,7 +324,7 @@ function coarsePageDiff(a: readonly WordBox[], b: readonly WordBox[]): ChangeGro
         : run.inserted.length > 0
           ? "added"
           : "removed";
-    groups.push(...pairRects(kind, before, after));
+    groups.push(...pairRects(kind, before, after, [], []));
   }
   return groups;
 }
@@ -329,6 +361,80 @@ export function pickNearBox(
   }
   const tol = Math.max(Math.max(anchor.h, 6) * factor, 18);
   return best && bestDist <= tol ? best : null;
+}
+
+/**
+ * 同 `pickNearBox` 的容差口径，但收集**全部**命中组：一段改动的多个 run
+ * 会被 mergeBoxes 拆成多块，词级标记需要每一块的词盒，而不是只挑最近一块。
+ * `buildWordMarks` 目前直接用容差内联过滤；此导出供测试与未来窗格高亮复用。
+ */
+export function pickNearWordGroups(
+  groups: readonly ChangeGroup[],
+  side: DiffSide,
+  anchor: PdfAnchor,
+  factor = 2.5,
+): ChangeGroup[] {
+  const mid = anchor.y + anchor.h / 2;
+  const tol = Math.max(Math.max(anchor.h, 6) * factor, 18);
+  return groups.filter((g) => {
+    const box = boxOf(g, side);
+    return !!box && Math.abs(box.y + box.h / 2 - mid) <= tol;
+  });
+}
+
+/**
+ * Papilot 式词级标记：把每个 hunk 在该侧被改词的矩形换算成相对裁图的百分比。
+ * 裁图矩形 = `cropBounds(regionRect, pageW, pageH, 3)` —— 与 MuPDF `clipGeometry`
+ * 和 PNG `cropDataUrl` 的 pad/坐标系完全一致，一套换算通吃两条路径。
+ *
+ * 归属：复用 `pickNearBox` 的容差口径收集锚点附近全部改动组的词盒；
+ * 词盒**中心在裁图矩形内才保留**（不 clamp 进来）——像素兜底可能把 region
+ * 换成像素包围盒，硬夹会把无关词染上假标记。`sizeOf` 拿不到页尺寸则整侧跳过。
+ */
+export function buildWordMarks(
+  regions: readonly PdfRegion[],
+  anchors: Record<string, PdfAnchor>,
+  beforeGroups: ReadonlyMap<number, ChangeGroup[]>,
+  afterGroups: ReadonlyMap<number, ChangeGroup[]>,
+  sizeOf: (side: DiffSide, page: number) => { w: number; h: number } | null,
+): Record<string, ReviewMark[]> {
+  const out: Record<string, ReviewMark[]> = {};
+  for (const region of regions) {
+    for (const side of ["before", "after"] as const) {
+      const rect = regionRect(region, side);
+      const anchor = anchors[anchorKey(region.hunkId, side)] ?? null;
+      // 归属查词用锚点所在页，换算百分比用 region 所在页；两者不一致说明
+      // region 已被像素兜底改写，词盒坐标系不可信，宁缺毋滥。
+      if (!rect || !anchor || anchor.page !== rect.page) continue;
+      const size = sizeOf(side, rect.page);
+      if (!size || !(size.w > 0) || !(size.h > 0)) continue;
+      const groups = (side === "before" ? beforeGroups : afterGroups).get(anchor.page) ?? [];
+      if (pickNearWordGroups(groups, side, anchor).length === 0) continue;
+
+      const crop = cropBounds(rect, size.w, size.h, 3);
+      const mid = anchor.y + anchor.h / 2;
+      const tol = Math.max(Math.max(anchor.h, 6) * 2.5, 18);
+      const marks: ReviewMark[] = [];
+      for (const group of groups) {
+        const groupBox = boxOf(group, side);
+        if (!groupBox || Math.abs(groupBox.y + groupBox.h / 2 - mid) > tol) continue;
+        const words = (side === "before" ? group.beforeWords : group.afterWords) ?? [];
+        for (const w of words) {
+          const cx = w.x + w.w / 2;
+          const cy = w.y + w.h / 2;
+          if (cx < crop.x || cx > crop.x + crop.w || cy < crop.y || cy > crop.y + crop.h) continue;
+          const left = Math.max(0, Math.min(100, ((w.x - crop.x) / crop.w) * 100));
+          const top = Math.max(0, Math.min(100, ((w.y - crop.y) / crop.h) * 100));
+          const right = Math.max(0, Math.min(100, ((w.x + w.w - crop.x) / crop.w) * 100));
+          const bottom = Math.max(0, Math.min(100, ((w.y + w.h - crop.y) / crop.h) * 100));
+          if (right - left <= 0 || bottom - top <= 0) continue;
+          marks.push({ left, top, width: right - left, height: bottom - top });
+        }
+      }
+      if (marks.length > 0) out[cropKey(region.hunkId, side)] = marks;
+    }
+  }
+  return out;
 }
 
 function toRect(page: number, box: Box): PdfRect {

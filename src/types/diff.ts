@@ -73,6 +73,14 @@ export interface PdfRegion {
   sourceHint: { file: string; line: number } | null;
 }
 
+/** 裁图上的词级标记：相对裁图矩形的百分比（0–100），与显示尺寸无关 */
+export interface ReviewMark {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export type DiffStage = "coarse" | "refining" | "precise";
 /** 仅 UI 标签：数据来自 Git 还是 AI 沙箱 */
 export type DiffSource = "git" | "ai";
@@ -121,6 +129,12 @@ export interface ReviewSession {
   regions: PdfRegion[];
   /** 对照卡裁剪图 dataURL（MuPDF 矢量 SVG 优先，失败回退 PNG）；key = `${regionId}:${side}` */
   crops: Record<string, string>;
+  /**
+   * Papilot 式词级标记（D4 词盒 → 相对裁图的百分比矩形）；key 与 crops 相同。
+   * before 侧 = 被删词（红带删除线），after 侧 = 新增词（绿带高亮）。
+   * 生命周期与 crops 严格一致：startSession 沿用/清空、refine 清空、precise 同批写入。
+   */
+  marks: Record<string, ReviewMark[]>;
   /** 合成 PDF 的本地资源 URL（blob:），pdf.js 直接消费（D3 起填充） */
   pdfs: { before: string | null; after: string | null };
   /** D2：两侧编译产物的绝对路径（pdf.js 读盘前用它做存在性判断） */

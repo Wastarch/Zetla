@@ -5,7 +5,7 @@
 // 设计参考 docs/dev/预览面板Diff样式原型.html；内容表面例外见 UI_INVENTORY I-11。
 import { diffRuns, cropKey } from "../diff/wordDiffModel.ts";
 import { cardLines, type CardLine } from "../diff/pdfStageModel.ts";
-import type { DiffEndpoint, DiffSide, ReviewSession, SourceHunk } from "../types/diff.ts";
+import type { DiffEndpoint, DiffSide, ReviewMark, ReviewSession, SourceHunk } from "../types/diff.ts";
 
 export interface DiffWord {
   text: string;
@@ -26,6 +26,8 @@ export interface DiffStreamBand {
   crop: string | null;
   /** 卡片正文的呈现方式：排版裁图 or 等待/不可用占位 */
   render: "crop" | "pending";
+  /** Papilot 式词级标记：相对裁图的百分比矩形（before=被删词，after=新增词） */
+  marks: ReviewMark[];
   /** 该侧 PDF 定位页码（1-based）；null = 未定位 */
   page: number | null;
   /** 该侧有真实行（纯新增的 before / 纯删除的 after 为 false） */
@@ -124,6 +126,7 @@ function bandFor(
     lines,
     crop,
     render: crop ? "crop" : "pending",
+    marks: session.marks[cropKey(hunk.id, side)] ?? [],
     page: rect?.page ?? null,
     hasLines: lines.length > 0,
   };

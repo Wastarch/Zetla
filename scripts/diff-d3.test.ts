@@ -58,6 +58,7 @@ function session(over: Partial<ReviewSession> = {}): ReviewSession {
     hunks: [hunk()],
     regions: [],
     crops: {},
+    marks: {},
     pdfs: { before: null, after: null },
     pdfFiles: { before: null, after: null },
     compiled: { before: false, after: false },

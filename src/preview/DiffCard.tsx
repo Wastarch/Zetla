@@ -181,7 +181,8 @@ export default function DiffCard({
 }
 
 /**
- * 一条 band：深红/深绿底 + 2px 左侧边，正文只显示 LaTeX 编译后的排版裁剪图。
+ * 一条 band：浅红/浅绿底 + 2px 左侧边，正文只显示 LaTeX 编译后的排版裁剪图，
+ * 裁图上叠加 Papilot 式词级标记（before=被删词删除线，after=新增词高亮）。
  * 不再把源码行塞进卡片——这是 Papilot 式阅读器与 IDE diff 的分界线。
  */
 function BandView({ band, awaiting }: { band: DiffStreamBand; awaiting: boolean }) {
@@ -192,7 +193,21 @@ function BandView({ band, awaiting }: { band: DiffStreamBand; awaiting: boolean 
       <span className="dc-band-mark" aria-hidden="true">{mark}</span>
       <div className="dc-band-body">
         {band.render === "crop" && band.crop ? (
-          <img className="dc-crop" src={band.crop} alt={`${label}排版裁剪`} />
+          <div className="dc-crop-wrap">
+            <img className="dc-crop" src={band.crop} alt={`${label}排版裁剪`} />
+            {band.marks.map((m, i) => (
+              <span
+                key={i}
+                className={`dc-word-mark ${band.side}`}
+                style={{
+                  left: `${m.left}%`,
+                  top: `${m.top}%`,
+                  width: `${m.width}%`,
+                  height: `${m.height}%`,
+                }}
+              />
+            ))}
+          </div>
         ) : (
           <span className="dc-pending">
             {awaiting

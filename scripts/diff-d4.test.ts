@@ -3,6 +3,7 @@
 import {
   boxOf,
   buildRegions,
+  buildWordMarks,
   cleanWords,
   cropBounds,
   anchorRegionBox,
@@ -17,6 +18,7 @@ import {
   tokenKey,
   wordsToLines,
   type ChangeGroup,
+  type PdfRegion,
   type WordBox,
 } from "../src/diff/wordDiffModel.ts";
 import { hunkIndex, neighborHunkId } from "../src/diff/hunkModel.ts";
@@ -372,6 +374,75 @@ check(cropKey("main.tex:2-2", "after") === "main.tex:2-2:after", "裁剪图键 =
   const a = cardPlacement(anchorMark(anchor), 1, 100, 595, 842);
   const b = cardPlacement(mark, 1, 100, 595, 842);
   check(near(a.top, b.top), "锚点与精确矩形走同一个卡片落点算法");
+}
+
+console.log("=== 词级标记（Papilot 式） ===");
+{
+  // 修改一个词：两侧各留一个原始词盒（未合并成一个大方块）
+  const before = [word("旧", 10), word("正文", 20), word("结尾", 60)];
+  const after = [word("旧", 10), word("新正文长", 20), word("结尾", 80)];
+  const groups = diffPageWords(before, after);
+  check(groups.length === 1, "单词修改产出一个改动组");
+  check(groups[0]!.beforeWords.length === 1 && groups[0]!.afterWords.length === 1,
+    "修改 run 的逐词矩形分别保留在两侧（未合并）");
+  check(groups[0]!.beforeWords[0]!.w === 10, "词盒是原始矩形而非行盒");
+
+  // 纯新增 / 纯删除：另一侧 words 为空
+  const pureAdd = diffPageWords([], [word("插入", 10)]);
+  check(pureAdd[0]!.beforeWords.length === 0 && pureAdd[0]!.afterWords.length === 1,
+    "纯新增只有 after 词盒");
+}
+
+{
+  const mkRegion = (over: Partial<PdfRegion>): PdfRegion => ({
+    id: "r", hunkId: "h", kind: "modified",
+    before: null, after: null, typeset: true, sourceHint: null, ...over,
+  });
+  // 裁图 100×20pt（region 94×14 + pad 3 夹页界）：词盒 10×10 → 10% / 50% / 10% / 50%
+  const region = mkRegion({ after: { page: 1, x: 3, y: 3, width: 94, height: 14 } });
+  const anchor: PdfAnchor = { page: 1, x: 3, y: 3, w: 94, h: 14 };
+  const groups: ChangeGroup[] = [{
+    kind: "added", before: null,
+    after: { x: 10, y: 8, w: 10, h: 10 },
+    beforeWords: [], afterWords: [{ x: 10, y: 8, w: 10, h: 10 }],
+  }];
+  const sizeOf = () => ({ w: 595, h: 842 });
+  const marks = buildWordMarks([region], { "h:after": anchor }, new Map(), new Map([[1, groups]]), sizeOf);
+  const m = marks["h:after"]![0]!;
+  check(near(m.left, 10) && near(m.top, 40), "词盒 → 裁图百分比（左/上）");
+  check(near(m.width, 10) && near(m.height, 50), "词盒 → 裁图百分比（宽/高）");
+
+  // 容差外 / 页码不符 / 无页尺寸：宁缺毋滥
+  const far: ChangeGroup[] = [{
+    kind: "added", before: null,
+    after: { x: 10, y: 700, w: 10, h: 10 },
+    beforeWords: [], afterWords: [{ x: 10, y: 700, w: 10, h: 10 }],
+  }];
+  check(buildWordMarks([region], { "h:after": anchor }, new Map(), new Map([[1, far]]), sizeOf)["h:after"] === undefined,
+    "垂直中心超出锚点容差的改动组不产标记");
+  const otherPage = mkRegion({ after: { page: 2, x: 3, y: 3, width: 94, height: 14 } });
+  check(buildWordMarks([otherPage], { "h:after": anchor }, new Map(), new Map([[1, groups]]), sizeOf)["h:after"] === undefined,
+    "锚点页与 region 页不一致（像素兜底改写）→ 跳过该侧");
+  check(buildWordMarks([region], { "h:after": anchor }, new Map(), new Map([[1, groups]]), () => null)["h:after"] === undefined,
+    "拿不到页尺寸 → 跳过该侧");
+
+  // 词中心在裁图矩形外 → 过滤（不 clamp 出贴边假标记）
+  const outside: ChangeGroup[] = [{
+    kind: "added", before: null,
+    after: { x: 3, y: 3, w: 94, h: 14 },
+    beforeWords: [], afterWords: [{ x: 500, y: 800, w: 40, h: 12 }],
+  }];
+  check(buildWordMarks([region], { "h:after": anchor }, new Map(), new Map([[1, outside]]), sizeOf)["h:after"] === undefined,
+    "词中心在裁图外 → 过滤");
+
+  // 纯删除：只有 before 键
+  const delRegion = mkRegion({ before: { page: 1, x: 3, y: 3, width: 94, height: 14 }, after: null, kind: "removed" });
+  const delGroups: ChangeGroup[] = [{
+    kind: "removed", before: { x: 10, y: 8, w: 10, h: 10 }, after: null,
+    beforeWords: [{ x: 10, y: 8, w: 10, h: 10 }], afterWords: [],
+  }];
+  const delMarks = buildWordMarks([delRegion], { "h:before": anchor }, new Map([[1, delGroups]]), new Map(), sizeOf);
+  check(Object.keys(delMarks).join(",") === "h:before", "纯删除只产出 before 标记键");
 }
 
 console.log(`\nD4 ${total} 项：${total - failures} 通过 / ${failures} 失败`);

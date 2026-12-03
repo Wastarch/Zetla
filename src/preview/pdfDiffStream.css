@@ -59,7 +59,7 @@
 }
 .dc-inline .dc-meta { margin-bottom: 4px; }
 .dc-inline .dc-band { padding: 6px 9px; }
-.dc-inline .dc-crop { margin: 0; }
+.dc-inline .dc-crop-wrap { margin: 0; }
 .dc-inline + .dc-inline { margin-top: 2px; }
 
 /* ── 极简内嵌改动卡：block 级、占满父容器、无弹窗边框与阴影 ── */
@@ -161,13 +161,45 @@
 .dc-band-body { flex: 1 1 auto; min-width: 0; }
 /* 裁图还没就绪时的占位；绝不把 .tex 源码行塞回阅读器 */
 .dc-pending { font-style: italic; opacity: 0.72; }
+/* 裁图容器：收紧到 img 实际渲染尺寸，词级标记的百分比定位才精确；
+   margin 放在容器上（原 .dc-crop 的 margin 移除），窄图不会撑满整行 */
+.dc-crop-wrap {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 2px 0 6px;
+}
 .dc-crop {
   display: block;
   max-width: 100%;
   height: auto;
-  margin: 2px 0 6px;
   border-radius: 2px;
   background: #fff; /* 排版图始终是纸面，不随主题反色 */
+}
+/* Papilot 式词级标记：绝对定位在裁图上（百分比），不拦截卡片交互 */
+.dc-word-mark {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 1px;
+  mix-blend-mode: multiply; /* 融进白底裁图，不遮矢量字色 */
+}
+.dc-word-mark.before {
+  background: var(--pvd-before-hl);
+}
+.dc-word-mark.before::after {
+  /* 删除线：span 是空的，text-decoration 无效，用伪元素画横线；左右出血更像手画 */
+  content: "";
+  position: absolute;
+  left: -3%;
+  right: -3%;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+  background: var(--pvd-before-edge);
+  opacity: 0.8;
+}
+.dc-word-mark.after {
+  background: var(--pvd-after-hl);
 }
 .dc-empty { font-style: italic; opacity: 0.7; }
 
