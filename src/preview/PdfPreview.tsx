@@ -20,7 +20,7 @@ import { MenuItem } from "@/ui/kit";
 import { initReviewBridge, useReviewStore } from "@/diff/reviewStore";
 import type { DiffEndpoint } from "@/types/diff";
 import { sessionMatchesPreview } from "./diffStreamModel";
-import PdfDiffStream, { DIFF_ZOOM_MAX, DIFF_ZOOM_MIN, PdfDiffToolbar } from "./PdfDiffStream";
+import { InlineDiffOverlay, PdfDiffToolbar } from "./PdfDiffStream";
 import "./pdfDiffStream.css";
 import { usePdfDoc } from "./usePdfDoc";
 import { usePdfFind } from "./pdfFind";
@@ -84,14 +84,8 @@ export function PdfPreview({
     return sessionMatchesPreview(session, diffMatch) ? session : null;
   });
   const dirty = useBuffersStore((s) => s.dirtyCount());
-  // 预览是双模式查看器：同一面板、同一外壳，PDF 阅读 / 排版差异两种内容视图。
-  // 会话可用时默认进差异模式；用户手动切回 PDF 后不再被自动拉回，换文件才重置。
-  const [viewMode, setViewMode] = useState<"pdf" | "diff">("pdf");
-  const [diffZoom, setDiffZoom] = useState(1);
-  const diffScrollRef = useRef<HTMLDivElement | null>(null);
-  const pdfScrollElRef = useRef<HTMLDivElement | null>(null);
-  const diffScrollTopRef = useRef(0);
-  const pdfScrollTopRef = useRef(0);
+  // 单一视图：差异会话可用时，卡片直接嵌在 PDF 页的原位置上；没有会话就是普通 PDF。
+  // 不再有 PDF / 差异切换，也不需要为差异单独保存滚动位置和缩放。
   const diffKey = diffSession
     ? `${diffSession.id}|${diffSession.path}|${diffSession.meta.endpoint}`
     : null;
@@ -99,18 +93,9 @@ export function PdfPreview({
     // 预览可能先于 DiffTab 挂载，补齐事件桥（幂等）
     initReviewBridge();
   }, []);
-  // 换文件/换端点/新会话：回到差异模式并重置两种视图的阅读位置
-  useEffect(() => {
-    diffScrollTopRef.current = 0;
-    pdfScrollTopRef.current = 0;
-    setDiffZoom(1);
-    setViewMode(diffKey ? "diff" : "pdf");
-  }, [diffKey]);
-
   // 标签页模式（path 指定）与右侧预览（store 驱动）解耦；interactive 决定是否支持 synctex 反向跳转
   const interactive = path == null;
   const diffAvailable = interactive && !!diffBuffer && !!diffSession;
-  const showDiffStream = diffAvailable && viewMode === "diff";
   const pdfPath = path ?? storePdfPath;
   const effectiveRev = path != null ? (rev ?? 0) : storeRev;
 
@@ -133,35 +118,6 @@ export function PdfPreview({
   });
   const [pageInput, setPageInput] = useState("1");
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  // 用 ref 记住 PDF 滚动容器：切到差异模式时 state 会变 null，切回时才能恢复位置
-  const setPdfScrollEl = useCallback((el: HTMLDivElement | null) => {
-    pdfScrollElRef.current = el;
-    setScrollEl(el);
-  }, []);
-
-  /** 两种模式共用外壳：切换时各自保存阅读位置，切回时原样恢复 */
-  const switchView = useCallback(
-    (next: "pdf" | "diff") => {
-      if (next === viewMode || (next === "diff" && !diffAvailable)) return;
-      if (viewMode === "diff") diffScrollTopRef.current = diffScrollRef.current?.scrollTop ?? 0;
-      else pdfScrollTopRef.current = pdfScrollElRef.current?.scrollTop ?? 0;
-      setViewMode(next);
-      requestAnimationFrame(() => {
-        if (next === "diff" && diffScrollRef.current) {
-          diffScrollRef.current.scrollTop = diffScrollTopRef.current;
-        } else if (next === "pdf" && pdfScrollElRef.current) {
-          pdfScrollElRef.current.scrollTop = pdfScrollTopRef.current;
-        }
-      });
-    },
-    [viewMode, diffAvailable],
-  );
-
-  const diffZoomBy = useCallback((dir: -1 | 1) => {
-    setDiffZoom((z) =>
-      Math.min(DIFF_ZOOM_MAX, Math.max(DIFF_ZOOM_MIN, Number((z + dir * 0.1).toFixed(2)))),
-    );
-  }, []);
 
   const [viewSize, setViewSize] = useState({ w: 432, h: 640 });
   const [baseSize, setBaseSize] = useState<{ w: number; h: number } | null>(null);
@@ -335,7 +291,6 @@ export function PdfPreview({
   // Ctrl+F：指针在预览内（或焦点在预览内）时打开 PDF 查找
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (viewMode !== "pdf") return;
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
       if (e.defaultPrevented) return;
       if (!hoverRef.current && !rootRef.current?.contains(document.activeElement)) return;
@@ -344,7 +299,7 @@ export function PdfPreview({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [find.setOpen, viewMode]);
+  }, [find.setOpen]);
 
   // 查找导航：切到命中页（连续模式滚动过去 → 懒渲染 → 再定位具体命中）
   useEffect(() => {
@@ -586,9 +541,9 @@ export function PdfPreview({
       <div className="pv-head">
         <Icon name="pdf" style={{ color: "var(--txt-3)" }} />
         <h2 title={pdfPath ?? undefined}>{title}</h2>
-        {showDiffStream && (
-          <span className="pv-stale" title="正在显示左侧差异审阅对应的排版差异；用工具条的 PDF / 差异切换视图">
-            差异模式
+        {diffAvailable && (
+          <span className="pv-stale" title="差异卡直接嵌在 PDF 页的改动位置上">
+            原位审阅
           </span>
         )}
         {stale && (
@@ -604,29 +559,12 @@ export function PdfPreview({
       </div>
 
       <div className="pv-tools">
-        <div className="pv-mode" role="group" aria-label="预览内容">
-          <button
-            type="button"
-            className={viewMode === "pdf" ? "on" : ""}
-            title="预览编译后的 PDF"
-            onClick={() => switchView("pdf")}
-          >
-            PDF
-          </button>
-          <button
-            type="button"
-            className={viewMode === "diff" ? "on" : ""}
-            title={diffAvailable ? "预览当前差异审阅对应的排版差异" : "先在左侧打开一个差异审阅"}
-            disabled={!diffAvailable}
-            onClick={() => switchView("diff")}
-          >
-            差异
-          </button>
-        </div>
-        <div className="sep" />
-        {viewMode === "diff" && diffSession ? (
-          <PdfDiffToolbar session={diffSession} zoom={diffZoom} onZoomBy={diffZoomBy} />
-        ) : (
+        {diffAvailable && diffSession ? (
+          <>
+            <PdfDiffToolbar session={diffSession} />
+            <div className="sep" />
+          </>
+        ) : null}
         <>
         <button
           type="button"
@@ -791,10 +729,9 @@ export function PdfPreview({
           <Icon name="search" />
         </button>
         </>
-        )}
       </div>
 
-      {find.open && viewMode === "pdf" && (
+      {find.open && (
         <PdfFindBar
           query={find.query}
           onQuery={find.setQuery}
@@ -808,18 +745,7 @@ export function PdfPreview({
       )}
 
       <div className="pv-body" ref={bodyRef}>
-        {showDiffStream && diffSession ? (
-          <PdfDiffStream
-            session={diffSession}
-            dirty={dirty}
-            zoom={diffZoom}
-            scrollRef={diffScrollRef}
-            onScroll={() => {
-              diffScrollTopRef.current = diffScrollRef.current?.scrollTop ?? 0;
-            }}
-          />
-        ) : null}
-        {!showDiffStream && side !== "none" && doc && (
+        {side !== "none" && doc && (
           <>
             <PdfSidebar
               doc={doc}
@@ -840,8 +766,7 @@ export function PdfPreview({
           </>
         )}
 
-        {!showDiffStream && (
-        <div className="pdf-scroll" ref={setPdfScrollEl} onScroll={onScroll}>
+        <div className="pdf-scroll" ref={setScrollEl} onScroll={onScroll}>
           {!pdfPath ? (
             <div className="pdf-empty">
               <Icon name="pdf" size={30} />
@@ -878,13 +803,23 @@ export function PdfPreview({
                   onTextRendered={onTextRendered}
                   highlight={syncMark && syncMark.page === n ? syncMark : null}
                   onSyncClick={interactive ? (p, x, y) => void jumpToSourceFromPdf(p, x, y) : undefined}
-                />
+                >
+                  {diffAvailable && diffSession && interactive ? (
+                    <InlineDiffOverlay
+                      key={`${diffKey}:${n}`}
+                      session={diffSession}
+                      pageNo={n}
+                      pageW={baseSize.w}
+                      scale={scale}
+                      dirty={dirty}
+                    />
+                  ) : null}
+                </PdfPageView>
               ))}
             </div>
           )}
           {loading && doc && <div className="pdf-loading">更新中…</div>}
         </div>
-        )}
       </div>
     </aside>
   );

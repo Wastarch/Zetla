@@ -1,4 +1,4 @@
-/* 预览面板双模式外壳 · 差异模式的纸面内容。
+/* 预览面板 · PDF 原位置内嵌审阅。
    chrome（工具条/按钮）走语义 token；纸面与红绿 band 是恒定内容表面，
    用纸张相对色（同 UI_INVENTORY I-9/I-10 的 --diff-* 例外，见 I-11）。 */
 
@@ -11,37 +11,15 @@
   --pvd-accent: #2b62cf;
   --pvd-add: #218a5c;
   --pvd-del: #c2382f;
-  --pvd-before-bg: rgba(69, 10, 10, 0.44);      /* red-950/40 · 深红修改前 */
-  --pvd-before-edge: #991b1b;                   /* red-800 · 2px 左高亮 */
-  --pvd-before-hl: rgba(248, 113, 113, 0.3);    /* 删除字：加深底 + 删除线 */
-  --pvd-after-bg: rgba(2, 46, 34, 0.44);        /* green-950/40 · 深绿修改后 */
+  --pvd-before-bg: #fdede9;                     /* Papilot 浅红 · 修改前 */
+  --pvd-before-edge: #b91c1c;                   /* red-700 · 2px 左高亮 */
+  --pvd-before-hl: rgba(185, 28, 28, 0.16);     /* 删除字：淡红底 + 删除线 */
+  --pvd-after-bg: #e6f6ec;                      /* Papilot 浅绿 · 修改后 */
   --pvd-after-edge: #15803d;                    /* green-700 */
-  --pvd-after-hl: rgba(74, 222, 128, 0.3);      /* 新增字：高亮 */
-  --pvd-before-ink: rgba(255, 255, 255, 0.74);
-  --pvd-after-ink: #f8fafc;
+  --pvd-after-hl: rgba(21, 128, 61, 0.16);      /* 新增字：淡绿底 */
+  --pvd-before-ink: #7f1d1d;
+  --pvd-after-ink: #14532d;
 }
-
-/* PDF / 差异 分段切换：与 PDF 工具条同一行，共享外壳 */
-.pv-mode {
-  display: flex;
-  flex: none;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  overflow: hidden;
-}
-.pv-mode button {
-  height: 22px;
-  padding: 0 7px;
-  border: 0;
-  background: transparent;
-  color: var(--txt-3);
-  font-size: 10px;
-  cursor: pointer;
-}
-.pv-mode button + button { border-left: 1px solid var(--line); }
-.pv-mode button:hover:not(:disabled) { background: var(--bg-4); color: var(--txt); }
-.pv-mode button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.pv-mode button:disabled { opacity: 0.4; cursor: default; }
 
 .pv-diff-pos { min-width: 64px; text-align: center; font-weight: 600; color: var(--txt); white-space: nowrap; }
 .pv-diff-zoom { min-width: 38px; text-align: center; color: var(--txt-2); font-variant-numeric: tabular-nums; }
@@ -50,28 +28,40 @@
 .pv-tools .diff-stage-restore { color: var(--pvd-del); }
 .pv-tools .spacer { flex: 1 1 auto; }
 
-.pv-diff {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-2);
-  isolation: isolate;
-}
-
-.pv-diff-note,
-.pv-diff-status {
-  padding: 5px 10px;
-  font-size: 10.5px;
-  border-bottom: 1px solid var(--line);
-  background: var(--accent-soft);
-  color: var(--txt-2);
+.pv-diff-note {
+  padding: 1px 6px;
+  border-radius: 2px;
+  font-size: 10px;
+  color: var(--txt-3);
 }
 .pv-diff-note.ok { color: var(--pvd-add); }
 .pv-diff-note.err { color: var(--pvd-del); }
-.pv-diff-status.warn { background: var(--paper); color: var(--pvd-mod, #a86a12); }
 
-.pv-diff-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 60px; }
+/* ── PDF 页原位置覆盖层：只拦截卡片，页内其余文本/链接照常可用 ── */
+.dc-inline-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.dc-inline {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.dc-inline > div { pointer-events: auto; }
+.dc-inline .dc-card {
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid var(--pvd-rule);
+}
+.dc-inline .dc-meta { margin-bottom: 4px; }
+.dc-inline .dc-band { padding: 6px 9px; }
+.dc-inline .dc-crop { margin: 0; }
+.dc-inline + .dc-inline { margin-top: 2px; }
+
 /* ── 极简内嵌改动卡：block 级、占满父容器、无弹窗边框与阴影 ── */
 .dc-card {
   --dc-serif: 'Source Serif 4', Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
@@ -140,7 +130,7 @@
 
 .dc-body { display: flex; flex-direction: column; }
 
-/* 深红 / 深绿对照带：2px 左高亮边、Serif 正文、长文本自动换行 */
+/* 浅红 / 浅绿对照带：2px 左高亮边、Serif 正文、长文本自动换行 */
 .dc-band {
   display: flex;
   gap: 8px;

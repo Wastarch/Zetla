@@ -1,7 +1,7 @@
 // M0-10b · 单页渲染：canvas + 文本层（可选中复制）+ 链接热区
 // 仅当页面进入滚动视口 ±400px 才真正渲染；缩放/换页自动重绘并取消旧任务。
 // M1-4：synctex 正向高亮（highlight）+ Ctrl/⌘+点击反向跳转（onSyncClick）。
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import {
   TextLayer,
   type PDFDocumentProxy,
@@ -33,6 +33,8 @@ export interface PdfPageViewProps {
   highlight?: { x: number; y: number; w: number; h: number } | null;
   /** M1-4：Ctrl/⌘+点击页面 → 反向跳转（x/y 为 pt，距页顶向下） */
   onSyncClick?: (page: number, xPt: number, yPt: number) => void;
+  /** 原位差异卡等覆盖内容：放在 canvas/文本层之上，不参与页面渲染 */
+  children?: ReactNode;
 }
 
 interface LinkBox {
@@ -57,6 +59,7 @@ export function PdfPageView({
   onTextRendered,
   highlight,
   onSyncClick,
+  children,
 }: PdfPageViewProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -242,6 +245,7 @@ export function PdfPageView({
           onClick={() => onLink(b.link)}
         />
       ))}
+      {children}
     </div>
   );
 }

@@ -222,6 +222,71 @@ export function inlinePlacement(
   return fallback ?? null;
 }
 
+// ── PDF 原位置内嵌 ──────────────────────────────────────────
+
+export interface InlineDiffItem {
+  block: DiffStreamBlock;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  /** 估算高度（pt）：只用于把相邻改动并到同一张卡，真实高度由 DOM 决定 */
+  height: number;
+}
+
+export interface InlineDiffGroup {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  items: InlineDiffItem[];
+}
+
+/**
+ * 可见 hunk → 落在 PDF 页上的原位条目。优先用 after 侧精算矩形；纯删除没有 after 时
+ * 退回 before 矩形（页码按该侧记）。没有 region 的 hunk 不硬塞框，左侧源码仍可操作。
+ */
+export function inlineDiffItems(session: ReviewSession, pageW: number): InlineDiffItem[] {
+  const out: InlineDiffItem[] = [];
+  for (const block of buildDiffStream(session)) {
+    const region = session.regions.find((r) => r.hunkId === block.hunk.id);
+    const rect = region?.after ?? region?.before;
+    if (!rect) continue;
+    const p = placementFromRect(rect, pageW);
+    out.push({ block, page: p.page, x: p.x, y: p.y, width: p.width, height: p.height });
+  }
+  return out;
+}
+
+/**
+ * 同页相邻的改动并成一张卡，避免两张原位卡的绝对定位互相压盖。
+ * 只按 y 排序与合并；x 统一铺到页边距，卡内仍是 before / after 上下堆叠。
+ */
+export function groupInlineDiffs(items: readonly InlineDiffItem[], gap = 36): InlineDiffGroup[] {
+  const sorted = [...items].sort((a, b) => a.page - b.page || a.y - b.y);
+  const out: InlineDiffGroup[] = [];
+  for (const item of sorted) {
+    const cur = out[out.length - 1];
+    const curBottom = cur
+      ? cur.y + cur.items.reduce((h, i) => h + Math.max(i.height, 36), 0)
+      : -Infinity;
+    if (!cur || cur.page !== item.page || item.y > curBottom + gap) {
+      out.push({
+        page: item.page,
+        x: Math.min(...[cur?.x ?? item.x, item.x]),
+        y: item.y,
+        width: Math.max(...[cur?.width ?? item.width, item.width]),
+        items: [item],
+      });
+    } else {
+      cur.items.push(item);
+      cur.x = Math.min(cur.x, item.x);
+      cur.width = Math.max(cur.width, item.width);
+    }
+  }
+  return out;
+}
+
 /**
  * 预览面板能否用这个会话渲染差异流。
  * openDiff 不写 sessionId（commit 视角更是 v1 统一 diff、无会话），左侧 DiffTab

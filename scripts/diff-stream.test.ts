@@ -6,6 +6,8 @@ import {
   bandPageText,
   sessionMatchesPreview,
   inlinePlacement,
+  inlineDiffItems,
+  groupInlineDiffs,
   isPreambleHunk,
   visibleHunks,
 } from "../src/preview/diffStreamModel.ts";
@@ -216,6 +218,29 @@ console.log("=== 正文只渲染排版图 ===");
   const withCrop = buildDiffStream(s)[0]!;
   check(withCrop.after.render === "crop" && withCrop.before.render === "pending",
     "哪侧有排版图哪侧进裁图分支，另一侧仍是占位");
+}
+
+console.log("=== PDF 原位内嵌 ===");
+{
+  const h1 = hunk("h1", [line("removed", 22, null, "旧", null), line("added", null, 22, null, "新")]);
+  const h2 = hunk("h2", [line("added", null, 40, null, "又一处")]);
+  const h3 = hunk("h3", [line("removed", 60, null, "删掉", null)]);
+  const s = session([h1, h2, h3]);
+  s.regions = [
+    { id: h1.id, hunkId: h1.id, kind: "modified", before: { page: 1, x: 60, y: 100, width: 200, height: 12 }, after: { page: 1, x: 60, y: 100, width: 220, height: 12 }, typeset: true, sourceHint: null },
+    { id: h2.id, hunkId: h2.id, kind: "added", before: null, after: { page: 1, x: 60, y: 116, width: 220, height: 12 }, typeset: false, sourceHint: null },
+    { id: h3.id, hunkId: h3.id, kind: "removed", before: { page: 2, x: 60, y: 200, width: 200, height: 12 }, after: null, typeset: true, sourceHint: null },
+  ];
+  const items = inlineDiffItems(s, 595);
+  check(items.length === 3, "三处 hunk 都落到原位条目");
+  check(items[0]!.page === 1 && items[0]!.y === 100, "优先用 after 侧矩形");
+  check(items[2]!.page === 2, "纯删除没有 after 时退回 before 页码");
+
+  const groups = groupInlineDiffs(items.filter((i) => i.page === 1));
+  check(groups.length === 1 && groups[0]!.items.length === 2, "同页相邻改动并成一张卡，避免压叠");
+  check(groups[0]!.y === 100 && groups[0]!.width >= 220, "合并组从最上方改动开始、取最大宽度");
+  check(groupInlineDiffs(items).length === 2, "跨页改动不合并");
+  check(groupInlineDiffs([]).length === 0, "空输入安全");
 }
 
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} ${total - failures}/${total}`);
