@@ -72,23 +72,7 @@
 .pv-diff-status.warn { background: var(--paper); color: var(--pvd-mod, #a86a12); }
 
 .pv-diff-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 60px; }
-/* ── 完整 PDF 页 + 原位差异条带（Papilot 式 stacked 形态） ── */
-.pv-diff-full {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 18px;
-}
-.pv-diff-page {
-  position: relative;
-  flex: none;
-}
 /* ── 极简内嵌改动卡：block 级、占满父容器、无弹窗边框与阴影 ── */
-.dc-placement {
-  position: absolute;
-  z-index: 3;
-  box-sizing: border-box;
-}
 .dc-card {
   --dc-serif: 'Source Serif 4', Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
   position: relative;
@@ -105,7 +89,6 @@
   box-shadow: none;
   cursor: text;
 }
-.dc-placement .dc-card { border-top: 1px solid var(--pvd-rule); }
 .dc-card.folded { padding-bottom: 6px; }
 
 /* 元数据：一行灰度小字，极简 */
@@ -186,6 +169,8 @@
   user-select: none;
 }
 .dc-band-body { flex: 1 1 auto; min-width: 0; }
+/* 没有排版裁图时才显示源码行；限高避免一处改动把整页拉成长卷 */
+.dc-lines { max-height: 280px; overflow: auto; }
 .dc-line { display: flex; gap: 6px; }
 .dc-line-no {
   flex: none;
@@ -208,6 +193,7 @@
   height: auto;
   margin: 2px 0 6px;
   border-radius: 2px;
+  background: #fff; /* 排版图始终是纸面，不随主题反色 */
 }
 .dc-empty { font-style: italic; opacity: 0.7; }
 
@@ -286,17 +272,6 @@
 .dc-act.bad:hover:not(:disabled) { color: #b91c1c; }
 .dc-act.note:hover:not(:disabled) { color: var(--pvd-accent); }
 .dc-act:disabled { opacity: 0.3; cursor: default; }
-.pv-diff-unplaced {
-  width: 100%;
-  max-width: 680px;
-  margin: 6px auto 0;
-  padding: 10px 12px;
-  background: var(--paper);
-  color: var(--pvd-ink);
-  border: 1px solid var(--pvd-rule);
-  font-size: 11px;
-}
-.pv-diff-unplaced-title { color: var(--pvd-dim); margin-bottom: 8px; }
 .pv-diff-paper {
   margin: 0 auto;
   max-width: 680px;

@@ -192,18 +192,22 @@ function BandView({ band }: { band: DiffStreamBand }) {
             alt={`${band.side === "before" ? "修改前" : "修改后"}排版裁剪`}
           />
         ) : null}
-        {band.lines.map((line, i) => (
-          <div className="dc-line" key={i}>
-            {line.no != null ? <span className="dc-line-no">{line.no}</span> : null}
-            <span className="dc-line-text">
-              {plainDiffWords(line.words).map((w, j) => (
-                <span key={j} className={w.changed ? "hl" : undefined}>
-                  {w.text}
+        {!band.crop && band.lines.length > 0 ? (
+          <div className="dc-lines">
+            {band.lines.map((line, i) => (
+              <div className="dc-line" key={i}>
+                {line.no != null ? <span className="dc-line-no">{line.no}</span> : null}
+                <span className="dc-line-text">
+                  {plainDiffWords(line.words).map((w, j) => (
+                    <span key={j} className={w.changed ? "hl" : undefined}>
+                      {w.text}
+                    </span>
+                  ))}
                 </span>
-              ))}
-            </span>
+              </div>
+            ))}
           </div>
-        ))}
+        ) : null}
         {!band.hasLines && !band.crop ? (
           <span className="dc-empty">
             {band.side === "before" ? "修改前没有对应行" : "修改后没有对应行"}

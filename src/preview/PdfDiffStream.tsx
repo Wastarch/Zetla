@@ -1,28 +1,18 @@
 // Preview 内嵌差异流 · 右侧预览面板「差异」模式显示的内容。
-// 每个 hunk 一张改动卡：头部给「修改 n / 文件:行」与暂存/还原/折叠/跳源码，
-// 正文是「修改前（红）/ 修改后（绿）」两条 band —— 优先贴 D4 排版裁剪图，
-// 没有裁剪图就退回源码行并在词级差分算出的区间上加深高亮。
+// 只显示和原始 PDF 不同的正文：导言区配置（\documentclass/\usepackage/\title…）
+// 不进这张纸；也没有整页 PDF + 绝对定位覆盖层，卡片按文档流依次排列。
+// 每张卡的正文优先贴 MuPDF 排版裁剪图，没裁图才退回源码行并在词级差分上加深高亮。
 // 与 DiffTab 共享 reviewStore 的会话与选中 hunk：两侧选中态天然同步。
 // 工具条 PdfDiffToolbar 由 PdfPreview 挂进统一的 .pv-tools，两种模式共用同一外壳。
 // 样式原型 docs/dev/预览面板Diff样式原型.html；内容表面例外见 UI_INVENTORY I-11。
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { jumpToFile } from "@/editor/jump";
-import { synctexApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import { neighborHunkId } from "@/diff/hunkModel";
 import { sessionHunkActions, type HunkAction } from "@/diff/actionModel";
 import { commentKey, useReviewStore } from "@/diff/reviewStore";
-import {
-  buildDiffStream,
-  inlinePlacement,
-  placementFromRect,
-  type DiffStreamBlock,
-  type InlinePlacement,
-} from "./diffStreamModel";
+import { buildDiffStream, visibleHunks, type DiffStreamBlock } from "./diffStreamModel";
 import DiffCard from "./DiffCard";
-import { PdfPageView } from "./PdfPageView";
-import type { PDFDocumentProxy } from "./pdfjs";
-import type { PageLink } from "./pdfNav";
 import type { ReviewSession } from "@/types/diff";
 
 export const DIFF_ZOOM_MIN = 0.6;
@@ -42,7 +32,8 @@ export function PdfDiffToolbar({ session, zoom, onZoomBy }: PdfDiffToolbarProps)
   const restoreHunk = useReviewStore((s) => s.restoreHunk);
   const acting = useReviewStore((s) => !!s.actionBusy[session.id]);
 
-  const hunks = session.hunks;
+  // 计数与「上一处/下一处」只覆盖右侧真正在显示的卡，导言区改动不占位
+  const hunks = useMemo(() => visibleHunks(session), [session]);
   const index = Math.max(1, hunks.findIndex((h) => h.id === selectedHunkId) + 1);
   const actions = sessionHunkActions(session);
 
@@ -136,13 +127,6 @@ export interface PdfDiffStreamProps {
   /** 由预览面板持有的滚动容器：切换模式时保存/恢复阅读位置 */
   scrollRef: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
-  /** 修改后 PDF：整页照常渲染，条带只覆盖在改动位置上 */
-  doc: PDFDocumentProxy | null;
-  baseSize: { w: number; h: number } | null;
-  /** 当前预览 PDF 的磁盘路径：精算锚点没命中时用它自己的 Synctex 正查兜底 */
-  pdfPath: string | null;
-  onLink: (link: PageLink) => void;
-  onTextRendered: (page: number) => void;
 }
 
 export default function PdfDiffStream({
@@ -151,11 +135,6 @@ export default function PdfDiffStream({
   zoom,
   scrollRef,
   onScroll,
-  doc,
-  baseSize,
-  pdfPath,
-  onLink,
-  onTextRendered,
 }: PdfDiffStreamProps) {
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
@@ -168,83 +147,10 @@ export default function PdfDiffStream({
   const setHunkComment = useReviewStore((s) => s.setHunkComment);
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  const [paperWidth, setPaperWidth] = useState(0);
-  /** 主 PDF 的 Synctex 正查兜底：精算锚点没命中时仍能把红绿条带放回原位 */
-  const [livePlacements, setLivePlacements] = useState<ReadonlyMap<string, InlinePlacement>>(
-    () => new Map(),
-  );
   const blockRefs = useRef(new Map<string, HTMLElement>());
-
-  // 整页视图按容器宽度 fit-width，再乘外壳传进来的缩放
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const update = () => setPaperWidth(el.clientWidth);
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [scrollRef, !!doc]);
 
   const model = useMemo(() => buildDiffStream(session), [session]);
   const actions = sessionHunkActions(session);
-
-  // 精算锚点/region 命中的改动不需要兜底；只查「没有落点」的那些，一次 IPC 发完。
-  // 右侧 PDF 就是工作区当前编译产物，源码行号与它一一对应，Synctex 正查可直接定位。
-  const needFallback = useMemo(
-    () =>
-      model
-        .filter((b) => !session.regions.some((r) => r.hunkId === b.hunk.id && r.after))
-        .filter((b) => !session.anchors[`${b.hunk.id}:after`])
-        .map((b) => b.hunk),
-    [model, session.regions, session.anchors],
-  );
-  const fallbackKey = needFallback.map((h) => `${h.id}@${h.newRange[0]}`).join("|");
-  useEffect(() => {
-    if (!pdfPath || !baseSize || needFallback.length === 0) return;
-    let alive = true;
-    const root = session.root.replace(/[\\/]+$/, "");
-    // request 与 hunkId 平行数组：即使两处改动同一行也不会互相串位
-    const ids: string[] = [];
-    const requests = needFallback
-      .map((h) => ({
-        id: h.id,
-        file: `${root}/${h.file.replace(/\\/g, "/")}`,
-        line: h.newRange[1] > 0 ? h.newRange[0] : h.oldRange[0],
-      }))
-      .filter((q) => {
-        if (q.line <= 0) return false;
-        ids.push(q.id);
-        return true;
-      })
-      .map(({ file, line }) => ({ file, line }));
-    if (requests.length === 0) return;
-    void synctexApi
-      .batchView(pdfPath, requests)
-      .then((hits) => {
-        if (!alive) return;
-        const found = new Map<string, InlinePlacement>();
-        hits.forEach((hit, i) => {
-          const id = ids[i];
-          if (!hit || !id) return;
-          found.set(
-            id,
-            placementFromRect(
-              { page: hit.page, x: hit.x, y: hit.y, width: hit.width, height: hit.height },
-              baseSize.w,
-            ),
-          );
-        });
-        setLivePlacements(found);
-      })
-      .catch(() => {
-        if (alive) setLivePlacements(new Map());
-      });
-    return () => {
-      alive = false;
-    };
-    // fallbackKey 覆盖行号变化；pdfPath/session.root/baseSize 变化时重查
-  }, [pdfPath, session.root, baseSize?.w, fallbackKey]);
 
   // 选中变化 → 把改动块滚进视野（点左侧源码、工具条上一处/下一处都会走这里）
   useEffect(() => {
@@ -280,54 +186,14 @@ export default function PdfDiffStream({
   }, []);
 
   if (model.length === 0) {
+    const onlyPreamble = session.hunks.length > 0;
     return (
       <div className="pv-diff-empty">
         <Icon name="git" size={26} />
-        <p>这一处没有可显示的源码改动</p>
+        <p>{onlyPreamble ? "只有导言区配置改动，正文没有差异" : "这一处没有可显示的正文改动"}</p>
         {session.error ? <p className="hint">{session.error}</p> : null}
       </div>
     );
-  }
-
-  const isFolded = (id: string) => folded.has(id);
-  const isSelected = (id: string) => selectedHunkId === id;
-
-  // 完整 PDF 页 + 原位条带：有「修改后」PDF 就走这条；否则退回纯源码纸面
-  const fullPaper = !!doc && !!baseSize && paperWidth > 0;
-  const pageScale =
-    fullPaper && baseSize
-      ? Math.min(4, Math.max(0.25, ((paperWidth - 40) / baseSize.w) * zoom))
-      : 1;
-  const pages = fullPaper && doc ? Array.from({ length: doc.numPages }, (_, i) => i + 1) : [];
-
-  interface PlacedRow {
-    block: DiffStreamBlock;
-    top: number;
-    left: number;
-    width: number;
-    height: number;
-  }
-  const placedByPage = new Map<number, PlacedRow[]>();
-  const unplaced: DiffStreamBlock[] = [];
-  if (fullPaper && baseSize) {
-    for (const block of model) {
-      const p = inlinePlacement(
-        session,
-        block.hunk.id,
-        baseSize.w,
-        livePlacements.get(block.hunk.id) ?? null,
-      );
-      if (!p || p.page > pages.length) {
-        unplaced.push(block);
-        continue;
-      }
-      const list = placedByPage.get(p.page) ?? [];
-      // 同页多处改动依次下推，避免两条半透明条带叠在一起
-      const top = Math.max(p.y, list.length > 0 ? list[list.length - 1]!.top + list[list.length - 1]!.height + 6 : 0);
-      const height = Math.max(p.height, 30);
-      list.push({ block, top, left: p.x, width: p.width, height });
-      placedByPage.set(p.page, list);
-    }
   }
 
   return (
@@ -351,92 +217,6 @@ export default function PdfDiffStream({
       ) : null}
 
       <div className="pv-diff-scroll" ref={scrollRef} onScroll={onScroll}>
-        {fullPaper && doc && baseSize ? (
-          <div className="pv-diff-full">
-            {pages.map((n) => (
-              <div
-                key={n}
-                className="pv-diff-page"
-                style={{ width: baseSize.w * pageScale, height: baseSize.h * pageScale }}
-              >
-                <PdfPageView
-                  doc={doc}
-                  pageNo={n}
-                  scale={pageScale}
-                  baseW={baseSize.w}
-                  baseH={baseSize.h}
-                  scrollRoot={scrollRef.current}
-                  findQuery=""
-                  findCurOcc={null}
-                  onLink={onLink}
-                  onTextRendered={onTextRendered}
-                />
-                {(placedByPage.get(n) ?? []).map((row) => {
-                  const b = row.block;
-                  return (
-                    <div
-                      key={b.hunk.id}
-                      ref={(el) => {
-                        if (el) blockRefs.current.set(b.hunk.id, el);
-                        else blockRefs.current.delete(b.hunk.id);
-                      }}
-                      className="dc-placement"
-                      style={{
-                        left: row.left * pageScale,
-                        top: row.top * pageScale,
-                        width: row.width * pageScale,
-                      }}
-                    >
-                      <DiffCard
-                        block={b}
-                        selected={isSelected(b.hunk.id)}
-                        folded={isFolded(b.hunk.id)}
-                        actions={actions}
-                        acting={acting}
-                        comment={hunkComments[commentKey(session.id, b.hunk.id)] ?? ""}
-                        onSelect={() => selectHunk(b.hunk.id)}
-                        onJumpSource={() => onJumpSource(b)}
-                        onAction={(action) => onHunkAction(action, b.hunk.id)}
-                        onToggleFold={() => toggleFold(b.hunk.id)}
-                        onComment={(text) => setHunkComment(session.id, b.hunk.id, text)}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-            {unplaced.length > 0 ? (
-              <div className="pv-diff-unplaced">
-                <div className="pv-diff-unplaced-title">
-                  以下 {unplaced.length} 处改动没有排版落点（源码对照 · 点行号跳编辑器）
-                </div>
-                {unplaced.map((b) => (
-                  <div
-                    key={b.hunk.id}
-                    ref={(el) => {
-                      if (el) blockRefs.current.set(b.hunk.id, el);
-                      else blockRefs.current.delete(b.hunk.id);
-                    }}
-                  >
-                    <DiffCard
-                      block={b}
-                      selected={isSelected(b.hunk.id)}
-                      folded={isFolded(b.hunk.id)}
-                      actions={actions}
-                      acting={acting}
-                      comment={hunkComments[commentKey(session.id, b.hunk.id)] ?? ""}
-                      onSelect={() => selectHunk(b.hunk.id)}
-                      onJumpSource={() => onJumpSource(b)}
-                      onAction={(action) => onHunkAction(action, b.hunk.id)}
-                      onToggleFold={() => toggleFold(b.hunk.id)}
-                      onComment={(text) => setHunkComment(session.id, b.hunk.id, text)}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : (
         <article className="pv-diff-paper">
           <div className="pv-diff-doc-title">排版差异对照</div>
           <div className="pv-diff-doc-sub">
@@ -453,8 +233,8 @@ export default function PdfDiffStream({
             >
               <DiffCard
                 block={block}
-                selected={isSelected(block.hunk.id)}
-                folded={isFolded(block.hunk.id)}
+                selected={selectedHunkId === block.hunk.id}
+                folded={folded.has(block.hunk.id)}
                 actions={actions}
                 acting={acting}
                 comment={hunkComments[commentKey(session.id, block.hunk.id)] ?? ""}
@@ -467,7 +247,6 @@ export default function PdfDiffStream({
             </div>
           ))}
         </article>
-        )}
       </div>
     </div>
   );

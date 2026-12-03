@@ -817,11 +817,6 @@ export function PdfPreview({
             onScroll={() => {
               diffScrollTopRef.current = diffScrollRef.current?.scrollTop ?? 0;
             }}
-            doc={doc}
-            baseSize={baseSize}
-            pdfPath={pdfPath}
-            onLink={handleLink}
-            onTextRendered={onTextRendered}
           />
         ) : null}
         {!showDiffStream && side !== "none" && doc && (

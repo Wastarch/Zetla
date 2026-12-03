@@ -125,9 +125,32 @@ function bandFor(
   };
 }
 
-/** 会话的 hunk 按顺序展开成改动块；空会话返回空数组 */
+// 导言区（\documentclass 到 \begin{document} 之间）的配置改动不属于「正文排版差异」，
+// 右侧差异面板不展示：它们没有可对照的 PDF 正文位置，贴出来只会把阅读流冲散。
+const DOCUMENT_BEGIN = /\\begin\s*\{\s*document\s*\}/;
+const PREAMBLE_COMMAND =
+  /^\s*\\(documentclass|usepackage|RequirePackage|input|include|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|newtheorem|title|author|date|thanks|address|email|hypersetup|geometry|setlength|addtolength|pagestyle|fancyhdr|bibliographystyle|bibliography|graphicspath|setcounter|usetikzlibrary|lstset|setmonofont|setmainfont|setsansfont|PassOptionsToPackage|DeclareOption|ProcessOptions|def|let)\b/i;
+
+/** 一处 hunk 是否只是导言区配置（或就是 \begin{document} 那一行） */
+export function isPreambleHunk(hunk: SourceHunk): boolean {
+  const texts = hunk.lines
+    .flatMap((line) => [line.oldText, line.newText])
+    .filter((text): text is string => !!text && !!text.trim());
+  if (texts.length === 0) return false;
+  if (texts.some((text) => DOCUMENT_BEGIN.test(text))) return true;
+  return texts.every(
+    (text) => PREAMBLE_COMMAND.test(text) || /^\s*(?:%.*)?$/.test(text) || /^\s*[{}]\s*$/.test(text),
+  );
+}
+
+/** 右侧面板实际展示的 hunk：导言区配置不进对照卡流 */
+export function visibleHunks(session: ReviewSession): SourceHunk[] {
+  return session.hunks.filter((hunk) => !isPreambleHunk(hunk));
+}
+
+/** 会话的可见 hunk 按顺序展开成改动块；空会话返回空数组 */
 export function buildDiffStream(session: ReviewSession): DiffStreamBlock[] {
-  return session.hunks.map((hunk, i) => {
+  return visibleHunks(session).map((hunk, i) => {
     const before = cardLines(hunk, "before");
     const after = cardLines(hunk, "after");
     const diff = wordDiffLines(before.lines, after.lines);

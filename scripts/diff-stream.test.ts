@@ -6,6 +6,8 @@ import {
   bandPageText,
   sessionMatchesPreview,
   inlinePlacement,
+  isPreambleHunk,
+  visibleHunks,
 } from "../src/preview/diffStreamModel.ts";
 import type { ReviewSession, SourceHunk, DiffLine } from "../src/types/diff.ts";
 
@@ -168,6 +170,33 @@ console.log("=== 整页原位条带落点 ===");
   const p2 = inlinePlacement(s2, h.id, 612);
   check(!!p2 && p2.page === 1 && p2.y === 100, "无 region.after 时退回 Synctex 锚点");
   check(inlinePlacement(s2, "missing", 612) === null, "无 region / 锚点 → 不硬塞框");
+}
+
+console.log("=== 导言区过滤 ===");
+{
+  const pkg = hunk("pkg", [line("added", null, 18, null, "\\usepackage{graphicx}")]);
+  const title = hunk("title", [line("added", null, 19, null, "\\title{未命名文档}")]);
+  const author = hunk("author", [line("removed", 20, null, "\\author{张三}", null)]);
+  const begin = hunk("begin", [line("added", null, 22, null, "\\begin{document}")]);
+  const body = hunk("body", [line("added", null, 23, null, "这是正文里的中文改动。")]);
+  const mixed = hunk("mixed", [
+    line("added", null, 24, null, "\\setlength{\\parindent}{0pt}"),
+    line("added", null, 25, null, "正文也有改动"),
+  ]);
+  check(isPreambleHunk(pkg), "\\usepackage 改动判为导言区");
+  check(isPreambleHunk(title), "\\title 改动判为导言区");
+  check(isPreambleHunk(author), "\\author 删除判为导言区");
+  check(isPreambleHunk(begin), "\\begin{document} 本身判为导言区");
+  check(!isPreambleHunk(body), "正文改动不过滤");
+  check(!isPreambleHunk(mixed), "配置 + 正文混合时保留");
+
+  const s = session([pkg, title, body, mixed]);
+  check(visibleHunks(s).length === 2, "只保留正文 hunk");
+  check(visibleHunks(s)[0]!.id === "body", "保留顺序不变");
+  const stream = buildDiffStream(s);
+  check(stream.length === 2 && stream[0]!.index === 1, "流序号按可见卡重新编号");
+  check(session([pkg, title]).hunks.length === 2 && buildDiffStream(session([pkg, title])).length === 0,
+    "全是导言区改动 → 空流");
 }
 
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} ${total - failures}/${total}`);
