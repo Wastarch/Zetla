@@ -119,6 +119,10 @@ interface ReviewState {
   actionBusy: Record<string, boolean>;
   /** D5：操作条结果提示（按会话分键，切文件不串台；几秒后自动消失） */
   actionNotice: Record<string, { ok: boolean; text: string }>;
+  /** 轻量批注：key = `${sessionId}:${hunkId}`；只记在本地，不落盘 */
+  hunkComments: Record<string, string>;
+  /** 写入/清空某一处改动的批注（空串 = 删除） */
+  setHunkComment: (sessionId: string, hunkId: string, text: string) => void;
   /** 建立/刷新会话并立即拉粗结果（hunk 秒出）；失败也会返回带 error 的会话 */
   startSession: (input: ReviewSessionInput) => Promise<ReviewSession>;
   /**
@@ -161,6 +165,11 @@ interface ReviewState {
 /** 会话 id：同一 (来源, 端点, 路径) 复用同一会话，重复点同一文件不堆会话 */
 export function reviewSessionId(input: ReviewSessionInput): string {
   return `${input.source ?? "git"}:${input.endpoint}:${input.path}`;
+}
+
+/** 批注的键：同一 hunk 在不同会话/端点下各记各的 */
+export function commentKey(sessionId: string, hunkId: string): string {
+  return `${sessionId}:${hunkId}`;
 }
 
 /**
@@ -206,6 +215,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   preciseFingerprint: {},
   actionBusy: {},
   actionNotice: {},
+  hunkComments: {},
 
   startSession: async (input) => {
     const id = reviewSessionId(input);
@@ -611,6 +621,16 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
   setSyncScroll: (on) => set({ syncScroll: on }),
 
+  // 批注仅记录在内存会话里：切 PDF / 差异模式不丢，关会话随会话一起清
+  setHunkComment: (sessionId, hunkId, text) =>
+    set((s) => {
+      const hunkComments = { ...s.hunkComments };
+      const key = commentKey(sessionId, hunkId);
+      if (text) hunkComments[key] = text;
+      else delete hunkComments[key];
+      return { hunkComments };
+    }),
+
   // ── D5：hunk 级暂存 / 还原 ───────────────────────────────────
   stageHunk: (sessionId, hunkId) => runHunkAction(set, get, sessionId, hunkId, "stage"),
 
@@ -649,6 +669,10 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       delete actionBusy[id];
       const actionNotice = { ...s.actionNotice };
       delete actionNotice[id];
+      const hunkComments = { ...s.hunkComments };
+      for (const key of Object.keys(hunkComments)) {
+        if (key.startsWith(`${id}:`)) delete hunkComments[key];
+      }
       return {
         sessions,
         refining,
@@ -657,6 +681,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         preciseFingerprint,
         actionBusy,
         actionNotice,
+        hunkComments,
         progress: clearProgress(s.progress, id),
         activeId: s.activeId === id ? null : s.activeId,
         selectedHunkId: null,

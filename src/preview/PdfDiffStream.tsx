@@ -11,15 +11,15 @@ import { synctexApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import { neighborHunkId } from "@/diff/hunkModel";
 import { sessionHunkActions, type HunkAction } from "@/diff/actionModel";
-import { useReviewStore } from "@/diff/reviewStore";
+import { commentKey, useReviewStore } from "@/diff/reviewStore";
 import {
-  bandPageText,
   buildDiffStream,
   inlinePlacement,
   placementFromRect,
   type DiffStreamBlock,
   type InlinePlacement,
 } from "./diffStreamModel";
+import DiffCard from "./DiffCard";
 import { PdfPageView } from "./PdfPageView";
 import type { PDFDocumentProxy } from "./pdfjs";
 import type { PageLink } from "./pdfNav";
@@ -164,6 +164,8 @@ export default function PdfDiffStream({
   const acting = useReviewStore((s) => !!s.actionBusy[session.id]);
   const notice = useReviewStore((s) => s.actionNotice[session.id] ?? null);
   const refining = useReviewStore((s) => !!s.refining[session.id]);
+  const hunkComments = useReviewStore((s) => s.hunkComments);
+  const setHunkComment = useReviewStore((s) => s.setHunkComment);
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [paperWidth, setPaperWidth] = useState(0);
@@ -371,81 +373,34 @@ export default function PdfDiffStream({
                 />
                 {(placedByPage.get(n) ?? []).map((row) => {
                   const b = row.block;
-                  const line =
-                    b.hunk.newRange[1] > 0 ? b.hunk.newRange[0] : b.hunk.oldRange[0];
                   return (
-                    <section
+                    <div
                       key={b.hunk.id}
                       ref={(el) => {
                         if (el) blockRefs.current.set(b.hunk.id, el);
                         else blockRefs.current.delete(b.hunk.id);
                       }}
-                      className={`pv-diff-inline${isSelected(b.hunk.id) ? " sel" : ""}`}
+                      className="dc-placement"
                       style={{
                         left: row.left * pageScale,
                         top: row.top * pageScale,
                         width: row.width * pageScale,
                       }}
-                      onClick={() => selectHunk(b.hunk.id)}
                     >
-                      <div className="pv-diff-inline-head">
-                        <span className="pv-diff-no">修改 {b.index}</span>
-                        <button
-                          type="button"
-                          className="pv-diff-where"
-                          title={`${b.hunk.file}:${line} · 点击在编辑器中打开`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            selectHunk(b.hunk.id);
-                            onJumpSource(b);
-                          }}
-                        >
-                          {b.hunk.file.split(/[\\/]/).pop()}:{line}
-                        </button>
-                        <span className="pv-diff-spacer" />
-                        <button
-                          type="button"
-                          className="pv-diff-mini accept"
-                          title={actions.stage ? "暂存此块" : actions.reason ?? ""}
-                          disabled={!actions.stage || acting}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onHunkAction("stage", b.hunk.id);
-                          }}
-                        >
-                          <Icon name="check" size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="pv-diff-mini reject"
-                          title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
-                          disabled={!actions.restore || acting}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onHunkAction("restore", b.hunk.id);
-                          }}
-                        >
-                          <Icon name="x" size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="pv-diff-mini"
-                          title="折叠/展开这一处"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleFold(b.hunk.id);
-                          }}
-                        >
-                          <Icon name={isFolded(b.hunk.id) ? "plus" : "minus"} size={11} />
-                        </button>
-                      </div>
-                      {!isFolded(b.hunk.id) ? (
-                        <div className="pv-diff-inline-bands">
-                          <InlineBandView band={b.before} />
-                          <InlineBandView band={b.after} />
-                        </div>
-                      ) : null}
-                    </section>
+                      <DiffCard
+                        block={b}
+                        selected={isSelected(b.hunk.id)}
+                        folded={isFolded(b.hunk.id)}
+                        actions={actions}
+                        acting={acting}
+                        comment={hunkComments[commentKey(session.id, b.hunk.id)] ?? ""}
+                        onSelect={() => selectHunk(b.hunk.id)}
+                        onJumpSource={() => onJumpSource(b)}
+                        onAction={(action) => onHunkAction(action, b.hunk.id)}
+                        onToggleFold={() => toggleFold(b.hunk.id)}
+                        onComment={(text) => setHunkComment(session.id, b.hunk.id, text)}
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -455,67 +410,29 @@ export default function PdfDiffStream({
                 <div className="pv-diff-unplaced-title">
                   以下 {unplaced.length} 处改动没有排版落点（源码对照 · 点行号跳编辑器）
                 </div>
-                {unplaced.map((b) => {
-                  const line = b.hunk.newRange[1] > 0 ? b.hunk.newRange[0] : b.hunk.oldRange[0];
-                  return (
-                    <section
-                      key={b.hunk.id}
-                      ref={(el) => {
-                        if (el) blockRefs.current.set(b.hunk.id, el);
-                        else blockRefs.current.delete(b.hunk.id);
-                      }}
-                      className={`pv-diff-unplaced-card${isSelected(b.hunk.id) ? " sel" : ""}`}
-                      onClick={() => selectHunk(b.hunk.id)}
-                    >
-                      <div className="pv-diff-unplaced-head">
-                        <span className="pv-diff-no">修改 {b.index}</span>
-                        <button
-                          type="button"
-                          className="pv-diff-where"
-                          title={`${b.hunk.file}:${line} · 点击在编辑器中打开`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            selectHunk(b.hunk.id);
-                            onJumpSource(b);
-                          }}
-                        >
-                          {b.hunk.file.split(/[\\/]/).pop()}:{line}
-                        </button>
-                        <span className="pv-diff-spacer" />
-                        <button
-                          type="button"
-                          className="pv-diff-mini accept"
-                          title={actions.stage ? "暂存此块" : actions.reason ?? ""}
-                          disabled={!actions.stage || acting}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onHunkAction("stage", b.hunk.id);
-                          }}
-                        >
-                          <Icon name="check" size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="pv-diff-mini reject"
-                          title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
-                          disabled={!actions.restore || acting}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onHunkAction("restore", b.hunk.id);
-                          }}
-                        >
-                          <Icon name="x" size={11} />
-                        </button>
-                      </div>
-                      {!isFolded(b.hunk.id) ? (
-                        <div className="pv-diff-inline-bands">
-                          <InlineBandView band={b.before} />
-                          <InlineBandView band={b.after} />
-                        </div>
-                      ) : null}
-                    </section>
-                  );
-                })}
+                {unplaced.map((b) => (
+                  <div
+                    key={b.hunk.id}
+                    ref={(el) => {
+                      if (el) blockRefs.current.set(b.hunk.id, el);
+                      else blockRefs.current.delete(b.hunk.id);
+                    }}
+                  >
+                    <DiffCard
+                      block={b}
+                      selected={isSelected(b.hunk.id)}
+                      folded={isFolded(b.hunk.id)}
+                      actions={actions}
+                      acting={acting}
+                      comment={hunkComments[commentKey(session.id, b.hunk.id)] ?? ""}
+                      onSelect={() => selectHunk(b.hunk.id)}
+                      onJumpSource={() => onJumpSource(b)}
+                      onAction={(action) => onHunkAction(action, b.hunk.id)}
+                      onToggleFold={() => toggleFold(b.hunk.id)}
+                      onComment={(text) => setHunkComment(session.id, b.hunk.id, text)}
+                    />
+                  </div>
+                ))}
               </div>
             ) : null}
           </div>
@@ -526,152 +443,32 @@ export default function PdfDiffStream({
             {session.meta.baseLabel} → {session.meta.targetLabel} · {session.path}
           </div>
 
-          {model.map((block) => {
-            const b = block.before;
-            const a = block.after;
-            const line = block.hunk.newRange[1] > 0 ? block.hunk.newRange[0] : block.hunk.oldRange[0];
-            return (
-              <section
-                key={block.hunk.id}
-                ref={(el) => {
-                  if (el) blockRefs.current.set(block.hunk.id, el);
-                  else blockRefs.current.delete(block.hunk.id);
-                }}
-                className={`pv-diff-change${isSelected(block.hunk.id) ? " sel" : ""}`}
-                data-state={isSelected(block.hunk.id) ? "sel" : "idle"}
-                onClick={() => selectHunk(block.hunk.id)}
-              >
-                <div className="pv-diff-change-head">
-                  <span className="pv-diff-no">修改 {block.index}</span>
-                  <button
-                    type="button"
-                    className="pv-diff-where"
-                    title={`${block.hunk.file}:${line} · 点击在编辑器中打开`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectHunk(block.hunk.id);
-                      onJumpSource(block);
-                    }}
-                  >
-                    {block.hunk.file.split(/[\\/]/).pop()}:{line}
-                  </button>
-                  <span className="pv-diff-spacer" />
-                  <button
-                    type="button"
-                    className="pv-diff-mini accept"
-                    title={actions.stage ? "暂存此块" : actions.reason ?? ""}
-                    disabled={!actions.stage || acting}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectHunk(block.hunk.id);
-                      onHunkAction("stage", block.hunk.id);
-                    }}
-                  >
-                    <Icon name="check" size={11} />
-                  </button>
-                  <button
-                    type="button"
-                    className="pv-diff-mini reject"
-                    title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
-                    disabled={!actions.restore || acting}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectHunk(block.hunk.id);
-                      onHunkAction("restore", block.hunk.id);
-                    }}
-                  >
-                    <Icon name="x" size={11} />
-                  </button>
-                  <button
-                    type="button"
-                    className="pv-diff-mini"
-                    title="折叠/展开这一处"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleFold(block.hunk.id);
-                    }}
-                  >
-                    <Icon name={isFolded(block.hunk.id) ? "plus" : "minus"} size={11} />
-                  </button>
-                </div>
-
-                {!isFolded(block.hunk.id) ? (
-                  <div className="pv-diff-bands">
-                    <DiffBandView band={b} />
-                    <DiffBandView band={a} />
-                  </div>
-                ) : null}
-              </section>
-            );
-          })}
+          {model.map((block) => (
+            <div
+              key={block.hunk.id}
+              ref={(el) => {
+                if (el) blockRefs.current.set(block.hunk.id, el);
+                else blockRefs.current.delete(block.hunk.id);
+              }}
+            >
+              <DiffCard
+                block={block}
+                selected={isSelected(block.hunk.id)}
+                folded={isFolded(block.hunk.id)}
+                actions={actions}
+                acting={acting}
+                comment={hunkComments[commentKey(session.id, block.hunk.id)] ?? ""}
+                onSelect={() => selectHunk(block.hunk.id)}
+                onJumpSource={() => onJumpSource(block)}
+                onAction={(action) => onHunkAction(action, block.hunk.id)}
+                onToggleFold={() => toggleFold(block.hunk.id)}
+                onComment={(text) => setHunkComment(session.id, block.hunk.id, text)}
+              />
+            </div>
+          ))}
         </article>
         )}
       </div>
-    </div>
-  );
-}
-
-/** 整页视图里的紧凑条带：有排版裁剪图就贴图，否则显示带词级高亮的源码行 */
-function InlineBandView({ band }: { band: DiffStreamBlock["before"] }) {
-  return (
-    <div className={`pv-diff-inline-band ${band.side}`}>
-      {band.crop ? (
-        <img className="pv-diff-crop" src={band.crop} alt={`${band.side === "before" ? "修改前" : "修改后"}页面裁剪`} />
-      ) : null}
-      {band.hasLines ? (
-        <div className="pv-diff-inline-text">
-          {band.lines.map((line, i) => (
-            <div className="pv-diff-inline-line" key={i}>
-              {line.words.map((w, j) => (
-                <span key={j} className={w.changed ? "hl" : undefined}>
-                  {w.text}
-                </span>
-              ))}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {!band.hasLines && !band.crop ? (
-        <span className="pv-diff-none">
-          {band.side === "before" ? "纯新增：修改前没有对应行" : "纯删除：修改后没有对应行"}
-        </span>
-      ) : null}
-      <span className="pv-diff-inline-tag">
-        {band.side === "before" ? "修改前" : "修改后"} · {bandPageText(band)}
-      </span>
-    </div>
-  );
-}
-
-function DiffBandView({ band }: { band: DiffStreamBlock["before"] }) {
-  return (
-    <div className={`pv-diff-band ${band.side}`}>
-      {band.crop ? (
-        <img className="pv-diff-crop" src={band.crop} alt={`${band.side === "before" ? "修改前" : "修改后"}页面裁剪`} />
-      ) : null}
-      {band.hasLines ? (
-        <div className="pv-diff-lines">
-          {band.lines.map((line, i) => (
-            <div className="pv-diff-line" key={i}>
-              <span className="pv-diff-line-no">{line.no ?? ""}</span>
-              <span className="pv-diff-line-sign">{line.sign}</span>
-              <span className="pv-diff-line-text">
-                {line.words.map((w, j) => (
-                  <span key={j} className={w.changed ? "hl" : undefined}>
-                    {w.text}
-                  </span>
-                ))}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {!band.hasLines && !band.crop ? (
-        <div className="pv-diff-none">
-          {band.side === "before" ? "这一处是纯新增：修改前没有对应行" : "这一处是纯删除：修改后没有对应行"}
-        </div>
-      ) : null}
-      <span className="pv-diff-band-tag">{band.side === "before" ? "修改前" : "修改后"} · {bandPageText(band)}</span>
     </div>
   );
 }
