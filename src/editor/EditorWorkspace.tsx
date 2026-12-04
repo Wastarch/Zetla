@@ -27,6 +27,8 @@ const DiagramTab = lazy(() => import("@/modules/diagram/DiagramTab"));
 // Git 客户端集成 · G1/G2：差异与提交历史标签页懒加载（git 模块未启用时不进主 bundle）
 const DiffTab = lazy(() => import("@/diff/DiffTab"));
 const GitGraphTab = lazy(() => import("@/modules/git/GitGraphTab"));
+// Git 工作台 · U0：git-page 伪 buffer（变更总览等页面）懒加载
+const GitPageTab = lazy(() => import("@/modules/git/workbench/GitPageTab"));
 
 export function EditorWorkspace() {
   const buffers = useBuffersStore((s) => s.buffers);
@@ -232,6 +234,10 @@ export function EditorWorkspace() {
                 ) : b.kind === "git-graph" ? (
                   <Suspense fallback={<div className="side-loading">加载 Git Graph…</div>}>
                     <GitGraphTab />
+                  </Suspense>
+                ) : b.kind === "git-page" ? (
+                  <Suspense fallback={<div className="side-loading">加载 Git 页面…</div>}>
+                    <GitPageTab page={b.page ?? "changes"} />
                   </Suspense>
                 ) : (
                   <LaTeXEditor

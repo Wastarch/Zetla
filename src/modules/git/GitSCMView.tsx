@@ -1,131 +1,83 @@
-// Git 客户端集成 · G1：源代码管理侧栏（变更分组 + 暂存/丢弃/提交 + 冲突横幅 + 差异入口）。
-// G0 的只读骨架在此扩展；所有改盘动作成功后发 git:mutated，由 gitMutations 触发缓冲重读/树刷新。
+// Git 客户端集成 · G1 → U0：源代码管理侧栏容器。
+// U0 起本文件只做编排：数据来自 gitRepoStore（状态单源），UI 拆到 workbench/ 下四个组件。
+// 动作语义与 G1 完全一致：暂存 / 取消暂存 / 丢弃 / 提交 / 标记已解决 / 中止合并，
+// 成功后发 git:mutated（由 gitMutations 触发缓冲重读与项目树刷新）。
 import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { bus } from "@/core/bus";
 import { useAppStore } from "@/core/store";
-import { BusEvents } from "@/ipc/events";
 import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { useProjectStore, notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
-import { detectGit, gitErrorText } from "./gitClient";
+import { gitErrorText } from "./gitClient";
 import { publishGitMutation } from "./gitMutations";
-import { statusSnapshot } from "./statusModel";
-import type {
-  GitDetect,
-  GitIdentity,
-  GitMutatedPayload,
-  GitStatusEntry,
-  GitStatusSnapshot,
-} from "@/types/git";
+import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
+import GitRepoHeader from "./workbench/GitRepoHeader";
+import GitSection from "./workbench/GitSection";
+import GitFileRow from "./workbench/GitFileRow";
+import GitCommitBox from "./workbench/GitCommitBox";
+import { changeCounts } from "./workbench/repoSummary";
+import type { GitMutatedPayload, GitStatusEntry } from "@/types/git";
 
-function codeOf(entry: GitStatusEntry): string {
-  if (entry.untracked) return "U";
-  if (entry.conflict) return `${entry.index}${entry.worktree}`;
-  return entry.index !== "." ? entry.index : entry.worktree;
-}
+type GroupKind = "conflicts" | "staged" | "changes" | "untracked";
 
 interface CtxState {
   x: number;
   y: number;
   entry: GitStatusEntry;
-  group: "conflicts" | "staged" | "changes" | "untracked";
+  group: GroupKind;
 }
 
 export default function GitSCMView() {
   const root = useProjectStore((s) => s.root);
-  const [detect, setDetect] = useState<GitDetect | null>(null);
-  const [snapshot, setSnapshot] = useState<GitStatusSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [identity, setIdentity] = useState<GitIdentity | null>(null);
-  const [revision, setRevision] = useState(0);
-  const [message, setMessage] = useState("");
-  const [amend, setAmend] = useState(false);
+  const detect = useGitRepoStore((s) => s.detect);
+  const statusSlot = useGitRepoStore((s) => s.status);
+  const identitySlot = useGitRepoStore((s) => s.identity);
   const [busy, setBusy] = useState(false);
   const [ctx, setCtx] = useState<CtxState | null>(null);
 
-  const refresh = useCallback(() => setRevision((r) => r + 1), []);
-
+  // 事件桥（幂等）+ 能力探测；数据按槽懒加载
   useEffect(() => {
-    let alive = true;
-    void detectGit().then((d) => {
-      if (alive) setDetect(d);
-    });
-    return () => {
-      alive = false;
-    };
+    initGitRepoBridge();
+    void useGitRepoStore.getState().runDetect();
   }, []);
-
-  // 外部（G3 分支切换等）或自身改盘 → 统一走此事件刷新 SCM
-  useEffect(() => {
-    return bus.on(BusEvents.gitMutated, (raw) => {
-      const payload = raw as GitMutatedPayload | undefined;
-      if (payload?.root && root && payload.root !== root) return;
-      refresh();
-    });
-  }, [root, refresh]);
 
   useEffect(() => {
     if (!root || !detect?.available) return;
-    let alive = true;
-    void gitApi
-      .status(root)
-      .then((raw) => {
-        if (!alive) return;
-        setSnapshot(statusSnapshot(raw));
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setSnapshot(null);
-        setError(gitErrorText(err));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [root, detect?.available, revision]);
+    const st = useGitRepoStore.getState();
+    void st.ensure("status");
+    void st.ensure("identity");
+  }, [root, detect?.available]);
 
-  useEffect(() => {
-    if (!root || !detect?.available) {
-      setIdentity(null);
-      return;
-    }
-    let alive = true;
-    void gitApi
-      .identity(root)
-      .then((v) => {
-        if (alive) setIdentity(v);
-      })
-      .catch(() => {
-        if (alive) setIdentity(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [root, detect?.available, revision]);
+  const refresh = useCallback(() => {
+    void useGitRepoStore.getState().reload("status");
+    void useGitRepoStore.getState().reload("identity");
+  }, []);
 
   /** 统一动作执行器：成功发总线事件（含重读/树刷新），失败只弹 toast */
-  const runAction = async (
-    action: GitMutatedPayload["action"],
-    fn: () => Promise<{ root: string; paths: string[]; mutating: boolean }>,
-    okText: string,
-  ): Promise<boolean> => {
-    if (!root || busy) return false;
-    setBusy(true);
-    try {
-      const result = await fn();
-      publishGitMutation(root, action, result);
-      notify(okText);
-      return true;
-    } catch (err) {
-      notify(gitErrorText(err), "err");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
+  const runAction = useCallback(
+    async (
+      action: GitMutatedPayload["action"],
+      fn: () => Promise<{ root: string; paths: string[]; mutating: boolean }>,
+      okText: string,
+    ): Promise<boolean> => {
+      if (!root || busy) return false;
+      setBusy(true);
+      try {
+        const result = await fn();
+        publishGitMutation(root, action, result);
+        notify(okText);
+        return true;
+      } catch (err) {
+        notify(gitErrorText(err), "err");
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [root, busy],
+  );
 
   // D1：只传路径与视角，统一 diff 原文不再预取 —— DiffTab 进会话后由 git_diff_hunks
   // 直接拿结构化 hunk（少一次 git 子进程，GBK 正文只走一条解码链）。
@@ -153,27 +105,19 @@ export default function GitSCMView() {
     );
   };
 
-  const commit = async () => {
-    if (!root || !message.trim() || !identityReady || busy) return;
-    const ok = await runAction(
-      "commit",
-      () => gitApi.commit(root, message, amend),
-      "提交成功",
-    );
-    if (ok) {
-      setMessage("");
-      setAmend(false);
-    }
-  };
+  const commit = useCallback(
+    async (message: string, amend: boolean): Promise<boolean> => {
+      if (!root || !message.trim() || busy) return false;
+      return runAction("commit", () => gitApi.commit(root, message, amend), "提交成功");
+    },
+    [root, busy, runAction],
+  );
 
   const openTerminal = () => {
     const st = useAppStore.getState();
     if (!st.logVisible) st.toggleLog();
     st.setLogTab("terminal");
   };
-
-  const identityReady = !!identity?.name && !!identity?.email;
-  const missingIdentity = identity !== null && !identityReady;
 
   const ctxActions = (state: CtxState): CtxAction[] => {
     const { entry, group } = state;
@@ -192,92 +136,65 @@ export default function GitSCMView() {
     return acts;
   };
 
-  const group = (title: string, rows: GitStatusEntry[], hint: string, kind: CtxState["group"]) => {
-    if (rows.length === 0) return null;
-    return (
-      <div className="git-group">
-        <div className="git-group-title" title={hint}>
-          {title} <span>{rows.length}</span>
-        </div>
-        {rows.map((entry) => (
-          <div
-            className={`git-row${entry.conflict ? " conflict" : ""}`}
-            key={`${kind}-${entry.path}-${entry.oldPath ?? ""}`}
-            title={`${entry.path}${entry.oldPath ? ` ← ${entry.oldPath}` : ""} · 单击查看差异 / 右键更多操作`}
-            onClick={() => openDiff(entry, kind === "staged")}
-            onContextMenu={(e: ReactMouseEvent) => {
-              e.preventDefault();
-              setCtx({ x: e.clientX, y: e.clientY, entry, group: kind });
-            }}
-          >
-            <Icon name="file" />
-            <span className="git-path">{entry.path}</span>
-            <span className="git-code">{codeOf(entry)}</span>
-          </div>
-        ))}
-      </div>
-    );
-  };
-
   if (!detect) return <div className="side-loading">正在检测 Git…</div>;
   if (!detect.available) {
     return (
       <div className="side-empty">
         <Icon name="alert" size={22} />
         <div>{detect.error ?? "未检测到 Git"}</div>
-        <button type="button" className="btn" onClick={() => void detectGit(true).then(setDetect)}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void useGitRepoStore.getState().runDetect(true)}
+        >
           重新检测
         </button>
       </div>
     );
   }
   if (!root) return <div className="side-empty">未打开项目</div>;
-  if (error) {
-    const notRepo = /not a git repository/i.test(error);
+  if (statusSlot.error) {
+    const notRepo = /not a git repository/i.test(statusSlot.error);
     return (
       <div className="side-empty">
         <Icon name="alert" size={22} />
         <div>{notRepo ? "当前项目尚未初始化 Git 仓库" : "读取仓库状态失败"}</div>
-        <div title={error}>{error}</div>
+        <div title={statusSlot.error}>{statusSlot.error}</div>
         <button type="button" className="btn" onClick={refresh}>
           重试
         </button>
       </div>
     );
   }
+  const snapshot = statusSlot.data;
   if (!snapshot) return <div className="side-loading">正在读取仓库状态…</div>;
 
-  const changes =
-    snapshot.staged.length +
-    snapshot.changes.length +
-    snapshot.conflicts.length +
-    snapshot.untracked.length;
+  const identity = identitySlot.data;
+  const identityReady = !!identity?.name && !!identity?.email;
+  const missingIdentity = identity !== null && !identityReady;
+  const counts = changeCounts(snapshot);
+
+  const section = (title: string, rows: GitStatusEntry[], hint: string, kind: GroupKind) => {
+    if (rows.length === 0) return null;
+    return (
+      <GitSection key={kind} title={title} hint={hint} count={rows.length}>
+        {rows.map((entry) => (
+          <GitFileRow
+            key={`${kind}-${entry.path}-${entry.oldPath ?? ""}`}
+            entry={entry}
+            onOpen={() => openDiff(entry, kind === "staged")}
+            onContextMenu={(e: ReactMouseEvent) =>
+              setCtx({ x: e.clientX, y: e.clientY, entry, group: kind })
+            }
+          />
+        ))}
+      </GitSection>
+    );
+  };
 
   return (
     <div className="git-pane">
-      <div className="git-head" title={detect.version ?? ""}>
-        <Icon name="branch" />
-        <span className="git-branch">
-          {snapshot.branch ?? (snapshot.detached ? "分离 HEAD" : "未知分支")}
-        </span>
-        {(snapshot.ahead > 0 || snapshot.behind > 0) && (
-          <span className="git-ab">
-            ↑{snapshot.ahead} ↓{snapshot.behind}
-          </span>
-        )}
-        <button
-          type="button"
-          className="git-graph-open"
-          title="打开 Git Graph 提交历史"
-          onClick={() => useBuffersStore.getState().openGitGraph()}
-        >
-          <Icon name="graph" />
-          <span>Graph</span>
-        </button>
-        <button type="button" className="git-refresh" title="刷新状态" onClick={refresh}>
-          <Icon name="refresh" />
-        </button>
-      </div>
+      <GitRepoHeader snapshot={snapshot} version={detect.version} onRefresh={refresh} />
 
       {snapshot.conflicts.length > 0 && (
         <div className="git-conflict-banner">
@@ -318,56 +235,26 @@ export default function GitSCMView() {
       )}
 
       <div className="git-scroll">
-        {changes === 0 ? (
+        {counts.total === 0 ? (
           <div className="git-clean">工作区干净，没有待提交的变更</div>
         ) : (
           <>
-            {group("冲突", snapshot.conflicts, "需要先解决冲突再提交", "conflicts")}
-            {group("已暂存", snapshot.staged, "将随下次提交一起写入", "staged")}
-            {group("更改", snapshot.changes, "尚未暂存的工作区改动", "changes")}
-            {group("未跟踪", snapshot.untracked, "尚未加入版本控制", "untracked")}
+            {section("冲突", snapshot.conflicts, "需要先解决冲突再提交", "conflicts")}
+            {section("已暂存", snapshot.staged, "将随下次提交一起写入", "staged")}
+            {section("更改", snapshot.changes, "尚未暂存的工作区改动", "changes")}
+            {section("未跟踪", snapshot.untracked, "尚未加入版本控制", "untracked")}
           </>
         )}
       </div>
 
-      <div className="git-commit">
-        <textarea
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void commit();
-            }
-          }}
-          placeholder="提交消息（Ctrl+Enter 提交）"
-          rows={3}
-          disabled={snapshot.conflicts.length > 0}
-        />
-        {missingIdentity && (
-          <div className="git-identity-hint">
-            未配置 Git 身份。请在终端执行 git config user.name "姓名" 与 git config user.email "邮箱"。
-            <button type="button" className="btn mini-btn" onClick={openTerminal}>
-              打开内置终端
-            </button>
-          </div>
-        )}
-        <div className="git-commit-bar">
-          <label className="git-amend" title="改写上一次提交（需已有提交）">
-            <input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} />
-            amend
-          </label>
-          <button
-            type="button"
-            className="btn primary mini-btn"
-            disabled={!message.trim() || !identityReady || busy || snapshot.conflicts.length > 0}
-            title={missingIdentity ? "请先配置 user.name / user.email" : "提交已暂存的变更"}
-            onClick={() => void commit()}
-          >
-            {busy ? "处理中…" : "提交"}
-          </button>
-        </div>
-      </div>
+      <GitCommitBox
+        blocked={snapshot.conflicts.length > 0}
+        busy={busy}
+        identityReady={identityReady}
+        missingIdentity={missingIdentity}
+        onCommit={commit}
+        onOpenTerminal={openTerminal}
+      />
 
       {ctx && (
         <InsertCtxMenu

@@ -65,10 +65,36 @@ export interface GitIdentity {
   email: string | null;
 }
 
+/** git-page 伪 buffer 的页面标识（U0 起；本切片只接通 changes，其余页面在 U2–U4 落地） */
+export type GitPage = "changes" | "branches" | "remotes" | "stashes" | "history";
+
+/**
+ * 改盘动作类别。前 7 个是 G1–G3 已有命令发出的动作；
+ * 其余为 U0 起预留的动作名（命令在 U2–U4 接通），前端据此决定刷新粒度：
+ * 全量重读 / 按 paths 重读 / 只刷引用。
+ */
+export type GitMutationAction =
+  | "stage"
+  | "unstage"
+  | "discard"
+  | "commit"
+  | "resolve"
+  | "abort"
+  | "checkout"
+  | "branch"
+  | "merge"
+  | "rebase"
+  | "revert"
+  | "restore"
+  | "fetch"
+  | "pull"
+  | "push"
+  | "stash";
+
 /** git:mutated 总线负载（改盘时前端走 externalReload / 项目树刷新） */
 export interface GitMutatedPayload {
   root: string;
-  action: "stage" | "unstage" | "discard" | "commit" | "resolve" | "abort" | "checkout";
+  action: GitMutationAction;
   mutating: boolean;
   paths: string[];
 }

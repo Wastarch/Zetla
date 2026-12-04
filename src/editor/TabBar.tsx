@@ -13,6 +13,7 @@ import { cancelCompile, effectiveEngine, startCompile } from "@/compile/useCompi
 import { RecipeMenu } from "@/compile/RecipeMenu";
 import { useCurrentRecipe } from "@/compile/recipePicker";
 import { useBuffersStore } from "./useBuffers";
+import { gitPageIcon, gitPageLabel } from "@/modules/git/workbench/pageModel";
 import { insertionIndex, type TabSpan } from "./bufferOrder";
 import { createDragGhost, type DragGhost } from "@/ui/dragGhost";
 import { TabCtxMenu, type TabCtxState } from "./TabCtxMenu";
@@ -154,7 +155,8 @@ export function TabBar({ onFind }: TabBarProps) {
                     : b.kind === "settings" ? "sliders"
                       : b.kind === "diff" ? "branch"
                         : b.kind === "git-graph" ? "graph"
-                          : "tex";
+                          : b.kind === "git-page" ? gitPageIcon(b.page ?? "changes")
+                            : "tex";
           const title =
             b.kind === "diagram"
               ? "绘图工作台（TikZ）"
@@ -166,7 +168,9 @@ export function TabBar({ onFind }: TabBarProps) {
                       : `差异审阅：${b.diff?.path ?? ""}（${b.diff?.staged ? "已暂存" : "未暂存"}）`
                     : b.kind === "git-graph"
                       ? "Git Graph（提交历史）"
-                      : b.path;
+                      : b.kind === "git-page"
+                        ? `${gitPageLabel(b.page ?? "changes")}（Git 工作台）`
+                        : b.path;
           const cls = [
             "tab",
             active ? "active" : "",
@@ -209,7 +213,8 @@ export function TabBar({ onFind }: TabBarProps) {
                       b.kind === "figure" ||
                       b.kind === "diagram" ||
                       b.kind === "settings" ||
-                      b.kind === "git-graph"
+                      b.kind === "git-graph" ||
+                      b.kind === "git-page"
                         ? "var(--accent)"
                         : "var(--txt-3)",
                     opacity: 0.75,

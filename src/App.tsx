@@ -29,7 +29,8 @@ import { LogPanel } from "@/ui/LogPanel";
 import { SettingsDialog } from "@/ui/SettingsDialog";
 import { EnvGuideDialog } from "@/ui/EnvGuideDialog";
 import { EnvSetupWizard } from "@/env/EnvSetupWizard";
-import { PdfPreview } from "@/preview/PdfPreview";
+// Git 工作台 · U0：右栏由固定 PDF 预览改为上下文面板（PDF 审阅 / 详情 双页签，PDF 保活）
+import { ContextPane } from "@/modules/git/workbench/ContextPane";
 import { useCompileBridge } from "@/compile/useCompile";
 import { useModuleRuntime } from "@/core/useModuleRuntime";
 import { useProjectWatch } from "@/project/useProjectWatch";
@@ -233,7 +234,7 @@ function App() {
                       startPrevResize();
                     }}
                   />
-                  <PdfPreview style={{ width: previewW }} />
+                  <ContextPane style={{ width: previewW }} />
                 </>
               )}
             </div>

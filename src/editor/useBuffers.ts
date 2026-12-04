@@ -12,9 +12,14 @@ import { reorderByDrop } from "./bufferOrder";
 import type { SettingsPane } from "@/core/store";
 import type { FileDoc } from "@/types";
 import type { DiffPayload } from "@/types/diff";
+import type { GitPage } from "@/types/git";
+import { gitPageLabel } from "@/modules/git/workbench/pageModel";
 
 /** 正在写盘的缓冲路径（防止手动保存与自动保存并发互踩） */
 const savingPaths = new Set<string>();
+
+/** git-page 上次停留的页面（模块级；关闭标签后重开沿用） */
+let lastGitPage: GitPage = "changes";
 
 /**
  * 保存时自动编译：手动保存（Ctrl+S / 保存菜单 / 保存按钮，silent=false）成功后，
@@ -60,9 +65,14 @@ export const SETTINGS_BUFFER_PATH = "settings://preferences";
 export const DIFF_BUFFER_PATH = "diff://view";
 /** Git Graph 伪 buffer 路径（单例提交历史视图；永不脏、不落盘） */
 export const GIT_GRAPH_BUFFER_PATH = "git-graph://view";
+/**
+ * Git 工作台页面伪 buffer 路径（单例；页面记在 buffer.page 上，换页只改字段不新建标签）。
+ * 固定路径而不是 `git-page://<page>`：换页若改 path 会连带影响 activePath / 拖拽排序 / 会话记忆。
+ */
+export const GIT_PAGE_BUFFER_PATH = "git-page://view";
 
 /** 缓冲类型：`text`=普通文本文档（LaTeX 等，可编辑/可保存）；`image`/`pdf`=只读查看器，不持有文本；
- *  `figure`/`diagram`/`settings`/`diff`/`git-graph`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
+ *  `figure`/`diagram`/`settings`/`diff`/`git-graph`/`git-page`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
 export type BufferKind =
   | "text"
   | "image"
@@ -71,7 +81,8 @@ export type BufferKind =
   | "diagram"
   | "settings"
   | "diff"
-  | "git-graph";
+  | "git-graph"
+  | "git-page";
 
 /** 一个打开的文档（标签页） */
 export interface EditorBuffer {
@@ -95,6 +106,8 @@ export interface EditorBuffer {
   pane?: SettingsPane;
   /** 仅 diff 伪 buffer 使用：当前展示的文件差异载荷 */
   diff?: DiffPayload;
+  /** 仅 git-page 伪 buffer 使用：当前停留的页面（changes / branches / remotes / stashes / history） */
+  page?: GitPage;
 }
 
 /** 轻量反馈（toast） */
@@ -155,6 +168,9 @@ export interface BuffersState {
   openDiff: (payload: DiffPayload) => void;
   /** 打开提交历史 Tab（单例伪 buffer `git-graph://view`；永不脏、不落盘） */
   openGitGraph: () => void;
+  /** 打开 Git 工作台页面 Tab（单例伪 buffer `git-page://view`；永不脏、不落盘）。
+   *  已存在则激活并换页（Tab 标题随之变），不新建标签；省略 page 时沿用上次页面。 */
+  openGitPage: (page?: GitPage) => void;
   /** 打开偏好设置 Tab（单例伪 buffer `settings://preferences`；永不脏、不落盘）。
    *  可指定进入的页签；已存在则仅激活（并更新停留页签）。 */
   openSettingsTab: (pane?: SettingsPane) => void;
@@ -348,6 +364,36 @@ export const useBuffersStore = create<BuffersState>((set, get) => ({
       eol: "lf",
       mounted: false,
       kind: "git-graph",
+    };
+    set((s) => ({ buffers: [...s.buffers, buf], activePath: buf.path }));
+  },
+
+  // Git 工作台页面 Tab：单例；换页只改 page/name 并激活，绝不新建第二个标签。
+  // 关闭后重开沿用上次页面（模块级变量，不进 AppSettings —— 属会话内瞬时状态）。
+  openGitPage: (page) => {
+    const target = page ?? lastGitPage;
+    lastGitPage = target;
+    const name = gitPageLabel(target);
+    const existing = get().buffers.find((b) => b.kind === "git-page");
+    if (existing) {
+      set((s) => ({
+        activePath: existing.path,
+        buffers: s.buffers.map((b) =>
+          b.kind === "git-page" ? { ...b, page: target, name } : b,
+        ),
+      }));
+      return;
+    }
+    const buf: EditorBuffer = {
+      path: GIT_PAGE_BUFFER_PATH,
+      name,
+      content: "",
+      savedContent: "",
+      encoding: "utf-8",
+      eol: "lf",
+      mounted: false,
+      kind: "git-page",
+      page: target,
     };
     set((s) => ({ buffers: [...s.buffers, buf], activePath: buf.path }));
   },

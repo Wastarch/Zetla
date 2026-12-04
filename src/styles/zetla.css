@@ -9983,6 +9983,142 @@ body.row-resizing {
   cursor: pointer;
 }
 
+/* ── Git 工作台 · U0：仓库头附加按钮 / 右栏上下文面板 / git-page 占位页 ── */
+.git-head-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: var(--txt-3);
+  cursor: pointer;
+}
+.git-head-btn:hover { color: var(--accent); }
+
+.ctx-pane {
+  flex: none;
+  min-width: 300px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+}
+.ctx-tabs {
+  flex: none;
+  height: 26px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ctx-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--txt-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ctx-tab:hover { color: var(--txt); }
+.ctx-tab.on {
+  color: var(--txt);
+  border-bottom-color: var(--accent);
+}
+.ctx-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* 两层都常驻挂载：非当前层 visibility 隐藏（保活滚动位置 / 缩放档位 / 已加载 PDF） */
+.ctx-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.ctx-layer.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ctx-details {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  font-size: 11.5px;
+  color: var(--txt-2);
+}
+.ctx-details-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--txt);
+  font-size: 12px;
+}
+.ctx-details-empty {
+  color: var(--txt-3);
+  line-height: 1.6;
+}
+.ctx-details-note {
+  margin-top: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  color: var(--txt-3);
+  font-size: 10.5px;
+}
+
+.git-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+}
+.git-page-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--txt);
+}
+.git-page-counts {
+  color: var(--txt-3);
+  font-size: 11px;
+}
+.git-page-head .btn { margin-left: auto; }
+.git-page-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+.git-page-empty {
+  padding: 18px 14px;
+  font-size: 11.5px;
+  color: var(--txt-3);
+  line-height: 1.6;
+}
+
 /* 非文本缓冲激活时清掉渲染在 body 上的残留浮层（CM 补全/悬浮提示），
    否则切到 diff 后它们会盖在正文上形成灰色圆角遮挡块。
    注意不能连带隐藏 .drag-ghost——项目树拖拽在 diff 标签下仍需影像反馈。 */

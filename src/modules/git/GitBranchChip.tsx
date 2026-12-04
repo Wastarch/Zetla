@@ -1,9 +1,8 @@
-// Git 客户端集成 · G3：状态栏分支 chip（分支名 / detached 短哈希 / 脏点 / ahead-behind）。
+// Git 客户端集成 · G3 → U0：状态栏分支 chip（分支名 / detached 短哈希 / 脏点 / ahead-behind）。
 // 独立组件由 StatusBar 挂载；仅当 git 模块启用 + git 可用 + 打开仓库时渲染，避免污染核心状态栏。
 // 点击弹分支菜单：本地分支切换（当前高亮）+ 新建分支（输入态浮层，中文名可用）。
+// U0 起数据来自 gitRepoStore（状态单源），不再自行拉 status / branches。
 import { useEffect, useRef, useState } from "react";
-import { bus } from "@/core/bus";
-import { BusEvents } from "@/ipc/events";
 import { gitApi } from "@/ipc/invoke";
 import { useModuleList } from "@/modules/useModuleList";
 import { notify, useProjectStore } from "@/project/useProject";
@@ -13,18 +12,12 @@ import {
   aheadBehindLabel,
   branchChipLabel,
   branchNameError,
-  parseBranches,
   switchableBranches,
 } from "./branchModel";
-import { detectGit, gitErrorText } from "./gitClient";
+import { gitErrorText } from "./gitClient";
 import { publishGitMutation } from "./gitMutations";
-import { statusSnapshot } from "./statusModel";
-import type {
-  GitBranchItem,
-  GitDetect,
-  GitMutatedPayload,
-  GitStatusSnapshot,
-} from "@/types/git";
+import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
+import { changeCounts } from "./workbench/repoSummary";
 
 type Pos = { x: number; y: number };
 
@@ -33,10 +26,10 @@ export default function GitBranchChip() {
   const mods = useModuleList();
   const gitEnabled = mods.some((m) => m.id === "git" && m.enabled);
 
-  const [detect, setDetect] = useState<GitDetect | null>(null);
-  const [snapshot, setSnapshot] = useState<GitStatusSnapshot | null>(null);
-  const [branches, setBranches] = useState<GitBranchItem[]>([]);
-  const [revision, setRevision] = useState(0);
+  const detect = useGitRepoStore((s) => s.detect);
+  const snapshot = useGitRepoStore((s) => s.status.data);
+  const branches = useGitRepoStore((s) => s.branches.data) ?? [];
+
   const [menu, setMenu] = useState<Pos | null>(null);
   const [creating, setCreating] = useState(false);
   const [createPos, setCreatePos] = useState<Pos | null>(null);
@@ -47,52 +40,23 @@ export default function GitBranchChip() {
 
   useEffect(() => {
     if (!gitEnabled) return;
-    let alive = true;
-    void detectGit().then((d) => {
-      if (alive) setDetect(d);
-    });
-    return () => {
-      alive = false;
-    };
+    initGitRepoBridge();
+    void useGitRepoStore.getState().runDetect();
   }, [gitEnabled]);
 
-  // 任何 git 动作（含 Graph 内 checkout）→ 重读分支状态与分支列表
+  // 任何 git 动作（含 Graph 内 checkout）→ 由 gitRepoStore 的事件桥统一去抖刷新
   useEffect(() => {
-    return bus.on(BusEvents.gitMutated, (raw) => {
-      const payload = raw as GitMutatedPayload | undefined;
-      if (payload?.root && root && payload.root !== root) return;
-      setRevision((r) => r + 1);
-    });
-  }, [root]);
-
-  useEffect(() => {
-    if (!root || !gitEnabled || !detect?.available) {
-      setSnapshot(null);
-      setBranches([]);
-      return;
-    }
-    let alive = true;
-    void gitApi.status(root).then((raw) => {
-      if (alive) setSnapshot(statusSnapshot(raw));
-    }).catch(() => {
-      if (alive) setSnapshot(null);
-    });
-    void gitApi.branches(root).then((raw) => {
-      if (alive) setBranches(parseBranches(raw.raw));
-    }).catch(() => {
-      if (alive) setBranches([]);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [root, gitEnabled, detect?.available, revision]);
+    if (!root || !gitEnabled || !detect?.available) return;
+    const st = useGitRepoStore.getState();
+    void st.ensure("status");
+    void st.ensure("branches");
+  }, [root, gitEnabled, detect?.available]);
 
   if (!gitEnabled || !detect?.available || !root || !snapshot) return null;
 
   const label = branchChipLabel(snapshot);
   const ab = aheadBehindLabel(snapshot.ahead, snapshot.behind);
-  const changeCount =
-    snapshot.staged.length + snapshot.changes.length + snapshot.conflicts.length + snapshot.untracked.length;
+  const changeCount = changeCounts(snapshot).total;
   const dirty = changeCount > 0;
 
   const openMenu = () => {
