@@ -6,6 +6,8 @@
 //        作用于整组（顶层去重），重命名/打开文件仅单选可用
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MenuItem } from "@/ui/kit";
+import { useModuleList } from "@/modules/useModuleList";
+import { openFileHistory } from "@/modules/git/workbench/historyActions.ts";
 import { base, useProjectStore } from "./useProject";
 import { filterTopLevel } from "./treeDrop";
 
@@ -34,6 +36,8 @@ export function CtxMenu() {
   const osClip = useProjectStore((s) => s.osClip);
   const root = useProjectStore((s) => s.root);
   const sel = useProjectStore((s) => s.selected);
+  const mods = useModuleList();
+  const gitEnabled = mods.some((m) => m.id === "git" && m.enabled);
 
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
@@ -122,6 +126,18 @@ export function CtxMenu() {
         { label: "在资源管理器中打开", icon: "external", onClick: () => void revealInExplorer(p) },
         { label: "", icon: "", onClick: () => {} },
         { label: "删除", icon: "trash", danger: true, onClick: () => void removeEntries([p]) },
+        // U4：文件历史入口（git 模块启用时才出现；页签是单例 git-page）
+        ...(gitEnabled
+          ? [
+              { label: "", icon: "", onClick: () => {} },
+              { label: "查看文件历史", icon: "history", onClick: () => openFileHistory(p) },
+              {
+                label: "查看 Git Blame",
+                icon: "history",
+                onClick: () => openFileHistory(p, "blame"),
+              },
+            ]
+          : []),
       ];
   } else if (ctx?.kind === "dir" && ctx.path) {
     const d = ctx.path;

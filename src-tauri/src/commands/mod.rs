@@ -17,6 +17,8 @@ pub mod git_diff;
 pub mod git_sync;
 // U3：储藏命令
 pub mod git_stash;
+// U4：文件历史 / Blame / 历史版本读取与恢复
+pub mod git_history;
 pub mod image;
 // M2 · 图片插入 TikZ · P2：暂存图 manifest / 转正 / 安静清理
 pub mod image_staging;

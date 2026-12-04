@@ -17,6 +17,8 @@ import ChangeFilterBar from "./workbench/ChangeFilterBar";
 import { useChangeFilterStore } from "./workbench/changeFilterStore.ts";
 import { filterActive, filterGroups, formatNumstat, numstatFor } from "./workbench/changesModel.ts";
 import { useChangeActions } from "./workbench/useChangeActions.ts";
+import { currentBranch, hasRemotes, primaryRemote, pushRemote } from "./workbench/remoteActions.ts";
+import { openFileHistory } from "./workbench/historyActions.ts";
 import type { GitStatusEntry } from "@/types/git";
 
 type GroupKind = "conflicts" | "staged" | "changes" | "untracked";
@@ -69,6 +71,45 @@ export default function GitSCMView() {
     [actions],
   );
 
+  /**
+   * U4 收尾：Ctrl+Shift+Enter「提交并推送」。
+   * 提交成功即返回 true（清空消息），推送失败只写错误条 —— 已提交的事实不能被一条推送错误掩盖。
+   * 远程列表可能还没懒加载过，这里按需拉一次再解析目标远程。
+   */
+  const commitAndPush = useCallback(
+    async (message: string, amend: boolean): Promise<boolean> => {
+      if (!root) return false;
+      const res = await actions.commit(message, amend);
+      if (!res.ok) {
+        setCommitError(res.error ?? "提交失败");
+        return false;
+      }
+      setCommitError(null);
+      const branch = currentBranch();
+      if (!branch) {
+        setCommitError("已提交，但当前是 detached HEAD，无法推送");
+        return true;
+      }
+      const repo = useGitRepoStore.getState();
+      if (!repo.remotes.data) await repo.ensure("remotes");
+      if (!hasRemotes()) {
+        setCommitError("已提交，但没有配置远程。到「远程」页添加后即可推送");
+        return true;
+      }
+      const remote = primaryRemote();
+      const upstream = useGitRepoStore.getState().status.data?.upstream ?? null;
+      const out = await pushRemote(root, {
+        remote,
+        branch,
+        publish: !upstream,
+        forceWithLease: false,
+      });
+      if (!out.ok) setCommitError(`已提交，但推送失败：${out.error?.text ?? "未知错误"}`);
+      return true;
+    },
+    [actions, root],
+  );
+
   const ctxActions = (state: CtxState): CtxAction[] => {
     const { entry, group } = state;
     const acts: CtxAction[] = [];
@@ -92,6 +133,12 @@ export default function GitSCMView() {
       });
     }
     acts.push({ label: "复制路径", onClick: () => actions.copyPath(entry) });
+    // U4：文件历史入口（侧栏行右键；与项目树/标签页入口同一动作）
+    if (root) {
+      const abs = `${root.replace(/[\\/]+$/, "")}/${entry.path}`;
+      acts.push({ label: "查看文件历史", onClick: () => openFileHistory(abs) });
+      acts.push({ label: "查看 Git Blame", onClick: () => openFileHistory(abs, "blame") });
+    }
     return acts;
   };
 
@@ -246,6 +293,7 @@ export default function GitSCMView() {
         unstagedCount={snapshot.changes.length + snapshot.untracked.length}
         error={commitError}
         onCommit={commit}
+        onCommitAndPush={commitAndPush}
         onOpenTerminal={actions.openTerminal}
       />
 

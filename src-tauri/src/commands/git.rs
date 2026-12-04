@@ -380,7 +380,7 @@ pub(crate) fn exec(
 
 /// 路径白名单：相对项目根、无 .. / 绝对路径 / NUL；symlink 越界检查以最近存在祖先的规范路径为准
 /// （git rm 后的路径已不存在，不能强制要求路径存在）。
-fn validate_paths(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
+pub(crate) fn validate_paths(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
     if paths.is_empty() {
         return Err(git_error("至少选择一个文件", "validate_paths"));
     }
@@ -857,7 +857,7 @@ fn log_args(
 }
 
 /// 裁掉多取的第 limit+1 条记录，返回（裁剪后原文, 是否还有更早提交）
-fn trim_log_records(raw: &str, limit: usize) -> (String, bool) {
+pub(crate) fn trim_log_records(raw: &str, limit: usize) -> (String, bool) {
     let total = raw.matches('\u{1e}').count();
     if total <= limit {
         return (raw.to_string(), false);

@@ -115,11 +115,12 @@ eq(graph.title, "提交详情", "Graph 详情标题");
 eq(graph.note, null, "Graph 提交详情 U2 已接通，不再标注切片");
 const branches = detailsPlaceholder("git-page", "branches");
 eq(branches.title, "分支详情", "分支详情标题");
-// U3 已接通分支/远程/储藏详情（各自组件内含空态）→ note 为 null；历史仍挂 U4
+// U3 已接通分支/远程/储藏详情（各自组件内含空态）→ note 为 null；U4 起历史同理
 eq(branches.note, null, "分支详情 U3 已接通，不再标注切片");
 eq(detailsPlaceholder("git-page", "remotes").note, null, "远程详情 U3 已接通");
 eq(detailsPlaceholder("git-page", "stashes").note, null, "储藏详情 U3 已接通");
-check(detailsPlaceholder("git-page", "history").note?.includes("U4") === true, "历史详情标注 U4");
+// U4 起文件历史详情也已接通（HistoryDetails 内含空态）→ 全部页面 note 为 null
+eq(detailsPlaceholder("git-page", "history").note, null, "文件历史详情 U4 已接通");
 eq(detailsPlaceholder("text").note, null, "已接通页面不标注切片");
 
 console.log(`\n${total - failures}/${total} 通过`);

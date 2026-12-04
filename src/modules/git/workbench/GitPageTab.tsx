@@ -1,6 +1,6 @@
 // Git 工作台 · git-page 伪 buffer 的页面渲染入口。
 // changes（U1）：摘要 + 过滤 + 分组 + 批量 + 增删统计 + 构建产物建议 + 干净时空态；
-// branches / remotes / stashes（U3）：交给各自页面组件；history 仍为 U4 占位说明。
+// branches / remotes / stashes（U3）与 history（U4）交给各自页面组件。
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
@@ -30,6 +30,7 @@ import { gitPageIcon, gitPageLabel } from "./pageModel";
 import BranchesPage from "./BranchesPage";
 import RemotesPage from "./RemotesPage";
 import StashesPage from "./StashesPage";
+import HistoryPage from "./HistoryPage";
 import type { GitLogEntry, GitPage, GitStatusEntry } from "@/types/git";
 
 type GroupKind = "conflicts" | "staged" | "changes" | "untracked";
@@ -61,8 +62,9 @@ export default function GitPageTab({ page }: { page: GitPage }) {
     if (!root || !detect?.available) return;
     const st = useGitRepoStore.getState();
     void st.ensure("status");
-    void st.ensure("numstat");
-  }, [root, detect?.available]);
+    // 增删统计只有 changes 页用；其余页各自 ensure 自己的槽，避免白拉 numstat
+    if (page === "changes") void st.ensure("numstat");
+  }, [root, detect?.available, page]);
 
   // 干净态才拉最近 5 条提交；换项目 / 不再干净时清掉，避免旧仓库提交串页。
   // 只在 changes 页需要（其余页有自己的数据源），避免挂载时白发一次 log IPC。
@@ -85,25 +87,11 @@ export default function GitPageTab({ page }: { page: GitPage }) {
     };
   }, [page, root, detect?.available, snapshot?.clean]);
 
-  // U3 页面各自管理数据加载与动作；这里只做分派，避免 GitPageTab 膨胀
+  // U3/U4 页面各自管理数据加载与动作；这里只做分派，避免 GitPageTab 膨胀
   if (page === "branches") return <BranchesPage />;
   if (page === "remotes") return <RemotesPage />;
   if (page === "stashes") return <StashesPage />;
-
-  if (page !== "changes") {
-    // history 属 U4（文件历史），保持「未接通」说明而不是假入口
-    return (
-      <div className="git-page">
-        <div className="git-page-head">
-          <Icon name={gitPageIcon(page)} />
-          <span>{gitPageLabel(page)}</span>
-        </div>
-        <div className="git-page-empty">
-          该页面尚未接通（U4）。当前可用：变更总览、分支、远程、储藏、Git Graph。
-        </div>
-      </div>
-    );
-  }
+  if (page === "history") return <HistoryPage />;
 
   const counts = changeCounts(snapshot);
   const groups = filterGroups(snapshot ?? { staged: [], changes: [], conflicts: [], untracked: [] }, filter);

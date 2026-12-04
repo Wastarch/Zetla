@@ -3,6 +3,7 @@
 // 这里先把容器与「手动选择后锁定、页面变化才解锁」的规则定死。
 import { create } from "zustand";
 import type { ContextTab } from "./pageModel";
+import type { HistoryMode } from "../historyModel";
 
 /** 右栏详情可展示的选中对象种类 */
 export type WorkbenchSelectionKind = "commit" | "branch" | "remote" | "stash" | "history";
@@ -26,6 +27,11 @@ export interface GitWorkbenchState {
   /** 上一次 auto-follow 时的页面 key（kind:page） */
   contextKey: string;
   selection: WorkbenchSelection | null;
+  /** U4：文件历史页的目标（相对路径 + 当前视图），由项目树/标签页入口写入 */
+  historyTarget: HistoryTarget | null;
+  /** U4：只切「历史 / Blame」视图，保留当前文件 */
+  setHistoryMode: (mode: HistoryMode) => void;
+  setHistoryTarget: (target: HistoryTarget | null) => void;
   /** ContextPane 在页面变化时调用：换默认页签并解锁 */
   syncContext: (contextKey: string, fallback: ContextTab) => void;
   /** 用户点击页签（manual=true 锁定；auto=false 用于程序化切换） */
@@ -33,11 +39,27 @@ export interface GitWorkbenchState {
   setSelection: (selection: WorkbenchSelection | null) => void;
 }
 
+/** U4：文件历史页目标 */
+export interface HistoryTarget {
+  /** 相对项目根，正斜杠 */
+  path: string;
+  mode: HistoryMode;
+}
+
 export const useGitWorkbenchStore = create<GitWorkbenchState>((set, get) => ({
   tab: "pdf",
   locked: false,
   contextKey: "",
   selection: null,
+  historyTarget: null,
+
+  setHistoryMode: (mode) => {
+    const target = get().historyTarget;
+    if (!target) return;
+    set({ historyTarget: { ...target, mode } });
+  },
+
+  setHistoryTarget: (target) => set({ historyTarget: target }),
 
   syncContext: (contextKey, fallback) => {
     const s = get();

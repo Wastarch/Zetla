@@ -235,6 +235,11 @@ pub fn run() {
             commands::git_stash::git_stash_drop,
             commands::git_stash::git_stash_branch,
             commands::git_stash::git_stash_show,
+            // U4：文件历史 / Blame / 历史版本
+            commands::git_history::git_log_file,
+            commands::git_history::git_blame_file,
+            commands::git_history::git_show_file_at,
+            commands::git_history::git_restore_path_at,
             // G4：Graph 按任意引用（本地/远程/标签）过滤
             commands::git::git_refs,
             // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）

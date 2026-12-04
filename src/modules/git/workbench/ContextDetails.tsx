@@ -7,6 +7,7 @@ import CommitDetails from "./CommitDetails";
 import BranchDetails from "./BranchDetails";
 import RemoteDetails from "./RemoteDetails";
 import StashDetails from "./StashDetails";
+import HistoryDetails from "./HistoryDetails";
 import type { GitPage } from "@/types/git";
 
 export interface ContextDetailsProps {
@@ -20,6 +21,7 @@ export default function ContextDetails({ kind, page }: ContextDetailsProps) {
     if (page === "branches") return <BranchDetails />;
     if (page === "remotes") return <RemoteDetails />;
     if (page === "stashes") return <StashDetails />;
+    if (page === "history") return <HistoryDetails />;
   }
 
   const spec = detailsPlaceholder(kind, page);

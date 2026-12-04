@@ -9,7 +9,9 @@ import type {
   FileDoc,
   GitBranchesRaw,
   GitBranchListRaw,
+  GitBlameRaw,
   GitDetect,
+  GitFileAtRaw,
   GitIdentity,
   GitLogRaw,
   GitMutation,
@@ -579,6 +581,15 @@ export const gitApi = {
     call<GitMutation>("git_stash_branch", { root, name, index }),
   stashShow: (root: string, index: number) =>
     call<GitStashFilesRaw>("git_stash_show", { root, index }),
+  // U4：文件历史（--follow 分页）/ Blame / 历史版本读写
+  logFile: (root: string, path: string, skip: number, limit: number) =>
+    call<GitLogRaw>("git_log_file", { root, path, skip, limit }),
+  blameFile: (root: string, path: string, force: boolean) =>
+    call<GitBlameRaw>("git_blame_file", { root, path, force }),
+  showFileAt: (root: string, path: string, oid: string) =>
+    call<GitFileAtRaw>("git_show_file_at", { root, path, oid }),
+  restorePathAt: (root: string, path: string, oid: string) =>
+    call<GitMutation>("git_restore_path_at", { root, path, oid }),
 };
 
 // ── Diff 审阅（D0：结构化 hunk；D2 起精算命令陆续补齐）────────────

@@ -241,6 +241,29 @@ export interface NetLogPayload {
   stream: "stdout" | "stderr";
 }
 
+/** U4：git_blame_file 原文（`--line-porcelain`；解析在 blameModel.ts） */
+export interface GitBlameRaw {
+  root: string;
+  path: string;
+  /** 工作区文件字节数（文件已删除时为 0） */
+  size: number;
+  /** 超过 2 MiB 且未带 force → 未真正执行 blame，raw 为空 */
+  tooLarge: boolean;
+  raw: string;
+}
+
+/** U4：某一提交下的单文件内容（`git show <oid>:<path>` 解码后） */
+export interface GitFileAtRaw {
+  root: string;
+  path: string;
+  oid: string;
+  /** 原始字节数 */
+  size: number;
+  /** 二进制（前 8 KiB 含 NUL），此时 content 为空 */
+  binary: boolean;
+  content: string;
+}
+
 /** 前端消费的完整状态快照 */
 export interface GitStatusSnapshot extends GitBranchInfo {
   root: string;

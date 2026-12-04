@@ -48,6 +48,8 @@ export interface GitCommitBoxProps {
   /** 最近一次提交失败的错误原文（成功由调用方清空） */
   error: string | null;
   onCommit: (message: string, amend: boolean) => Promise<boolean>;
+  /** U4：提交后立刻推送（Ctrl+Shift+Enter）；未接远程的项目返回 false 时不清空消息 */
+  onCommitAndPush: (message: string, amend: boolean) => Promise<boolean>;
   onOpenTerminal: () => void;
 }
 
@@ -61,6 +63,7 @@ export default function GitCommitBox({
   unstagedCount,
   error,
   onCommit,
+  onCommitAndPush,
   onOpenTerminal,
 }: GitCommitBoxProps) {
   const initial = useRef<DrawerUi>(readUi());
@@ -87,6 +90,17 @@ export default function GitCommitBox({
   const commit = async () => {
     if (blocked || busy || !message.trim() || !identityReady) return;
     const ok = await onCommit(message, amend);
+    if (ok) {
+      setMessage("");
+      setAmend(false);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  };
+
+  // Ctrl+Shift+Enter：提交成功后立即推送；提交本身失败时保留消息与勾选
+  const commitAndPush = async () => {
+    if (blocked || busy || !message.trim() || !identityReady) return;
+    const ok = await onCommitAndPush(message, amend);
     if (ok) {
       setMessage("");
       setAmend(false);
@@ -156,10 +170,11 @@ export default function GitCommitBox({
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
-            void commit();
+            if (e.shiftKey) void commitAndPush();
+            else void commit();
           }
         }}
-        placeholder="提交消息（首行 subject，空行后正文；Ctrl+Enter 提交）"
+        placeholder="提交消息（首行 subject，空行后正文；Ctrl+Enter 提交，Ctrl+Shift+Enter 提交并推送）"
         disabled={blocked}
       />
       {subjectTooLong(message) && (
@@ -213,7 +228,11 @@ export default function GitCommitBox({
             type="button"
             className="btn primary mini-btn"
             disabled={!message.trim() || !identityReady || busy || blocked}
-            title={missingIdentity ? "请先配置 user.name / user.email" : "提交已暂存的变更"}
+            title={
+              missingIdentity
+                ? "请先配置 user.name / user.email"
+                : "提交已暂存的变更（Ctrl+Enter）；Ctrl+Shift+Enter 提交并推送"
+            }
             onClick={() => void commit()}
           >
             {busy ? "处理中…" : "提交"}

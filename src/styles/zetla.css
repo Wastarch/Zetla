@@ -11515,3 +11515,183 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 }
 .ctx-net-log summary { cursor: pointer; color: var(--txt-2); font-family: var(--font-ui); font-size: 10px; }
 .ctx-net-log > div { white-space: pre-wrap; word-break: break-all; }
+
+/* ── Git 工作台 · U4：文件历史 / Blame（全走语义 token，不引入模块色板） ── */
+
+.git-page-head .hist-target {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--txt);
+}
+.git-page-head .hist-dir {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+}
+.hist-modes { display: inline-flex; gap: 3px; flex: none; }
+.hist-modes .btn[disabled] { opacity: 0.55; }
+
+/* 历史列表：沿用侧栏行的密度（24–26px），不用卡片 */
+.hist-list { padding: 4px 0 10px; }
+.hist-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  border-left: 2px solid transparent;
+  color: var(--txt-1);
+  font-size: 11.5px;
+  cursor: default;
+  user-select: none;
+}
+.hist-row:hover { background: var(--bg-2); }
+.hist-row.selected { background: var(--bg-2); border-left-color: var(--accent); }
+.hist-oid {
+  flex: none;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+}
+.hist-row.selected .hist-oid { color: var(--accent); }
+.hist-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hist-author {
+  flex: 0 1 130px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--txt-3);
+  font-size: 10.5px;
+}
+.hist-time { flex: none; color: var(--txt-3); font-size: 10px; }
+.hist-more { margin: 8px 10px 0; }
+
+/* Blame 大文件提示 */
+.hist-blame-warn { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.hist-blame-hint { color: var(--txt-3); font-size: 10.5px; line-height: 1.6; }
+.hist-blame-hint code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--bg-2);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+}
+.hist-blame-actions { display: flex; gap: 6px; }
+
+/* Blame 表：行号 / 提交 / 作者 / 内容；轨道色按提交首次出现顺序分配 */
+.blame-table { padding-bottom: 16px; }
+.blame-head,
+.blame-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  line-height: 20px;
+  white-space: pre;
+}
+.blame-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--txt-3);
+  font-size: 10px;
+  font-weight: 600;
+}
+.blame-row {
+  border-left: 2px solid var(--blame-tone, transparent);
+  color: var(--txt-1);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+}
+.blame-row:hover { background: var(--bg-2); }
+.blame-gutter {
+  flex: 0 0 46px;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+  text-align: right;
+}
+.blame-head .blame-gutter { text-align: right; }
+.blame-oid {
+  flex: 0 0 58px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--blame-tone, var(--txt-2));
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.blame-head .blame-oid { color: var(--txt-3); cursor: default; font-family: var(--font-ui); }
+.blame-oid:hover { text-decoration: underline; }
+.blame-author {
+  flex: 0 0 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--txt-3);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+}
+.blame-code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* 六档轨道色：同一提交恒定同色，相邻块必不同（只看颜色，不引入新色板） */
+.blame-row.blame-tone-0 { --blame-tone: var(--accent); }
+.blame-row.blame-tone-1 { --blame-tone: var(--warn); }
+.blame-row.blame-tone-2 { --blame-tone: color-mix(in srgb, var(--accent) 55%, var(--txt-2)); }
+.blame-row.blame-tone-3 { --blame-tone: color-mix(in srgb, var(--warn) 55%, var(--txt-2)); }
+.blame-row.blame-tone-4 { --blame-tone: var(--txt-2); }
+.blame-row.blame-tone-5 { --blame-tone: var(--txt-3); }
+
+/* 右栏历史详情 */
+.hist-details .hist-clear { margin-left: auto; padding: 0 5px; height: 18px; }
+.hist-detail-scroll { padding: 2px 0 8px; }
+.hist-message {
+  max-height: 140px;
+  overflow: auto;
+  padding: 5px 6px;
+  border-radius: 3px;
+  background: var(--bg-2);
+  color: var(--txt-2);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+.hist-preview-meta { margin-bottom: 6px; color: var(--txt-3); font-size: 10.5px; }
+.hist-preview {
+  max-height: 46vh;
+  overflow: auto;
+  margin: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--txt-1);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+}
+
+/* 文件历史页头：视图切换组右对齐，后续按钮不再各自吸收剩余空间 */
+.git-page-head .hist-modes { margin-left: auto; }
+.git-page-head .hist-modes .btn,
+.git-page-head .hist-modes ~ .btn { margin-left: 0; }
