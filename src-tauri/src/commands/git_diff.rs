@@ -130,8 +130,10 @@ impl Endpoint {
     /// 工作区/暂存区端点沿用纯内容 key（同内容必然同 PDF），返回 None 保持旧缓存有效。
     fn cache_scope(&self) -> Option<String> {
         match self {
+            // 前缀直接用 as_str()：端点名只在 as_str 里写一份，避免缓存 key 与协议漂移
             Endpoint::Commit { base, target } => Some(format!(
-                "commit-vs-parent:{}:{}",
+                "{}:{}:{}",
+                self.as_str(),
                 base.as_deref().unwrap_or("root"),
                 target
             )),
@@ -578,7 +580,7 @@ pub async fn diff_compile(
 ) -> Result<DiffCompileAck, String> {
     let side = Side::parse(&side)?;
     let endpoint = Endpoint::parse(
-        endpoint.as_deref().unwrap_or("worktree-vs-head"),
+        endpoint.as_deref().unwrap_or(Endpoint::Worktree.as_str()),
         base_oid.as_deref(),
         target_oid.as_deref(),
     )?;
