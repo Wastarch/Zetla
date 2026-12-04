@@ -8,14 +8,19 @@ import type {
   BuildArtifact,
   FileDoc,
   GitBranchesRaw,
+  GitBranchListRaw,
   GitDetect,
   GitIdentity,
   GitLogRaw,
   GitMutation,
   GitNumstatRaw,
   GitRefsRaw,
+  GitRemotesRaw,
   GitShowRaw,
+  GitStashFilesRaw,
+  GitStashListRaw,
   GitStatusRaw,
+  GitSyncPreview,
   ImportImageResult,
   ProjectConfig,
   ProjectEntry,
@@ -517,6 +522,63 @@ export const gitApi = {
   /** U1：把构建产物建议行追加到项目根 .gitignore；后端白名单校验 + 去重，绝不自动调用 */
   gitignoreAppend: (root: string, lines: string[]) =>
     call<GitMutation>("git_gitignore_append", { root, lines }),
+
+  // ── U3：分支 / 远程 / 储藏 ──────────────────────────────────
+  /** 本地 + 远程分支富列表原文（tip/upstream/↑↓/时间/摘要） */
+  branchList: (root: string) => call<GitBranchListRaw>("git_branch_list", { root }),
+  branchRename: (root: string, oldName: string, newName: string) =>
+    call<GitMutation>("git_branch_rename", { root, old: oldName, new: newName }),
+  /** force=true 才走 -D；前端必须二次确认（未合并分支会丢提交） */
+  branchDelete: (root: string, name: string, force: boolean) =>
+    call<GitMutation>("git_branch_delete", { root, name, force }),
+  branchMerge: (root: string, name: string) =>
+    call<GitMutation>("git_branch_merge", { root, name }),
+  branchRebase: (root: string, name: string) =>
+    call<GitMutation>("git_branch_rebase", { root, name }),
+  /** 按 git 状态文件中止 merge/rebase/cherry-pick/revert，不信任前端传操作名 */
+  abortOperation: (root: string) => call<GitMutation>("git_abort_operation", { root }),
+  remotes: (root: string) => call<GitRemotesRaw>("git_remotes", { root }),
+  remoteAdd: (root: string, name: string, url: string) =>
+    call<GitMutation>("git_remote_add", { root, name, url }),
+  remoteSetUrl: (root: string, name: string, url: string) =>
+    call<GitMutation>("git_remote_set_url", { root, name, url }),
+  remoteRemove: (root: string, name: string) =>
+    call<GitMutation>("git_remote_remove", { root, name }),
+  /** 网络命令统一带 opId（与 git:net-log 行流对齐）；remote 为空表示 fetch --all */
+  fetch: (root: string, opId: string, remote: string | null, prune: boolean) =>
+    call<GitMutation>("git_fetch", { root, opId, remote, prune }),
+  pull: (root: string, opId: string, mode: "merge" | "rebase") =>
+    call<GitMutation>("git_pull", { root, opId, mode }),
+  push: (
+    root: string,
+    opId: string,
+    remote: string,
+    branch: string,
+    setUpstream: boolean,
+    forceWithLease: boolean,
+  ) =>
+    call<GitMutation>("git_push", {
+      root,
+      opId,
+      remote,
+      branch,
+      setUpstream,
+      forceWithLease,
+    }),
+  syncPreview: (root: string) => call<GitSyncPreview>("git_sync_preview", { root }),
+  stashList: (root: string) => call<GitStashListRaw>("git_stash_list", { root }),
+  stashPush: (root: string, message: string | null, includeUntracked: boolean) =>
+    call<GitMutation>("git_stash_push", { root, message, includeUntracked }),
+  stashApply: (root: string, index: number) =>
+    call<GitMutation>("git_stash_apply", { root, index }),
+  stashPop: (root: string, index: number) =>
+    call<GitMutation>("git_stash_pop", { root, index }),
+  stashDrop: (root: string, index: number) =>
+    call<GitMutation>("git_stash_drop", { root, index }),
+  stashBranch: (root: string, name: string, index: number) =>
+    call<GitMutation>("git_stash_branch", { root, name, index }),
+  stashShow: (root: string, index: number) =>
+    call<GitStashFilesRaw>("git_stash_show", { root, index }),
 };
 
 // ── Diff 审阅（D0：结构化 hunk；D2 起精算命令陆续补齐）────────────

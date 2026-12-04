@@ -11110,3 +11110,408 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .git-create-err { color: var(--warn); font-size: 10.5px; margin-top: 6px; }
 .git-create-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
 .git-create-actions .btn.primary { background: var(--accent); color: var(--bg-1); }
+
+/* ── Git 工作台 · U3：分支 / 远程 / 储藏页 + 右栏详情 + 轻量弹窗（全走语义 token） ── */
+
+/* 页头搜索框（分支 / 储藏页共用） */
+.git-page-search {
+  width: 180px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--txt);
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+.git-page-search:focus { outline: none; border-color: var(--accent); }
+
+/* 分支行 */
+.git-ref-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-left: 2px solid transparent;
+  color: var(--txt-1);
+  font-size: 11.5px;
+  cursor: default;
+  user-select: none;
+}
+.git-ref-row:hover { background: var(--bg-2); }
+.git-ref-row.selected { background: var(--bg-2); border-left-color: var(--accent); }
+.git-ref-row.current .git-ref-name { color: var(--accent); font-weight: 600; }
+.git-ref-mark { flex: 0 0 10px; color: var(--txt-3); font-size: 10px; text-align: center; }
+.git-ref-row.current .git-ref-mark { color: var(--accent); }
+.git-ref-main { display: flex; align-items: baseline; gap: 5px; flex: 0 1 auto; min-width: 0; }
+.git-ref-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.git-ref-remote,
+.git-ref-upstream {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--txt-3);
+  font-size: 9.5px;
+}
+.git-ref-track {
+  flex: none;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+}
+.git-ref-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--txt-3);
+  font-size: 10.5px;
+}
+.git-ref-time { flex: none; color: var(--txt-3); font-size: 10px; }
+.git-ref-more {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--txt-3);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+.git-ref-row:hover .git-ref-more,
+.git-remote-row:hover .git-ref-more,
+.git-stash-row:hover .git-ref-more { opacity: 1; }
+.git-ref-more:hover { background: var(--bg); color: var(--txt); }
+
+/* 远程列表行 */
+.git-remote-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-left: 2px solid transparent;
+  font-size: 11.5px;
+  cursor: default;
+  user-select: none;
+}
+.git-remote-row:hover { background: var(--bg-2); }
+.git-remote-row.selected { background: var(--bg-2); border-left-color: var(--accent); }
+.git-remote-name { flex: none; color: var(--txt); font-weight: 600; }
+.git-remote-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+}
+.git-remote-default,
+.git-remote-count { flex: none; color: var(--txt-3); font-size: 10px; }
+
+/* 远程同步卡 */
+.git-sync-card {
+  margin: 8px 10px 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+}
+.git-sync-head { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
+.git-sync-head .ic { color: var(--accent); }
+.git-sync-branch { color: var(--txt); font-weight: 600; }
+.git-sync-upstream { color: var(--txt-3); font-size: 10.5px; }
+.git-sync-ab {
+  color: var(--txt-2);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10.5px;
+}
+.git-sync-last { margin-left: auto; color: var(--txt-3); font-size: 10px; }
+.git-sync-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.git-sync-mode { display: inline-flex; align-items: center; gap: 4px; color: var(--txt-3); font-size: 10px; }
+.git-sync-mode select {
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-2);
+  color: var(--txt-1);
+  font: inherit;
+  font-size: 10px;
+}
+.git-sync-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line-soft);
+  color: var(--txt-2);
+  font-size: 10.5px;
+}
+.git-sync-progress { margin-top: 8px; }
+.git-sync-progress-bar {
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: git-sync-run 1.1s linear infinite;
+}
+@keyframes git-sync-run {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+.git-sync-progress > span { display: block; margin-top: 5px; color: var(--txt-3); font-size: 10px; }
+.git-sync-log {
+  max-height: 76px;
+  overflow: auto;
+  margin-top: 4px;
+  padding: 5px 6px;
+  border-radius: 3px;
+  background: var(--bg-2);
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.git-sync-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 7px;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  color: var(--warn);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.git-sync-error span { flex: 1 1 auto; word-break: break-word; }
+.git-sync-conflict {
+  margin-top: 8px;
+  padding: 6px 7px;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  color: var(--txt-1);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.git-sync-conflict .btn { margin-top: 6px; }
+
+/* 储藏列表 */
+.git-stash-list { padding: 4px 0 8px; }
+.git-stash-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-left: 2px solid transparent;
+  font-size: 11.5px;
+  cursor: default;
+  user-select: none;
+}
+.git-stash-row:hover { background: var(--bg-2); }
+.git-stash-row.selected { background: var(--bg-2); border-left-color: var(--accent); }
+.git-stash-index {
+  flex: none;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+}
+.git-stash-main { display: flex; align-items: baseline; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.git-stash-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--txt-1); }
+.git-stash-branch {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--txt-3);
+  font-size: 9.5px;
+}
+.git-stash-time { flex: none; color: var(--txt-3); font-size: 10px; }
+.git-stash-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.git-stash-actions .btn { padding: 0 6px; height: 20px; font-size: 10px; }
+
+/* 轻量弹窗（分支名 / 远程表单 / 储藏） */
+.git-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.git-modal {
+  width: 380px;
+  max-width: calc(100vw - 40px);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-1);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+.git-modal-title {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--txt);
+  font-size: 12px;
+  font-weight: 600;
+}
+.git-modal-body { padding: 12px; }
+.git-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.git-modal-input,
+.git-modal-field input {
+  width: 100%;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--txt);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.git-modal-input:focus,
+.git-modal-field input:focus { outline: none; border-color: var(--accent); }
+.git-modal-field { display: block; margin-bottom: 8px; }
+.git-modal-field > span { display: block; margin-bottom: 4px; color: var(--txt-3); font-size: 10.5px; }
+.git-modal-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  color: var(--txt-2);
+  font-size: 11px;
+}
+.git-modal-error {
+  margin-top: 8px;
+  padding: 6px 7px;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  color: var(--warn);
+  font-size: 10.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+/* 右栏详情公共块（分支 / 远程 / 储藏共用） */
+.ctx-kv {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ctx-kv > span:first-child { flex: 0 0 76px; color: var(--txt-3); }
+.ctx-kv > span:last-child,
+.ctx-kv > code { flex: 1 1 auto; min-width: 0; color: var(--txt-1); word-break: break-word; }
+.ctx-kv code { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 10.5px; }
+.ctx-kv-wrap { white-space: pre-wrap; }
+.ctx-badge {
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 9.5px;
+}
+.ctx-branch-name {
+  margin: 2px 0 8px;
+  color: var(--txt);
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-all;
+}
+.ctx-muted { color: var(--txt-3); font-weight: 400; }
+.ctx-branch-subject {
+  margin: 6px 0 2px;
+  color: var(--txt-2);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.ctx-section-title {
+  margin: 12px 0 5px;
+  color: var(--txt-2);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.ctx-commit-list { display: flex; flex-direction: column; gap: 1px; }
+.ctx-commit-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--txt-1);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-commit-row:hover { background: var(--bg-2); }
+.ctx-commit-row code {
+  flex: none;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+}
+.ctx-commit-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ctx-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  color: var(--txt-1);
+  font-size: 11px;
+}
+.ctx-file-path { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ctx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+.ctx-actions .btn { font-size: 10.5px; }
+.ctx-net-result { margin-top: 2px; }
+.ctx-net-error {
+  margin-top: 5px;
+  padding: 6px 7px;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  color: var(--warn);
+  font-size: 10.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.ctx-net-log {
+  margin-top: 6px;
+  color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+.ctx-net-log summary { cursor: pointer; color: var(--txt-2); font-family: var(--font-ui); font-size: 10px; }
+.ctx-net-log > div { white-space: pre-wrap; word-break: break-all; }

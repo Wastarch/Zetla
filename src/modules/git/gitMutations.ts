@@ -36,6 +36,7 @@ const REFRESH_POLICY: Record<GitMutationAction, "full" | "paths" | "refs"> = {
   push: "refs",
   stash: "paths",
   gitignore: "paths",
+  remote: "refs",
 };
 
 /**

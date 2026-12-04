@@ -1,9 +1,12 @@
-// Git 工作台 · 右栏详情路由：Graph 选中提交 → U2 的 CommitDetails；其余页面仍按占位说明。
-// 不渲染无行为的按钮（AGENTS.md：不做假入口）；分支 / 远程 / 储藏 / 文件历史详情在 U3–U4 接通。
+// Git 工作台 · 右栏详情路由：由「当前页面」决定挂哪个详情组件，选中对象只决定组件内的内容。
+// 这样跨页残留的 selection 不会让右栏显示别的页面的详情；跳转类动作（如远程详情点跟踪分支）
+// 由动作自己切页面（openGitPage），右栏随之跟随，不需要在这里做兼容分支。
 import { Icon } from "@/ui/Icon";
 import { detailsPlaceholder } from "./pageModel";
-import { useGitWorkbenchStore } from "./gitWorkbenchStore";
 import CommitDetails from "./CommitDetails";
+import BranchDetails from "./BranchDetails";
+import RemoteDetails from "./RemoteDetails";
+import StashDetails from "./StashDetails";
 import type { GitPage } from "@/types/git";
 
 export interface ContextDetailsProps {
@@ -12,8 +15,12 @@ export interface ContextDetailsProps {
 }
 
 export default function ContextDetails({ kind, page }: ContextDetailsProps) {
-  const selection = useGitWorkbenchStore((s) => s.selection);
-  if (kind === "git-graph" && selection?.kind === "commit") return <CommitDetails />;
+  if (kind === "git-graph") return <CommitDetails />;
+  if (kind === "git-page") {
+    if (page === "branches") return <BranchDetails />;
+    if (page === "remotes") return <RemoteDetails />;
+    if (page === "stashes") return <StashDetails />;
+  }
 
   const spec = detailsPlaceholder(kind, page);
   return (

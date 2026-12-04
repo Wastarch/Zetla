@@ -211,6 +211,30 @@ pub fn run() {
             // U2：从指定提交建分支（不切换）/ Revert（冲突结构化回执）
             commands::git::git_branch_create_at,
             commands::git::git_revert,
+            // U3：分支富列表 / 重命名 / 删除 / 合并 / 变基 / 中止操作
+            commands::git::git_branch_list,
+            commands::git::git_branch_rename,
+            commands::git::git_branch_delete,
+            commands::git::git_branch_merge,
+            commands::git::git_branch_rebase,
+            commands::git::git_abort_operation,
+            // U3：远程管理与网络命令（exec_net；只允许 --force-with-lease）
+            commands::git_sync::git_remotes,
+            commands::git_sync::git_remote_add,
+            commands::git_sync::git_remote_set_url,
+            commands::git_sync::git_remote_remove,
+            commands::git_sync::git_fetch,
+            commands::git_sync::git_pull,
+            commands::git_sync::git_push,
+            commands::git_sync::git_sync_preview,
+            // U3：储藏
+            commands::git_stash::git_stash_list,
+            commands::git_stash::git_stash_push,
+            commands::git_stash::git_stash_apply,
+            commands::git_stash::git_stash_pop,
+            commands::git_stash::git_stash_drop,
+            commands::git_stash::git_stash_branch,
+            commands::git_stash::git_stash_show,
             // G4：Graph 按任意引用（本地/远程/标签）过滤
             commands::git::git_refs,
             // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）

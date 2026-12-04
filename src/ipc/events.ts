@@ -33,6 +33,8 @@ export const RustEvents = {
   zoteroStatus: "zotero:status",
   /** Zotero 联动 · P1：受管 .bib 变更（payload = ZoteroBibChanged，见 types/zotero.ts） */
   zoteroBibChanged: "zotero:bib-changed",
+  /** U3：网络命令逐行日志（payload = NetLogPayload，见 types/git.ts） */
+  gitNetLog: "git:net-log",
 } as const;
 
 /** 前端内部总线事件名（bus.emit/on，见 core/bus.ts） */

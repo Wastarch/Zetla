@@ -253,6 +253,7 @@ fn run_git_at(
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
             conflicts: Vec::new(),
             operation: None,
+            timed_out: false,
         };
         return Err(err_text(e));
     }

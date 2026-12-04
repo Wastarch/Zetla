@@ -44,6 +44,8 @@ export interface GitErrorPayload {
   conflicts?: string[];
   /** U2：冲突所在操作，供 UI 选择中止入口 */
   operation?: string | null;
+  /** U3：网络命令超时（180s 被杀），UI 给「检查网络/代理」文案 */
+  timedOut?: boolean;
 }
 
 /** porcelain v2 单条变更记录（XY 两位状态码原样保留） */
@@ -104,7 +106,9 @@ export type GitMutationAction =
   | "push"
   | "stash"
   /** U1：追加 .gitignore 建议行（工作区元数据变化，不触碰已有文本缓冲） */
-  | "gitignore";
+  | "gitignore"
+  /** U3：远程增删改（只动 refs/config，不碰工作区） */
+  | "remote";
 
 /** git:mutated 总线负载（改盘时前端走 externalReload / 项目树刷新） */
 export interface GitMutatedPayload {
@@ -186,6 +190,55 @@ export interface GitCommitDetail {
 export interface GitRefBadge {
   kind: "head" | "branch" | "remote" | "tag";
   name: string;
+}
+
+// ── U3：分支富列表 / 远程 / 同步预检 / 储藏 ─────────────────────
+
+/** U3：git_branch_list 原文（for-each-ref；RS 记录、NUL 字段，解析在 branchListModel.ts） */
+export interface GitBranchListRaw {
+  root: string;
+  raw: string;
+}
+
+/** U3：git_remotes 两段原文（`remote -v` + `refs/remotes` 的 symref；解析在 remoteModel.ts） */
+export interface GitRemotesRaw {
+  root: string;
+  remotes: string;
+  refs: string;
+}
+
+/** U3：同步预检（upstream / ahead / behind / incoming / outgoing 前 20 条） */
+export interface GitSyncPreview {
+  root: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** 与 git_log_page 同格式的 log 原文，前端 parseLog 解析 */
+  incoming: string;
+  outgoing: string;
+  incomingTotal: number;
+  outgoingTotal: number;
+}
+
+/** U3：git_stash_list 原文（%gd / %ct / %gs，解析在 stashModel.ts） */
+export interface GitStashListRaw {
+  root: string;
+  raw: string;
+}
+
+/** U3：git_stash_show 的 numstat 原文 */
+export interface GitStashFilesRaw {
+  root: string;
+  index: number;
+  raw: string;
+}
+
+/** U3：git:net-log 推送到前端的一行网络日志 */
+export interface NetLogPayload {
+  /** 同一次网络操作的 id；前端丢弃过期行 */
+  opId: string;
+  line: string;
+  stream: "stdout" | "stderr";
 }
 
 /** 前端消费的完整状态快照 */

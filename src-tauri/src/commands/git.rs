@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 /// 单条命令 stdout/stderr 收集上限（8 MiB）；超限直接报错，避免恶意/巨型仓库撑爆内存
-const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 
 /// 本地 git 命令超时：pre-commit 钩子挂起 / 网络盘仓库 / 巨型仓库兜底，超时即 kill。
 /// U3 的网络命令（fetch/pull/push）另走更长的 exec_net 超时，不共用此值。
@@ -82,7 +82,7 @@ fn read_capped<R: Read>(mut pipe: R) -> Vec<u8> {
 }
 
 /// 等待子进程退出，超时 kill（读取线程由调用方管理）
-fn wait_child(mut child: std::process::Child, timeout: Duration) -> Result<ExitStatus, CaptureError> {
+pub(crate) fn wait_child(mut child: std::process::Child, timeout: Duration) -> Result<ExitStatus, CaptureError> {
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -243,6 +243,9 @@ pub struct GitError {
     /// U2：冲突发生时的操作名（revert / merge / rebase / cherry-pick），供 UI 选择中止入口。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<String>,
+    /// U3：网络命令是否超时被杀（前端据此给「检查网络/代理」文案，而不是当普通失败）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
 }
 
 impl std::fmt::Display for GitError {
@@ -251,7 +254,7 @@ impl std::fmt::Display for GitError {
     }
 }
 
-fn git_error(message: impl Into<String>, command: &str) -> GitError {
+pub(crate) fn git_error(message: impl Into<String>, command: &str) -> GitError {
     GitError {
         message: message.into(),
         command: command.to_string(),
@@ -259,6 +262,7 @@ fn git_error(message: impl Into<String>, command: &str) -> GitError {
         stderr: String::new(),
         conflicts: Vec::new(),
         operation: None,
+        timed_out: false,
     }
 }
 
@@ -267,7 +271,7 @@ fn exe_name() -> &'static str {
 }
 
 ///  augmented PATH：受管 TeX 目录在前（与终端一致），原 PATH 在后
-fn augmented_path(app: &AppHandle) -> OsString {
+pub(crate) fn augmented_path(app: &AppHandle) -> OsString {
     let mut dirs: Vec<PathBuf> = crate::commands::compile::engine_search_dirs(Some(app));
     if let Some(path) = env::var_os("PATH") {
         dirs.extend(env::split_paths(&path));
@@ -305,7 +309,7 @@ pub(crate) fn find_git(app: &AppHandle) -> Option<PathBuf> {
 /// 字节原样返回是关键：diff 正文是文件原始字节（可能 GBK），不能在此处 lossy 解码。
 /// stdin 收字节而不是 `&str`：`git apply` 的补丁正文来自 `git diff` 的原始输出，
 /// GBK 仓库的补丁同样不是 UTF-8（先解码再写回会把字节改坏、补丁对不上）。
-fn exec_bytes(
+pub(crate) fn exec_bytes(
     app: &AppHandle,
     root: &Path,
     args: &[&str],
@@ -356,6 +360,7 @@ fn exec_bytes_at(
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
             conflicts: Vec::new(),
             operation: None,
+            timed_out: false,
         });
     }
     Ok(out.stdout)
@@ -363,7 +368,7 @@ fn exec_bytes_at(
 
 /// 文本类命令（status / version / config / commit 回执等）的便捷包装。
 /// 注意：diff 正文禁止走这里——请用 exec_bytes + 按文件编码解码。
-fn exec(
+pub(crate) fn exec(
     app: &AppHandle,
     root: &Path,
     args: &[&str],
@@ -1394,7 +1399,7 @@ fn oid_regex_ok(oid: &str) -> bool {
 
 /// 分支名合法性预校验（纯函数）：与 `git check-ref-format --branch` 同口径的常见拒绝项；
 /// 最终仍由 git 自身校验（Rust 侧再跑一次 check-ref-format，防绕过前端）。
-fn validate_branch_name(name: &str) -> Result<(), GitError> {
+pub(crate) fn validate_branch_name(name: &str) -> Result<(), GitError> {
     let bad = name.is_empty()
         || name.starts_with('-')
         || name.contains('\0')
@@ -1495,7 +1500,7 @@ pub async fn git_branch_create(
 
 /// U2：读取当前未合并（冲突）路径。冲突态里的 `git diff --diff-filter=U` 本身会成功返回，
 /// 只在读取失败时降级为空列表——不能让它盖掉真正的 revert 失败原因。
-fn unmerged_paths(app: &AppHandle, root: &Path) -> Vec<String> {
+pub(crate) fn unmerged_paths(app: &AppHandle, root: &Path) -> Vec<String> {
     let raw = exec(
         app,
         root,
@@ -1540,6 +1545,212 @@ pub async fn git_branch_create_at(
         paths: Vec::new(),
         // 只写 refs，不动工作区：前端按 branch 发事件刷 Graph / chip，不重读缓冲
         mutating: false,
+    })
+}
+
+// ── U3：分支富列表 / 重命名 / 删除 / 合并 / 变基 / 中止操作 ─────────
+
+/// for-each-ref 字段：HEAD 标记、短名、完整 ref、oid、upstream、track、时间、subject、symref。
+/// 记录以 RS 分隔、字段 NUL 分隔，解析交给前端 branchListModel.ts（可 Node 单测）。
+const BRANCH_LIST_FORMAT: &str = "%(HEAD)%00%(refname:short)%00%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track)%00%(committerdate:unix)%00%(subject)%00%(symref)%x1e";
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchListRaw {
+    pub root: String,
+    pub raw: String,
+}
+
+/// U3：本地 + 远程分支富列表（一次 git 进程拿齐 tip/upstream/↑↓/时间/摘要）。
+/// 远程符号引用 `refs/remotes/<name>/HEAD` 也返回，前端按 symref 过滤。
+#[tauri::command(async)]
+pub async fn git_branch_list(app: AppHandle, root: String) -> Result<GitBranchListRaw, GitError> {
+    let raw = exec(
+        &app,
+        Path::new(&root),
+        &[
+            "for-each-ref",
+            &format!("--format={BRANCH_LIST_FORMAT}"),
+            "refs/heads",
+            "refs/remotes",
+        ],
+        None,
+    )?;
+    Ok(GitBranchListRaw { root, raw })
+}
+
+/// U3：merge / rebase / pull 的共同前置——已跟踪文件必须干净。
+/// 未跟踪文件（构建产物）不阻止操作，避免把用户逼去提交垃圾文件。
+pub(crate) fn ensure_tracked_clean(
+    app: &AppHandle,
+    root: &Path,
+    action: &str,
+) -> Result<(), GitError> {
+    let status = exec(
+        app,
+        root,
+        &["status", "--porcelain", "--untracked-files=no", "-z"],
+        None,
+    )?;
+    if status.chars().any(|c| !c.is_whitespace() && c != '\0') {
+        return Err(git_error(
+            format!("工作区有未提交改动，无法{action}。请先提交或储藏后再试。"),
+            "ensure_tracked_clean",
+        ));
+    }
+    Ok(())
+}
+
+/// 合并/变基失败时把未合并路径与操作名结构化回 GitError（UI 据此给中止入口）。
+fn with_conflicts(
+    app: &AppHandle,
+    root: &Path,
+    action: &str,
+    operation: &str,
+    mut err: GitError,
+) -> GitError {
+    let conflicts = unmerged_paths(app, root);
+    if !conflicts.is_empty() {
+        err.message = format!("{action}冲突：{}", conflicts.join("、"));
+        if !err.stderr.is_empty() {
+            err.stderr.push('\n');
+        }
+        err.stderr.push_str(&format!("冲突文件：{}", conflicts.join("、")));
+        err.operation = Some(operation.to_string());
+        err.conflicts = conflicts;
+    }
+    err
+}
+
+/// U3：重命名分支（`git branch -m`）。old 允许是当前分支；新名走双重校验。
+#[tauri::command(async)]
+pub async fn git_branch_rename(
+    app: AppHandle,
+    root: String,
+    old: String,
+    new: String,
+) -> Result<GitMutation, GitError> {
+    validate_branch_name(&old)?;
+    validate_branch_name(&new)?;
+    let root_path = Path::new(&root);
+    exec(&app, root_path, &["check-ref-format", "--branch", &new], None)?;
+    exec(&app, root_path, &["branch", "-m", &old, &new], None)?;
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        mutating: false,
+    })
+}
+
+/// U3：删除分支。当前分支明确拒绝（git 也会拒绝，但这里给可读文案）；
+/// force=false 走 `-d`（未合并拒绝），force=true 才走 `-D`（前端必须二次确认）。
+#[tauri::command(async)]
+pub async fn git_branch_delete(
+    app: AppHandle,
+    root: String,
+    name: String,
+    force: bool,
+) -> Result<GitMutation, GitError> {
+    validate_branch_name(&name)?;
+    let root_path = Path::new(&root);
+    let current = exec(
+        &app,
+        root_path,
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+        None,
+    )
+    .unwrap_or_default();
+    if current.trim() == name {
+        return Err(git_error(
+            "不能删除当前分支，请先切换到其他分支",
+            "git_branch_delete",
+        ));
+    }
+    let flag = if force { "-D" } else { "-d" };
+    exec(&app, root_path, &["branch", flag, &name], None)?;
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        mutating: false,
+    })
+}
+
+/// U3：把 name 合并到当前分支（`git merge --no-edit`）。前置工作区干净；
+/// 冲突时结构化 conflicts + operation=merge，不自动 abort（中止入口统一在右栏/侧栏）。
+#[tauri::command(async)]
+pub async fn git_branch_merge(
+    app: AppHandle,
+    root: String,
+    name: String,
+) -> Result<GitMutation, GitError> {
+    validate_branch_name(&name)?;
+    let root_path = Path::new(&root);
+    ensure_tracked_clean(&app, root_path, "合并")?;
+    match exec(&app, root_path, &["merge", "--no-edit", &name], None) {
+        Ok(_) => Ok(GitMutation {
+            root,
+            paths: Vec::new(),
+            mutating: true,
+        }),
+        Err(err) => Err(with_conflicts(&app, root_path, "合并", "merge", err)),
+    }
+}
+
+/// U3：把当前分支变基到 name（`git rebase`）。前置工作区干净；冲突结构化后
+/// UI 显示「中止变基」，绝不自动继续/跳过。
+#[tauri::command(async)]
+pub async fn git_branch_rebase(
+    app: AppHandle,
+    root: String,
+    name: String,
+) -> Result<GitMutation, GitError> {
+    validate_branch_name(&name)?;
+    let root_path = Path::new(&root);
+    ensure_tracked_clean(&app, root_path, "变基")?;
+    match exec(&app, root_path, &["rebase", &name], None) {
+        Ok(_) => Ok(GitMutation {
+            root,
+            paths: Vec::new(),
+            mutating: true,
+        }),
+        Err(err) => Err(with_conflicts(&app, root_path, "变基", "rebase", err)),
+    }
+}
+
+/// U3：中止当前合并 / 变基 / 拣选 / revert。按 git 的状态文件探测，不信任前端传操作名。
+#[tauri::command(async)]
+pub async fn git_abort_operation(app: AppHandle, root: String) -> Result<GitMutation, GitError> {
+    let root_path = Path::new(&root);
+    let exists = |name: &str| -> bool {
+        let p = exec(
+            &app,
+            root_path,
+            &["rev-parse", "--git-path", name],
+            None,
+        )
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+        !p.is_empty() && root_path.join(p).exists()
+    };
+    let args: &[&str] = if exists("MERGE_HEAD") {
+        &["merge", "--abort"]
+    } else if exists("rebase-merge") || exists("rebase-apply") {
+        &["rebase", "--abort"]
+    } else if exists("CHERRY_PICK_HEAD") {
+        &["cherry-pick", "--abort"]
+    } else if exists("REVERT_HEAD") {
+        &["revert", "--abort"]
+    } else {
+        return Err(git_error(
+            "当前没有可中止的合并、变基或拣选操作",
+            "git_abort_operation",
+        ));
+    };
+    exec(&app, root_path, args, None)?;
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        mutating: true,
     })
 }
 

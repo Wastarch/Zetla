@@ -82,12 +82,13 @@ export function detailsPlaceholder(
   }
   if (kind === "git-page" && page && page !== "changes") {
     const label = gitPageLabel(page);
-    const slice = page === "branches" ? "U3" : page === "history" ? "U4" : "U3";
+    // U3 已接通 branches / remotes / stashes 的详情（各自组件内含空态），只有文件历史仍挂 U4 标注
+    const slice = page === "history" ? "U4" : null;
     return {
       icon: gitPageIcon(page),
       title: `${label}详情`,
       hint: `未选中${label}条目。`,
-      note: `${label}页与详情 · 接通 ${slice}`,
+      note: slice ? `${label}页与详情 · 接通 ${slice}` : null,
     };
   }
   if (kind === "git-page") {

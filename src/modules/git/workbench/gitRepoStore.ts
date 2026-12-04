@@ -15,15 +15,28 @@ import { parseBranches } from "../branchModel";
 import { parseRefs, type GitRefItem } from "../refModel";
 import { statusSnapshot } from "../statusModel";
 import { numstatMaps, type NumstatMaps } from "./changesModel.ts";
+import { parseBranchList, type GitBranchRow } from "../branchListModel.ts";
+import { parseRemotes, type GitRemoteRow } from "../remoteModel.ts";
+import { parseStashList, type GitStashRow } from "../stashModel.ts";
 import type {
   GitBranchItem,
   GitDetect,
   GitIdentity,
   GitMutatedPayload,
   GitStatusSnapshot,
+  GitSyncPreview,
 } from "@/types/git";
 
-export type GitSlotName = "status" | "identity" | "branches" | "refs" | "numstat";
+export type GitSlotName =
+  | "status"
+  | "identity"
+  | "branches"
+  | "refs"
+  | "numstat"
+  | "branchList"
+  | "remotes"
+  | "stashes"
+  | "syncPreview";
 
 export interface GitSlot<T> {
   data: T | null;
@@ -40,6 +53,14 @@ interface SlotMap {
   refs: GitSlot<GitRefItem[]>;
   /** U1：两侧 numstat 原文合并后的按路径索引（暂存 / 工作区） */
   numstat: GitSlot<NumstatMaps>;
+  /** U3：分支富列表（本地 + 远程；tip/upstream/↑↓/时间/摘要） */
+  branchList: GitSlot<GitBranchRow[]>;
+  /** U3：远程列表（URL/默认分支/跟踪分支数） */
+  remotes: GitSlot<GitRemoteRow[]>;
+  /** U3：储藏列表 */
+  stashes: GitSlot<GitStashRow[]>;
+  /** U3：同步预检（无 upstream 时 data 仍在，upstream=null） */
+  syncPreview: GitSlot<GitSyncPreview>;
 }
 
 export interface GitRepoState extends SlotMap {
@@ -55,7 +76,17 @@ export interface GitRepoState extends SlotMap {
   refresh: () => void;
 }
 
-const SLOT_NAMES: readonly GitSlotName[] = ["status", "identity", "branches", "refs", "numstat"];
+const SLOT_NAMES: readonly GitSlotName[] = [
+  "status",
+  "identity",
+  "branches",
+  "refs",
+  "numstat",
+  "branchList",
+  "remotes",
+  "stashes",
+  "syncPreview",
+];
 
 /** 每槽请求令牌：换项目 / 连续刷新时丢弃过期回执 */
 const tokens: Record<GitSlotName, number> = {
@@ -64,6 +95,10 @@ const tokens: Record<GitSlotName, number> = {
   branches: 0,
   refs: 0,
   numstat: 0,
+  branchList: 0,
+  remotes: 0,
+  stashes: 0,
+  syncPreview: 0,
 };
 
 function emptySlot<T>(): GitSlot<T> {
@@ -85,6 +120,10 @@ const loaders: {
     ]);
     return numstatMaps(staged.raw, worktree.raw);
   },
+  branchList: async (root) => parseBranchList((await gitApi.branchList(root)).raw),
+  remotes: async (root) => parseRemotes(await gitApi.remotes(root)),
+  stashes: async (root) => parseStashList((await gitApi.stashList(root)).raw),
+  syncPreview: (root) => gitApi.syncPreview(root),
 };
 
 function patchSlot(name: GitSlotName, next: Partial<GitSlot<unknown>>): void {
@@ -120,6 +159,10 @@ export const useGitRepoStore = create<GitRepoState>((set, get) => ({
   branches: emptySlot<GitBranchItem[]>(),
   refs: emptySlot<GitRefItem[]>(),
   numstat: emptySlot<NumstatMaps>(),
+  branchList: emptySlot<GitBranchRow[]>(),
+  remotes: emptySlot<GitRemoteRow[]>(),
+  stashes: emptySlot<GitStashRow[]>(),
+  syncPreview: emptySlot<GitSyncPreview>(),
 
   setRoot: (root) => {
     if (get().root === root) return;
@@ -131,6 +174,10 @@ export const useGitRepoStore = create<GitRepoState>((set, get) => ({
       branches: emptySlot<GitBranchItem[]>(),
       refs: emptySlot<GitRefItem[]>(),
       numstat: emptySlot<NumstatMaps>(),
+      branchList: emptySlot<GitBranchRow[]>(),
+      remotes: emptySlot<GitRemoteRow[]>(),
+      stashes: emptySlot<GitStashRow[]>(),
+      syncPreview: emptySlot<GitSyncPreview>(),
     });
   },
 

@@ -13,6 +13,10 @@ pub mod fsdoc;
 pub mod git;
 // D2：diff 精算内容层（双向物化 + 内容寻址缓存 + 独立编译通道）
 pub mod git_diff;
+// U3：远程网络命令（exec_net + fetch/pull/push/远程管理）
+pub mod git_sync;
+// U3：储藏命令
+pub mod git_stash;
 pub mod image;
 // M2 · 图片插入 TikZ · P2：暂存图 manifest / 转正 / 安静清理
 pub mod image_staging;

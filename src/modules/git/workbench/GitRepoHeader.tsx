@@ -44,6 +44,33 @@ export default function GitRepoHeader({ snapshot, version, onRefresh }: GitRepoH
       </button>
       <button
         type="button"
+        className="git-head-btn"
+        title="打开分支页"
+        aria-label="打开分支页"
+        onClick={() => useBuffersStore.getState().openGitPage("branches")}
+      >
+        <Icon name="branch" />
+      </button>
+      <button
+        type="button"
+        className="git-head-btn"
+        title="打开远程页（Fetch / Pull / Push）"
+        aria-label="打开远程页"
+        onClick={() => useBuffersStore.getState().openGitPage("remotes")}
+      >
+        <Icon name="cloud" />
+      </button>
+      <button
+        type="button"
+        className="git-head-btn"
+        title="打开储藏页"
+        aria-label="打开储藏页"
+        onClick={() => useBuffersStore.getState().openGitPage("stashes")}
+      >
+        <Icon name="archive" />
+      </button>
+      <button
+        type="button"
         className="git-refresh"
         title="刷新状态"
         aria-label="刷新状态"
