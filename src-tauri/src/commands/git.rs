@@ -5,19 +5,146 @@
 //   ② commit message 走 stdin（git commit -F -），杜绝引号转义问题；
 //   ③ 全部命令 async 丢线程池（terminal.rs 0xCFFFFFFF 教训），GIT_TERMINAL_PROMPT=0 禁交互凭据；
 //   ④ 输出上限保护，错误结构化（message / command / exitCode / stderr）；
-//   ⑤ status 返回 porcelain v2 -z 原文，解析交给前端纯函数 statusModel.ts（可 Node 单测）。
+//   ⑤ status 返回 porcelain v2 -z 原文，解析交给前端纯函数 statusModel.ts（可 Node 单测）；
+//   ⑥ 子进程统一走 run_captured：Windows CREATE_NO_WINDOW + 超时 kill + 边读边封顶。
+use super::compile::HideConsole;
 use encoding_rs::Encoding;
 use serde::Serialize;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 /// 单条命令 stdout/stderr 收集上限（8 MiB）；超限直接报错，避免恶意/巨型仓库撑爆内存
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+
+/// 本地 git 命令超时：pre-commit 钩子挂起 / 网络盘仓库 / 巨型仓库兜底，超时即 kill。
+/// U3 的网络命令（fetch/pull/push）另走更长的 exec_net 超时，不共用此值。
+pub(crate) const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// 等待子进程退出的轮询间隔
+const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// 子进程捕获结果
+pub(crate) struct CaptureOutcome {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// 子进程捕获失败：启动 / 等待 / 超时 / 输出超限
+#[derive(Debug)]
+pub(crate) enum CaptureError {
+    Spawn(std::io::Error),
+    Wait(std::io::Error),
+    TimedOut,
+    TooLarge,
+}
+
+impl CaptureError {
+    /// 转成可直接展示给用户的文案（label 形如 "git status"）
+    pub(crate) fn describe(&self, label: &str) -> String {
+        match self {
+            Self::Spawn(e) => format!("无法启动 {label}：{e}"),
+            Self::Wait(e) => format!("等待 {label} 结束失败：{e}"),
+            Self::TimedOut => format!(
+                "{label} 超时（{} 秒未结束，已终止；钩子或网络盘仓库可能阻塞）",
+                LOCAL_TIMEOUT.as_secs()
+            ),
+            Self::TooLarge => format!(
+                "{label} 输出超过 {} MiB 上限，请在内置终端处理该仓库",
+                MAX_OUTPUT / 1024 / 1024
+            ),
+        }
+    }
+}
+
+/// 读一条管道：最多保留 MAX_OUTPUT+1 字节（多 1 字节用于超限判定），
+/// 超限后继续排空丢弃——停止读取会让子进程卡在写满的管道上，永远等不到退出。
+fn read_capped<R: Read>(mut pipe: R) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        match pipe.read(&mut buf) {
+            Ok(0) => return out,
+            Ok(n) => {
+                let keep = (MAX_OUTPUT + 1).saturating_sub(out.len()).min(n);
+                out.extend_from_slice(&buf[..keep]);
+            }
+            Err(_) => return out,
+        }
+    }
+}
+
+/// 等待子进程退出，超时 kill（读取线程由调用方管理）
+fn wait_child(mut child: std::process::Child, timeout: Duration) -> Result<ExitStatus, CaptureError> {
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(CaptureError::TimedOut);
+                }
+                thread::sleep(WAIT_POLL_INTERVAL);
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CaptureError::Wait(e));
+            }
+        }
+    }
+}
+
+/// 统一子进程捕获：隐藏 Windows 控制台、可写 stdin、超时 kill、输出边读边封顶。
+/// 所有 git 调用（含 diff 物化）都必须走这里，禁止直接 `Command::output()`
+/// ——后者无超时（钩子挂起会占死线程池）且 release 下会闪控制台黑框。
+pub(crate) fn run_captured(
+    cmd: &mut Command,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<CaptureOutcome, CaptureError> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if stdin.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    cmd.hide_console();
+    let mut child = cmd.spawn().map_err(CaptureError::Spawn)?;
+    // 先起读线程再写 stdin：子进程可能边读 stdin 边大量写 stdout，顺序反了会互相卡死
+    let out_reader = child.stdout.take().map(|p| thread::spawn(move || read_capped(p)));
+    let err_reader = child.stderr.take().map(|p| thread::spawn(move || read_capped(p)));
+    if let Some(bytes) = stdin {
+        if let Some(mut pipe) = child.stdin.take() {
+            // 子进程提前退出时写 stdin 会失败；以退出码与 stderr 为准，不在此报错
+            let _ = pipe.write_all(bytes);
+        }
+    }
+    match wait_child(child, timeout) {
+        Ok(status) => {
+            let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+            let stderr = err_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+            if stdout.len() > MAX_OUTPUT || stderr.len() > MAX_OUTPUT {
+                return Err(CaptureError::TooLarge);
+            }
+            Ok(CaptureOutcome { status, stdout, stderr })
+        }
+        Err(err) => {
+            // 超时/等待失败不 join 读取线程：钩子等孙进程可能仍握着管道，join 会二次挂起；
+            // kill 后管道最终关闭，线程自行退出。
+            drop(out_reader);
+            drop(err_reader);
+            Err(err)
+        }
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -210,35 +337,13 @@ fn exec_bytes_at(
         .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
         .args(args)
         // 绝不弹凭据输入框：Tauri UI 线程会被交互提示拖死，失败信息交给用户去内置终端处理
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env("GIT_TERMINAL_PROMPT", "0");
     if let Some(path) = path_env {
         cmd.env("PATH", path);
     }
-    if stdin.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| git_error(format!("无法启动 git：{e}"), &args.join(" ")))?;
-    if let Some(text) = stdin {
-        if let Some(mut writer) = child.stdin.take() {
-            writer
-                .write_all(text)
-                .map_err(|e| git_error(format!("写入 git stdin 失败：{e}"), &args.join(" ")))?;
-        }
-        // writer 在此 drop → git 看到 EOF
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| git_error(format!("等待 git 结束失败：{e}"), &args.join(" ")))?;
-    if out.stdout.len() > MAX_OUTPUT || out.stderr.len() > MAX_OUTPUT {
-        return Err(git_error(
-            "git 输出超过 8 MiB 上限，请在内置终端处理该仓库",
-            &args.join(" "),
-        ));
-    }
+    let label = format!("git {}", args.first().copied().unwrap_or(""));
+    let out = run_captured(&mut cmd, stdin, LOCAL_TIMEOUT)
+        .map_err(|e| git_error(e.describe(&label), &args.join(" ")))?;
     if !out.status.success() {
         return Err(GitError {
             message: format!(
@@ -1839,6 +1944,57 @@ mod tests {
         );
         assert!(append_gitignore_lines(&root, vec!["*.tex".into()]).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // ── 子进程统一捕获：输出封顶 / 超时 kill ─────────────────────
+
+    #[test]
+    fn read_capped_keeps_limit_plus_one_for_detection() {
+        // 读满后继续排空（防管道写满），但内存里只多留 1 字节用于超限判定
+        let kept = read_capped(std::io::Cursor::new(vec![b'x'; MAX_OUTPUT + 64]));
+        assert_eq!(kept.len(), MAX_OUTPUT + 1);
+    }
+
+    #[test]
+    fn run_captured_times_out_and_reaps_child() {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "ping", "-n", "6", "127.0.0.1"]);
+            c
+        };
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut c = Command::new("sh");
+            c.args(["-c", "sleep 5"]);
+            c
+        };
+        let started = Instant::now();
+        match run_captured(&mut cmd, None, Duration::from_millis(200)) {
+            Err(CaptureError::TimedOut) => {}
+            _ => panic!("期望超时终止"),
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "超时后必须立即 kill，不能等子进程自行退出"
+        );
+    }
+
+    #[test]
+    fn run_captured_returns_stdout_and_status() {
+        let Some(exe) = which::which("git").ok() else {
+            eprintln!("跳过：未安装 git");
+            return;
+        };
+        let mut cmd = Command::new(exe);
+        cmd.arg("--version");
+        let out = run_captured(&mut cmd, None, LOCAL_TIMEOUT).expect("git --version 应成功");
+        assert!(out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stdout).starts_with("git version"),
+            "stdout 应原样带回：{:?}",
+            String::from_utf8_lossy(&out.stdout)
+        );
     }
 
     // ── D5：真实 git 端到端（hunk 级暂存/还原）─────────────────────

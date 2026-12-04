@@ -13,14 +13,14 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::compile::{
     self, CompileResult, CompileState, DiffCompileSpec, DiffFinished, EV_DIFF_FINISHED,
 };
-use super::git::{find_git, GitError};
+use super::git::{find_git, run_captured, GitError, LOCAL_TIMEOUT};
 
 /// 单侧内容 hash 的文件数 / 总字节上限：超限则本次不走缓存（照常编译，只是不落缓存）
 const MAX_HASH_FILES: usize = 20_000;
@@ -235,15 +235,12 @@ fn run_git_at(
             "core.autocrlf=false",
         ])
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env("GIT_TERMINAL_PROMPT", "0");
     if let Some(idx) = index {
         cmd.env("GIT_INDEX_FILE", idx);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("无法启动 git：{e}"))?;
+    let label = format!("git {}", args.first().copied().unwrap_or(""));
+    let out = run_captured(&mut cmd, None, LOCAL_TIMEOUT).map_err(|e| e.describe(&label))?;
     if !out.status.success() {
         let e = GitError {
             message: format!(
