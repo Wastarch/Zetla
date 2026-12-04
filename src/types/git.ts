@@ -18,6 +18,15 @@ export interface GitStatusRaw {
   porcelain: string;
 }
 
+/** U1：`git diff --numstat -z [--cached] --no-renames` 原文（TAB 分隔，NUL 分隔记录） */
+export interface GitNumstatRaw {
+  root: string;
+  /** true=暂存区（index vs HEAD），false=工作区（worktree vs index） */
+  staged: boolean;
+  /** `added\tdeleted\tpath\0` 连续记录；二进制为 `-\t-\tpath\0` */
+  raw: string;
+}
+
 /** 改盘/暂存类命令的回执；mutating=true 时前端应发 git:mutated 触发外部重读 */
 export interface GitMutation {
   root: string;
@@ -89,7 +98,9 @@ export type GitMutationAction =
   | "fetch"
   | "pull"
   | "push"
-  | "stash";
+  | "stash"
+  /** U1：追加 .gitignore 建议行（工作区元数据变化，不触碰已有文本缓冲） */
+  | "gitignore";
 
 /** git:mutated 总线负载（改盘时前端走 externalReload / 项目树刷新） */
 export interface GitMutatedPayload {

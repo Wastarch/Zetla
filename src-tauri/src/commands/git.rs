@@ -38,6 +38,17 @@ pub struct GitStatusRaw {
     pub porcelain: String,
 }
 
+/// U1：`git diff --numstat -z [--cached]` 原文（解析/合并交给前端 changesModel.ts）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitNumstatRaw {
+    pub root: String,
+    /// true = 暂存区（index vs HEAD），false = 工作区（worktree vs index）
+    pub staged: bool,
+    /// `added\tdeleted\tpath\0` 连续记录；二进制为 `-\t-\tpath\0`
+    pub raw: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitMutation {
@@ -328,6 +339,102 @@ pub async fn git_status(app: AppHandle, root: String) -> Result<GitStatusRaw, Gi
         root,
         porcelain: raw,
     })
+}
+
+/// U1：增删统计只给原文。--no-renames 让路径与 porcelain v2 的 path 对齐
+/// （重命名在 status 里已有 oldPath，numstat 不再二次猜测新/旧路径）。
+#[tauri::command(async)]
+pub async fn git_numstat(
+    app: AppHandle,
+    root: String,
+    staged: bool,
+) -> Result<GitNumstatRaw, GitError> {
+    let mut args = vec!["diff", "--numstat", "-z", "--no-renames"];
+    if staged {
+        args.push("--cached");
+    }
+    let raw = exec(&app, Path::new(&root), &args, None)?;
+    Ok(GitNumstatRaw { root, staged, raw })
+}
+
+/// U1：.gitignore 建议行白名单。只接受前端规则式生成的「build/」与「*.ext」，
+/// 不接受任意 glob / 注释 / 转义序列，避免一次 UI 点击写进破坏性忽略规则。
+fn valid_gitignore_suggestion(line: &str) -> bool {
+    if line.is_empty() || line.len() > 64 || line.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    if line == "build/" {
+        return true;
+    }
+    line.strip_prefix("*.").is_some_and(|ext| {
+        matches!(
+            ext,
+            "aux" | "log" | "out" | "toc" | "fls" | "fdb_latexmk" | "synctex.gz"
+        )
+    })
+}
+
+/// U1：追加 .gitignore 建议行的实现主体（拆出来供 Rust 单测；不启 git 子进程）。
+/// 只在用户确认后由 UI 调用；已存在的行跳过，mutating=false 表示没有实际写入。
+fn append_gitignore_lines(root: &Path, lines: Vec<String>) -> Result<GitMutation, GitError> {
+    if !root.is_dir() {
+        return Err(git_error(
+            format!("项目目录不存在或不是目录：{}", root.display()),
+            "git_gitignore_append",
+        ));
+    }
+    if lines.is_empty() {
+        return Err(git_error("没有需要追加的忽略规则", "git_gitignore_append"));
+    }
+    for line in &lines {
+        if !valid_gitignore_suggestion(line) {
+            return Err(git_error(
+                format!("拒绝非法 .gitignore 建议行：{line}"),
+                "git_gitignore_append",
+            ));
+        }
+    }
+    let path = root.join(".gitignore");
+    let existing = if path.exists() {
+        fs::read_to_string(&path)
+            .map_err(|e| git_error(format!("读取 .gitignore 失败：{e}"), "git_gitignore_append"))?
+    } else {
+        String::new()
+    };
+    let present: Vec<&str> = existing.lines().map(str::trim).collect();
+    let additions: Vec<String> = lines
+        .into_iter()
+        .filter(|line| !present.iter().any(|p| *p == line))
+        .collect();
+    let mut mutating = false;
+    if !additions.is_empty() {
+        let mut content = existing;
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
+        for line in additions {
+            content.push_str(&line);
+            content.push('\n');
+        }
+        fs::write(&path, content)
+            .map_err(|e| git_error(format!("写入 .gitignore 失败：{e}"), "git_gitignore_append"))?;
+        mutating = true;
+    }
+    Ok(GitMutation {
+        root: root.to_string_lossy().into_owned(),
+        paths: vec![".gitignore".to_string()],
+        mutating,
+    })
+}
+
+#[tauri::command(async)]
+pub async fn git_gitignore_append(
+    app: AppHandle,
+    root: String,
+    lines: Vec<String>,
+) -> Result<GitMutation, GitError> {
+    let _ = &app; // 与其余命令同签名；本命令只走 std::fs，不启 git 子进程
+    append_gitignore_lines(Path::new(&root), lines)
 }
 
 #[tauri::command(async)]
@@ -1514,6 +1621,50 @@ mod tests {
         let patch = String::from_utf8(extract_hunk_patch(raw, 1, 1).unwrap()).unwrap();
         assert!(patch.contains("+y"));
         assert!(!patch.contains("b.tex"), "不能把下一个文件的头带进来：{patch}");
+    }
+
+    // ── U1：构建产物建议行白名单 / .gitignore 去重追加 ────────────
+
+    #[test]
+    fn gitignore_suggestion_whitelist_rejects_arbitrary_rules() {
+        for good in [
+            "build/", "*.aux", "*.log", "*.out", "*.toc", "*.fls", "*.fdb_latexmk", "*.synctex.gz",
+        ] {
+            assert!(valid_gitignore_suggestion(good), "good: {good}");
+        }
+        for bad in [
+            "", "*.tex", "node_modules/", "!main.tex", "/etc", "a\nb", "a\0b", "build/ ..", "..",
+        ] {
+            assert!(!valid_gitignore_suggestion(bad), "bad: {bad}");
+        }
+    }
+
+    #[test]
+    fn append_gitignore_lines_skips_existing_and_appends_once() {
+        let root = env::temp_dir().join(format!("zetla-u1-gitignore-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".gitignore"), "*.aux\n*.log").unwrap();
+
+        let got = append_gitignore_lines(
+            &root,
+            vec!["*.aux".into(), "build/".into(), "*.synctex.gz".into()],
+        )
+        .unwrap();
+        assert!(got.mutating, "有新行时必须写入");
+        let content = fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert_eq!(content, "*.aux\n*.log\nbuild/\n*.synctex.gz\n");
+        assert_eq!(content.matches("*.aux").count(), 1, "已存在的行不重复");
+
+        let again = append_gitignore_lines(&root, vec!["build/".into(), "*.log".into()]).unwrap();
+        assert!(!again.mutating, "全部已存在时不写盘");
+        assert_eq!(
+            fs::read_to_string(root.join(".gitignore")).unwrap(),
+            content,
+            "重复调用不改变文件"
+        );
+        assert!(append_gitignore_lines(&root, vec!["*.tex".into()]).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     // ── D5：真实 git 端到端（hunk 级暂存/还原）─────────────────────

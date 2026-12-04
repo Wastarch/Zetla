@@ -12,6 +12,7 @@ import type {
   GitIdentity,
   GitLogRaw,
   GitMutation,
+  GitNumstatRaw,
   GitRefsRaw,
   GitShowRaw,
   GitStatusRaw,
@@ -504,6 +505,12 @@ export const gitApi = {
   /** G3：新建分支并切换（名称经 git check-ref-format 校验） */
   branchCreate: (root: string, name: string) =>
     call<GitMutation>("git_branch_create", { root, name }),
+  /** U1：增删统计原文；staged=true 读暂存区，false 读工作区（二进制为 -/-） */
+  numstat: (root: string, staged: boolean) =>
+    call<GitNumstatRaw>("git_numstat", { root, staged }),
+  /** U1：把构建产物建议行追加到项目根 .gitignore；后端白名单校验 + 去重，绝不自动调用 */
+  gitignoreAppend: (root: string, lines: string[]) =>
+    call<GitMutation>("git_gitignore_append", { root, lines }),
 };
 
 // ── Diff 审阅（D0：结构化 hunk；D2 起精算命令陆续补齐）────────────

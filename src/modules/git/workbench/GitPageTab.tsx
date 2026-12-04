@@ -1,30 +1,53 @@
-// Git 工作台 · U0：git-page 伪 buffer 的页面渲染。
-// 本切片只接通 changes（占位级：计数 + 只读文件列表 + 入口，不做过滤/批量/增删统计，U1 接通）；
+// Git 工作台 · U1：git-page 伪 buffer 的页面渲染。
+// changes 已接通全宽总览：摘要 + 过滤 + 分组 + 批量 + 增删统计 + 构建产物建议 + 干净时空态；
 // 其余页面给出「未接通」说明，不渲染任何无行为的按钮。
-import { useEffect } from "react";
-import { Icon } from "@/ui/Icon";
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { useProjectStore } from "@/project/useProject";
-import GitSection from "./GitSection";
+import { Icon } from "@/ui/Icon";
+import { parseLog } from "../logModel";
+import GitSection, { type GitBatchAction } from "./GitSection";
 import GitFileRow from "./GitFileRow";
+import { changeRowActions } from "./rowActions.ts";
+import ChangeFilterBar from "./ChangeFilterBar";
+import GitBuildArtifactBar from "./GitBuildArtifactBar";
+import { useChangeFilterStore } from "./changeFilterStore.ts";
 import { initGitRepoBridge, useGitRepoStore } from "./gitRepoStore";
 import { changeCounts, changeSummaryText } from "./repoSummary";
+import {
+  commitSummaryText,
+  filterActive,
+  filterGroups,
+  formatNumstat,
+  isBuildArtifact,
+  numstatFor,
+  stagedNumstatSum,
+  type NumstatMaps,
+} from "./changesModel.ts";
+import { useChangeActions } from "./useChangeActions.ts";
 import { gitPageIcon, gitPageLabel } from "./pageModel";
-import type { GitPage, GitStatusEntry } from "@/types/git";
+import type { GitLogEntry, GitPage, GitStatusEntry } from "@/types/git";
 
 type GroupKind = "conflicts" | "staged" | "changes" | "untracked";
 
-const GROUPS: Array<{ kind: GroupKind; title: string; hint: string }> = [
-  { kind: "conflicts", title: "冲突", hint: "需要先解决冲突再提交" },
-  { kind: "staged", title: "已暂存", hint: "将随下次提交一起写入" },
-  { kind: "changes", title: "更改", hint: "尚未暂存的工作区改动" },
-  { kind: "untracked", title: "未跟踪", hint: "尚未加入版本控制" },
+const GROUPS: Array<{ kind: GroupKind; title: string; hint: string; batch?: string }> = [
+  { kind: "conflicts", title: "冲突", hint: "需要先解决冲突再提交", batch: "全部标记已解决" },
+  { kind: "staged", title: "已暂存", hint: "将随下次提交一起写入", batch: "全部取消" },
+  { kind: "changes", title: "更改", hint: "尚未暂存的工作区改动", batch: "全部暂存" },
+  { kind: "untracked", title: "未跟踪", hint: "尚未加入版本控制", batch: "全部暂存" },
 ];
 
 export default function GitPageTab({ page }: { page: GitPage }) {
   const root = useProjectStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const slot = useGitRepoStore((s) => s.status);
+  const numstatSlot = useGitRepoStore((s) => s.numstat);
+  const filter = useChangeFilterStore((s) => s.filter);
+  const resetFilter = useChangeFilterStore((s) => s.reset);
+  const actions = useChangeActions();
+  const [recent, setRecent] = useState<GitLogEntry[]>([]);
+  const snapshot = slot.data;
 
   useEffect(() => {
     initGitRepoBridge();
@@ -33,8 +56,30 @@ export default function GitPageTab({ page }: { page: GitPage }) {
 
   useEffect(() => {
     if (!root || !detect?.available) return;
-    void useGitRepoStore.getState().ensure("status");
+    const st = useGitRepoStore.getState();
+    void st.ensure("status");
+    void st.ensure("numstat");
   }, [root, detect?.available]);
+
+  // 干净态才拉最近 5 条提交；换项目 / 不再干净时清掉，避免旧仓库提交串页
+  useEffect(() => {
+    if (!root || !detect?.available || !snapshot?.clean) {
+      setRecent([]);
+      return;
+    }
+    let cancelled = false;
+    void gitApi
+      .logPage(root, 0, 5, "head", false)
+      .then((raw) => {
+        if (!cancelled) setRecent(parseLog(raw.raw).slice(0, 5));
+      })
+      .catch(() => {
+        if (!cancelled) setRecent([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [root, detect?.available, snapshot?.clean]);
 
   if (page !== "changes") {
     const slice = page === "history" ? "U4" : "U3";
@@ -51,18 +96,37 @@ export default function GitPageTab({ page }: { page: GitPage }) {
     );
   }
 
-  const snapshot = slot.data;
   const counts = changeCounts(snapshot);
+  const groups = filterGroups(snapshot ?? { staged: [], changes: [], conflicts: [], untracked: [] }, filter);
+  const filtered = filterActive(filter);
+  const anyVisible = groups.staged.length + groups.changes.length + groups.conflicts.length + groups.untracked.length > 0;
+  const artifacts = (snapshot?.untracked ?? []).filter((e) => isBuildArtifact(e.path)).map((e) => e.path);
 
-  const openDiff = (entry: GitStatusEntry, staged: boolean) => {
-    if (!root) return;
-    useBuffersStore.getState().openDiff({
-      path: entry.path,
-      staged,
-      untracked: entry.untracked,
-      text: "",
-    });
-  };
+  const batchFor = (kind: GroupKind, label: string): GitBatchAction => ({
+    label,
+    disabled: actions.busy,
+    onClick: () => {
+      const paths = snapshot?.[kind].map((e) => e.path) ?? [];
+      if (kind === "staged") void actions.unstage(paths);
+      else if (kind === "conflicts") void actions.resolve(paths);
+      else void actions.stage(paths);
+    },
+  });
+
+  const row = (entry: GitStatusEntry, kind: GroupKind) => (
+    <GitFileRow
+      key={`${kind}-${entry.path}-${entry.oldPath ?? ""}`}
+      entry={entry}
+      compact={false}
+      stat={formatNumstat(numstatFor(numstatSlot.data as NumstatMaps | null, entry, kind === "staged"))}
+      actions={changeRowActions(actions, entry, kind)}
+      onOpen={() => actions.openDiff(entry, kind === "staged")}
+      onContextMenu={(e: ReactMouseEvent) => {
+        // 全宽页沿用文件行 hover 动作；右键不另开菜单，避免与侧栏菜单行为分叉
+        e.preventDefault();
+      }}
+    />
+  );
 
   return (
     <div className="git-page">
@@ -70,12 +134,24 @@ export default function GitPageTab({ page }: { page: GitPage }) {
         <Icon name={gitPageIcon(page)} />
         <span>{gitPageLabel(page)}</span>
         <span className="git-page-counts">
-          {counts.total} 个文件
-          {counts.staged > 0 ? ` · 已暂存 ${counts.staged}` : ""}
-          {counts.changes > 0 ? ` · 未暂存 ${counts.changes}` : ""}
+          {counts.total} 个文件 ·{" "}
+          {commitSummaryText(counts.staged, stagedNumstatSum(snapshot?.staged ?? [], numstatSlot.data))}
           {counts.conflicts > 0 ? ` · 冲突 ${counts.conflicts}` : ""}
-          {counts.untracked > 0 ? ` · 未跟踪 ${counts.untracked}` : ""}
         </span>
+        <button
+          type="button"
+          className="btn mini-btn"
+          title="暂存所有未暂存与未跟踪文件（冲突文件除外）"
+          disabled={actions.busy}
+          onClick={() =>
+            void actions.stage([
+              ...(snapshot?.changes ?? []).map((e) => e.path),
+              ...(snapshot?.untracked ?? []).map((e) => e.path),
+            ])
+          }
+        >
+          全部暂存
+        </button>
         <button
           type="button"
           className="btn mini-btn"
@@ -86,32 +162,68 @@ export default function GitPageTab({ page }: { page: GitPage }) {
         </button>
       </div>
 
+      <ChangeFilterBar />
+
       {slot.error ? (
         <div className="git-page-empty">{slot.error}</div>
       ) : !snapshot ? (
         <div className="side-loading">正在读取仓库状态…</div>
-      ) : counts.total === 0 ? (
-        <div className="git-page-empty">{changeSummaryText(counts)}</div>
       ) : (
         <div className="git-page-body">
-          {GROUPS.map((g) => {
-            const rows = snapshot[g.kind];
-            if (rows.length === 0) return null;
-            return (
-              <GitSection key={g.kind} title={g.title} hint={g.hint} count={rows.length}>
-                {rows.map((entry) => (
-                  <GitFileRow
-                    key={`${g.kind}-${entry.path}-${entry.oldPath ?? ""}`}
-                    entry={entry}
-                    onOpen={() => openDiff(entry, g.kind === "staged")}
-                    onContextMenu={() => {
-                      /* U0 占位页不提供右键菜单（文件级动作在侧栏 / U1 接通） */
-                    }}
-                  />
-                ))}
-              </GitSection>
-            );
-          })}
+          {artifacts.length > 0 && (
+            <GitBuildArtifactBar paths={artifacts} onAppend={actions.appendGitignore} busy={actions.busy} />
+          )}
+          {!anyVisible ? (
+            <div className="git-page-empty">
+              {counts.total === 0 ? (
+                <>
+                  <div>{changeSummaryText(counts)}</div>
+                  {recent.length > 0 && (
+                    <div className="git-page-recent">
+                      <div className="git-page-recent-title">最近提交</div>
+                      {recent.map((c) => (
+                        <button
+                          key={c.oid}
+                          type="button"
+                          className="git-page-recent-row"
+                          title={`${c.oid.slice(0, 7)} · ${c.author}`}
+                          onClick={() => useBuffersStore.getState().openGitGraph()}
+                        >
+                          <span className="git-page-recent-oid">{c.oid.slice(0, 7)}</span>
+                          <span>{c.subject}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div>没有符合当前过滤条件的变更</div>
+                  {filtered && (
+                    <button type="button" className="btn mini-btn" onClick={resetFilter}>
+                      清除过滤
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            GROUPS.map((g) => {
+              const rows = groups[g.kind];
+              if (rows.length === 0) return null;
+              return (
+                <GitSection
+                  key={g.kind}
+                  title={g.title}
+                  hint={g.hint}
+                  count={rows.length}
+                  batch={g.batch ? batchFor(g.kind, g.batch) : undefined}
+                >
+                  {rows.map((entry) => row(entry, g.kind))}
+                </GitSection>
+              );
+            })
+          )}
         </div>
       )}
     </div>

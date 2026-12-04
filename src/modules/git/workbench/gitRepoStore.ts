@@ -14,6 +14,7 @@ import { detectGit, gitApi, gitErrorText } from "../gitClient";
 import { parseBranches } from "../branchModel";
 import { parseRefs, type GitRefItem } from "../refModel";
 import { statusSnapshot } from "../statusModel";
+import { numstatMaps, type NumstatMaps } from "./changesModel.ts";
 import type {
   GitBranchItem,
   GitDetect,
@@ -22,7 +23,7 @@ import type {
   GitStatusSnapshot,
 } from "@/types/git";
 
-export type GitSlotName = "status" | "identity" | "branches" | "refs";
+export type GitSlotName = "status" | "identity" | "branches" | "refs" | "numstat";
 
 export interface GitSlot<T> {
   data: T | null;
@@ -37,6 +38,8 @@ interface SlotMap {
   identity: GitSlot<GitIdentity>;
   branches: GitSlot<GitBranchItem[]>;
   refs: GitSlot<GitRefItem[]>;
+  /** U1：两侧 numstat 原文合并后的按路径索引（暂存 / 工作区） */
+  numstat: GitSlot<NumstatMaps>;
 }
 
 export interface GitRepoState extends SlotMap {
@@ -52,10 +55,16 @@ export interface GitRepoState extends SlotMap {
   refresh: () => void;
 }
 
-const SLOT_NAMES: readonly GitSlotName[] = ["status", "identity", "branches", "refs"];
+const SLOT_NAMES: readonly GitSlotName[] = ["status", "identity", "branches", "refs", "numstat"];
 
 /** 每槽请求令牌：换项目 / 连续刷新时丢弃过期回执 */
-const tokens: Record<GitSlotName, number> = { status: 0, identity: 0, branches: 0, refs: 0 };
+const tokens: Record<GitSlotName, number> = {
+  status: 0,
+  identity: 0,
+  branches: 0,
+  refs: 0,
+  numstat: 0,
+};
 
 function emptySlot<T>(): GitSlot<T> {
   return { data: null, error: null, loading: false, loaded: false };
@@ -68,6 +77,14 @@ const loaders: {
   identity: (root) => gitApi.identity(root),
   branches: async (root) => parseBranches((await gitApi.branches(root)).raw),
   refs: async (root) => parseRefs((await gitApi.refs(root)).raw),
+  numstat: async (root) => {
+    // 一次改盘只发两侧两个 git 进程；任一失败整槽失败，不会显示半套统计
+    const [staged, worktree] = await Promise.all([
+      gitApi.numstat(root, true),
+      gitApi.numstat(root, false),
+    ]);
+    return numstatMaps(staged.raw, worktree.raw);
+  },
 };
 
 function patchSlot(name: GitSlotName, next: Partial<GitSlot<unknown>>): void {
@@ -102,6 +119,7 @@ export const useGitRepoStore = create<GitRepoState>((set, get) => ({
   identity: emptySlot<GitIdentity>(),
   branches: emptySlot<GitBranchItem[]>(),
   refs: emptySlot<GitRefItem[]>(),
+  numstat: emptySlot<NumstatMaps>(),
 
   setRoot: (root) => {
     if (get().root === root) return;
@@ -112,6 +130,7 @@ export const useGitRepoStore = create<GitRepoState>((set, get) => ({
       identity: emptySlot<GitIdentity>(),
       branches: emptySlot<GitBranchItem[]>(),
       refs: emptySlot<GitRefItem[]>(),
+      numstat: emptySlot<NumstatMaps>(),
     });
   },
 

@@ -1,30 +1,77 @@
-// Git 工作台 · U0：侧栏文件行（单击看差异 / 右键更多操作）。
-// 状态码口径见 repoSummary.statusCode；hover 快捷动作与增删统计在 U1 接通。
+// Git 工作台 · U1：侧栏 / 总览页共用的变更文件行。
+// 状态码沿用 repoSummary.statusCode；hover mini 动作只传回调，不在行内做 git 语义判断。
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "@/ui/Icon";
 import { statusCode } from "./repoSummary";
+import { classifyFile, middleEllipsis, renameLabel } from "./changesModel.ts";
+import type { RowAction } from "./rowActions.ts";
 import type { GitStatusEntry } from "@/types/git";
+
+export type { RowAction } from "./rowActions.ts";
 
 export interface GitFileRowProps {
   entry: GitStatusEntry;
   onOpen: () => void;
   onContextMenu: (e: ReactMouseEvent) => void;
+  /** 行内 `+A −D` / `bin`（U1） */
+  stat?: string;
+  /** hover 出现的快捷动作（最多 4 个） */
+  actions?: RowAction[];
+  /** 窄侧栏中间省略；总览页传 false 显示完整路径 */
+  compact?: boolean;
 }
 
-export default function GitFileRow({ entry, onOpen, onContextMenu }: GitFileRowProps) {
+const KIND_ICON: Record<ReturnType<typeof classifyFile>, string> = {
+  latex: "tex",
+  bib: "bib",
+  assets: "image",
+  config: "sliders",
+  build: "archive",
+  other: "file",
+};
+
+export default function GitFileRow({
+  entry,
+  onOpen,
+  onContextMenu,
+  stat,
+  actions,
+  compact = true,
+}: GitFileRowProps) {
+  const label = renameLabel(entry);
   return (
     <div
       className={`git-row${entry.conflict ? " conflict" : ""}`}
-      title={`${entry.path}${entry.oldPath ? ` ← ${entry.oldPath}` : ""} · 单击查看差异 / 右键更多操作`}
+      title={`${label} · 单击查看差异 / 右键更多操作`}
       onClick={onOpen}
       onContextMenu={(e: ReactMouseEvent) => {
         e.preventDefault();
         onContextMenu(e);
       }}
     >
-      <Icon name="file" />
-      <span className="git-path">{entry.path}</span>
+      <Icon name={KIND_ICON[classifyFile(entry.path)]} />
+      <span className="git-path">{compact ? middleEllipsis(label, 40) : label}</span>
+      {stat && <span className="git-stat">{stat}</span>}
       <span className="git-code">{statusCode(entry)}</span>
+      {actions && actions.length > 0 && (
+        <span className="git-row-acts">
+          {actions.map((act) => (
+            <button
+              key={act.label}
+              type="button"
+              className={`git-row-act${act.danger ? " danger" : ""}`}
+              title={act.label}
+              onClick={(e) => {
+                e.stopPropagation();
+                act.onClick();
+              }}
+              onContextMenu={(e) => e.stopPropagation()}
+            >
+              <Icon name={act.icon} size={12} />
+            </button>
+          ))}
+        </span>
+      )}
     </div>
   );
 }
