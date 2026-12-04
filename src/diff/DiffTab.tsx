@@ -13,6 +13,11 @@ import { BusEvents } from "@/ipc/events";
 import { useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { initReviewBridge, useReviewStore } from "./reviewStore";
+import {
+  COMMIT_DIFF_ENDPOINT,
+  commitDiffLabels,
+  isCommitDiffEndpoint,
+} from "./commitDiffModel";
 import { refineComplete, stageLabel } from "./refineModel";
 import { isTexSource } from "./pdfStageModel";
 import { sessionHunkActions, type HunkAction } from "./actionModel";
@@ -63,6 +68,13 @@ export default function DiffTab() {
   const path = payload?.path ?? null;
   const untracked = !!payload?.untracked;
   const commit = payload?.commit ?? null;
+  // U2b：带 sessionId + commit-vs-parent 的载荷走新审阅链路（两侧 PDF 对照），
+  // 只有 commit 字段的仍是 U2 的 v1 统一源码 diff，不能混为一谈。
+  const commitSession = !!payload?.sessionId && isCommitDiffEndpoint(payload.endpoint);
+  const endpoint: DiffEndpoint = commitSession ? COMMIT_DIFF_ENDPOINT : ENDPOINT_OF[view];
+  const commitLabels = commitSession
+    ? commitDiffLabels(payload?.baseOid, payload?.targetOid)
+    : null;
 
   useEffect(() => bus.on(BusEvents.gitMutated, () => setRevision((n) => n + 1)), []);
 
@@ -84,36 +96,50 @@ export default function DiffTab() {
 
   // 粗结果：进页面即触发，不设「精算」按钮；失败保留会话里的 error，允许重试（切视角即重拉）
   useEffect(() => {
-    if (!root || !path || commit) return;
+    if (!root || !path || (commit && !commitSession)) return;
     let alive = true;
     setBusy(true);
     void startSession({
       root,
       path,
-      endpoint: ENDPOINT_OF[view],
+      endpoint,
       untracked,
+      baseOid: payload?.baseOid,
+      targetOid: payload?.targetOid,
     }).then(() => {
       if (alive) setBusy(false);
     });
     return () => {
       alive = false;
     };
-  }, [root, path, untracked, commit, view, revision, startSession]);
+  }, [
+    root,
+    path,
+    untracked,
+    commit,
+    commitSession,
+    endpoint,
+    payload?.baseOid,
+    payload?.targetOid,
+    revision,
+    startSession,
+  ]);
 
   const switchable = !commit && !untracked;
   const meta = session?.meta ?? null;
   // 会话键含端点与路径：切视角后新会话到达前，旧会话不该被当成当前视角的数据渲染
-  const fresh = !!session && session.path === payload?.path && session.meta.endpoint === ENDPOINT_OF[view];
+  const fresh = !!session && session.path === payload?.path && session.meta.endpoint === endpoint;
   // 非 TeX 源文件（build/main.log、refs.bib…）没有 PDF 对照可做：synctex 里不会有它，
   // 跑两侧编译只是白等 20–60s，逐 hunk 正查也必然全 miss
   const pdfEligible = isTexSource(path);
 
   // D3：进审阅即触发精算。同一个 hunk 指纹只跑一次；脏缓冲时暂停（保存后自动开跑）。
   useEffect(() => {
-    if (!fresh || !session || commit) return;
-    if (session.hunks.length === 0 || dirty > 0) return;
+    if (!fresh || !session || (commit && !commitSession)) return;
+    // 提交对照两侧都来自 Git 对象库，工作区脏缓冲不影响 PDF，不该挡住历史审阅
+    if (session.hunks.length === 0 || (dirty > 0 && !commitSession)) return;
     void ensureRefined(session.id);
-  }, [fresh, session, commit, dirty, ensureRefined]);
+  }, [fresh, session, commit, commitSession, dirty, ensureRefined]);
 
   // 默认选中第一处改动：右侧预览的差异流立刻有卡可看，不用先点一下
   useEffect(() => {
@@ -145,7 +171,9 @@ export default function DiffTab() {
         </span>
         <span className="diff-pane-view">
           {commit ? (
-            `提交 ${commit.slice(0, 7)}`
+            commitLabels
+              ? `${commitLabels.baseLabel} → ${commitLabels.targetLabel}`
+              : `提交 ${commit.slice(0, 7)}`
           ) : switchable ? (
             <>
               <button

@@ -17,6 +17,12 @@ export interface DiffPayload {
   commit?: string;
   /** D0：审阅会话 id（会话表在 reviewStore，buffer 只持 id）；缺省走 v1 单栏渲染 */
   sessionId?: string;
+  /** U2b：会话端点。有 sessionId + commit-vs-parent 时走结构化 PDF 审阅，不是 v1 提交差异 */
+  endpoint?: DiffEndpoint;
+  /** U2b：第一父提交 oid（根提交为空串） */
+  baseOid?: string;
+  /** U2b：目标提交 oid */
+  targetOid?: string;
 }
 
 // ── v2：结构化 hunk / PDF 区 / 审阅会话 ─────────────────────────
@@ -90,18 +96,21 @@ export type DiffSource = "git" | "ai";
  * 但差异口径按 git 语义：`worktree-vs-head` = `git diff`（工作区 vs 暂存区）、
  * `index-vs-head` = `git diff --cached`（暂存区 vs HEAD）。
  */
-export type DiffEndpoint = "worktree-vs-head" | "index-vs-head";
+export type DiffEndpoint = "worktree-vs-head" | "index-vs-head" | "commit-vs-parent";
 
 export interface DiffMeta {
   source: DiffSource;
-  /** "HEAD" / "AI v1" */
+  /** "HEAD" / "AI v1" / U2b："父提交 <sha>" / "根提交（空树）" */
   baseLabel: string;
-  /** "工作区" / "暂存区" */
+  /** "工作区" / "暂存区" / U2b："提交 <sha>" */
   targetLabel: string;
   /** ISO */
   generatedAt: string;
   stage: DiffStage;
   endpoint: DiffEndpoint;
+  /** U2b：提交对照的两端 oid（根提交的 base 为空） */
+  baseOid?: string | null;
+  targetOid?: string | null;
 }
 
 /** D3：Synctex 正查命中（pt、距页顶向下；与 `PdfPageView` 的 highlight 同坐标系） */

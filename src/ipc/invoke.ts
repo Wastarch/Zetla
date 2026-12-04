@@ -523,11 +523,37 @@ export const gitApi = {
 export const diffApi = {
   /** 结构化 hunk 原始回执：Rust 只挑 `@@` 头行 + 按侧探测编码回读两侧全文，
    *  行号/类型/id 由 `src/diff/hunkModel.ts` 组装（纯逻辑走 Node 单测） */
-  hunks: (root: string, path: string, endpoint: DiffEndpoint) =>
-    call<DiffHunksRaw>("git_diff_hunks", { root, path, endpoint }),
-  /** D2：物化一侧内容（before = 暂存区/HEAD，after = 工作区快照）到 <git-dir>/zetla/review */
-  materialize: (root: string, sessionId: string, side: DiffSide, endpoint: DiffEndpoint) =>
-    call<DiffMaterialize>("git_materialize", { root, sessionId, side, endpoint }),
+  hunks: (
+    root: string,
+    path: string,
+    endpoint: DiffEndpoint,
+    baseOid?: string | null,
+    targetOid?: string | null,
+  ) =>
+    call<DiffHunksRaw>("git_diff_hunks", {
+      root,
+      path,
+      endpoint,
+      baseOid: baseOid ?? null,
+      targetOid: targetOid ?? null,
+    }),
+  /** D2：物化一侧内容（before = 暂存区/HEAD/父提交，after = 工作区/目标提交）到 <git-dir>/zetla/review */
+  materialize: (
+    root: string,
+    sessionId: string,
+    side: DiffSide,
+    endpoint: DiffEndpoint,
+    baseOid?: string | null,
+    targetOid?: string | null,
+  ) =>
+    call<DiffMaterialize>("git_materialize", {
+      root,
+      sessionId,
+      side,
+      endpoint,
+      baseOid: baseOid ?? null,
+      targetOid: targetOid ?? null,
+    }),
   /** D2：编译一侧内容。命中缓存时回执直接带 result；否则结果走 diff_compile_finished */
   compile: (args: {
     root: string;
@@ -536,6 +562,10 @@ export const diffApi = {
     mainFile: string;
     engine: string;
     recipe: string | null;
+    /** U2b：提交端点与 oid 参与缓存 key，避免串台 */
+    endpoint?: DiffEndpoint;
+    baseOid?: string | null;
+    targetOid?: string | null;
   }) => call<DiffCompileAck>("diff_compile", args),
   /** D2：取消某一侧精算（不影响另一侧，也不影响主编译） */
   cancelCompile: (sessionId: string, side: DiffSide) =>

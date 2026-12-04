@@ -35,6 +35,16 @@ export interface HunkActionInput {
  * | AI 会话 | ✗ | ✗ （接受/拒绝未落地，恒 not supported） |
  */
 export function hunkActions(input: HunkActionInput): HunkActionState {
+  // 提交对照的两侧都是 Git 历史快照，按块暂存/还原没有「当前工作区」语义，
+  // 一律拒绝 —— 避免把历史 diff 的 hunk 头行号应用到真实索引上。
+  if (input.endpoint === "commit-vs-parent") {
+    return {
+      stage: false,
+      restore: false,
+      reason: "提交对照是历史快照，不能按块暂存或还原",
+      restoreHint: "还原",
+    };
+  }
   if (input.source !== "git") {
     return {
       stage: false,

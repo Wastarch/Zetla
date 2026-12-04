@@ -654,7 +654,7 @@ pub async fn git_abort_merge(app: AppHandle, root: String) -> Result<GitMutation
 // ── G2：提交历史 / 详情 / 提交视角 diff ─────────────────────────────
 
 /// 拒绝 ref 注入：只允许 4–64 位十六进制 oid（前端拿到的是 log 返回的完整哈希）
-fn validate_oid(oid: &str) -> Result<(), GitError> {
+pub(crate) fn validate_oid(oid: &str) -> Result<(), GitError> {
     if oid.len() < 4
         || oid.len() > 64
         || !oid.bytes().all(|b| b.is_ascii_hexdigit())
@@ -899,10 +899,16 @@ pub struct GitDiffHunksRaw {
     pub binary: bool,
 }
 
-/// diff 参数（纯函数，便于单测）：只允许两个端点。
-/// `worktree-vs-head` = `git diff`（工作区 vs 暂存区）、`index-vs-head` = `git diff --cached`。
+/// diff 参数（纯函数，便于单测）：三个端点。
+/// `worktree-vs-head` = `git diff`（工作区 vs 暂存区）、`index-vs-head` = `git diff --cached`、
+/// `commit-vs-parent` = `git diff <base> <target>`（U2b，base 为父提交或空树 oid）。
 /// `--unified=0` 让每个 hunk 只含改动行，不做正文解析。
-fn hunk_diff_args(endpoint: &str, path: &str) -> Result<Vec<String>, GitError> {
+fn hunk_diff_args(
+    endpoint: &str,
+    base: Option<&str>,
+    target: Option<&str>,
+    path: &str,
+) -> Result<Vec<String>, GitError> {
     let mut args: Vec<String> = vec![
         "diff".into(),
         "--unified=0".into(),
@@ -912,6 +918,14 @@ fn hunk_diff_args(endpoint: &str, path: &str) -> Result<Vec<String>, GitError> {
     match endpoint {
         "worktree-vs-head" => {}
         "index-vs-head" => args.push("--cached".into()),
+        "commit-vs-parent" => {
+            let base = base.ok_or_else(|| git_error("提交 PDF 对照缺少父提交 oid", "git_diff_hunks"))?;
+            let target = target.ok_or_else(|| git_error("提交 PDF 对照缺少目标提交 oid", "git_diff_hunks"))?;
+            validate_oid(base)?;
+            validate_oid(target)?;
+            args.push(base.to_string());
+            args.push(target.to_string());
+        }
         other => {
             return Err(git_error(
                 format!("未知 diff 端点：{other}"),
@@ -972,11 +986,30 @@ pub async fn git_diff_hunks(
     root: String,
     path: String,
     endpoint: String,
+    base_oid: Option<String>,
+    target_oid: Option<String>,
 ) -> Result<GitDiffHunksRaw, GitError> {
     let paths = validate_paths(Path::new(&root), &[path])?;
     let path = paths[0].clone();
     let root_path = Path::new(&root);
-    let args = hunk_diff_args(&endpoint, &path)?;
+    // 根提交没有父提交：空树的 oid 只能由 git 自己算（仓库可能是 SHA-256 格式）。
+    let empty_tree = if endpoint == "commit-vs-parent"
+        && base_oid.as_deref().unwrap_or("").is_empty()
+    {
+        let raw = exec_bytes(
+            &app,
+            root_path,
+            &["hash-object", "-t", "tree", "--stdin"],
+            Some(b""),
+        )?;
+        Some(String::from_utf8_lossy(&raw).trim().to_string())
+    } else {
+        None
+    };
+    let base = empty_tree
+        .as_deref()
+        .or_else(|| base_oid.as_deref().filter(|s| !s.is_empty()));
+    let args = hunk_diff_args(&endpoint, base, target_oid.as_deref(), &path)?;
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let raw = exec_bytes(&app, root_path, &refs, None)?;
     if is_binary_diff(&raw) {
@@ -995,7 +1028,12 @@ pub async fn git_diff_hunks(
 
     // 行号口径跟着 git 走：旧侧是「暂存区 blob」（worktree-vs-head）或「HEAD blob」
     // （index-vs-head），新侧是磁盘文件或暂存区 blob。
-    let (old_spec, new_spec) = if endpoint == "index-vs-head" {
+    let (old_spec, new_spec) = if endpoint == "commit-vs-parent" {
+        (
+            format!("{}:{path}", base.unwrap_or_default()),
+            format!("{}:{path}", target_oid.as_deref().unwrap_or_default()),
+        )
+    } else if endpoint == "index-vs-head" {
         (format!("HEAD:{path}"), format!(":{path}"))
     } else {
         (format!(":{path}"), String::new())
@@ -1124,7 +1162,7 @@ fn hunk_patch_of_at(
     staged: bool,
 ) -> Result<Vec<u8>, GitError> {
     let endpoint = if staged { "index-vs-head" } else { "worktree-vs-head" };
-    let args = hunk_diff_args(endpoint, path)?;
+    let args = hunk_diff_args(endpoint, None, None, path)?;
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let raw = exec_bytes_at(exe, root, &refs, None, None)?;
     extract_hunk_patch(&raw, old_start, new_start).ok_or_else(|| {
@@ -1641,18 +1679,34 @@ mod tests {
 
     #[test]
     fn hunk_diff_args_map_endpoints_and_reject_unknown() {
-        let wt = hunk_diff_args("worktree-vs-head", "src/main.tex").unwrap();
+        let wt = hunk_diff_args("worktree-vs-head", None, None, "src/main.tex").unwrap();
         assert_eq!(wt[0], "diff");
         assert!(wt.iter().any(|a| a == "--unified=0"));
         assert!(!wt.iter().any(|a| a == "--cached"));
         assert_eq!(wt.last().unwrap(), "src/main.tex");
         assert_eq!(wt[wt.len() - 2], "--");
 
-        let idx = hunk_diff_args("index-vs-head", "src/main.tex").unwrap();
+        let idx = hunk_diff_args("index-vs-head", None, None, "src/main.tex").unwrap();
         assert!(idx.iter().any(|a| a == "--cached"), "暂存区视角走 --cached");
 
+        let base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let target = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let commit = hunk_diff_args("commit-vs-parent", Some(base), Some(target), "src/main.tex").unwrap();
+        assert_eq!(commit[commit.len() - 4], base);
+        assert_eq!(commit[commit.len() - 3], target);
+        assert_eq!(commit[commit.len() - 2], "--");
+        assert!(hunk_diff_args("commit-vs-parent", None, Some(target), "a.tex").is_err());
+        assert!(hunk_diff_args("commit-vs-parent", Some(base), None, "a.tex").is_err());
+        assert!(
+            hunk_diff_args("commit-vs-parent", Some("--all"), Some(target), "a.tex").is_err(),
+            "参数注入必须被 oid 校验拦住"
+        );
+
         for bad in ["", "--cached", "worktree", "head"] {
-            assert!(hunk_diff_args(bad, "a.tex").is_err(), "bad endpoint: {bad}");
+            assert!(
+                hunk_diff_args(bad, None, None, "a.tex").is_err(),
+                "bad endpoint: {bad}"
+            );
         }
     }
 

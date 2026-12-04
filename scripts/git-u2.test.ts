@@ -96,10 +96,18 @@ eq(moveSelection(0, 1, 0), -1, "空列表返回 -1");
 
 const avail = commitActionsAvailable(detail, false);
 eq(avail.sourceDiff, true, "有文件时可看源码 Diff");
-eq(avail.pdfDiff, false, "PDF Diff 在 U2 恒置灰");
+eq(avail.pdfDiff, true, "U2b：提交里有 main.tex 时可看 PDF Diff");
 eq(avail.branch, true, "可从提交建分支");
 eq(avail.revert, true, "可 Revert");
 eq(commitActionsAvailable({ ...detail, files: [] }, false).sourceDiff, false, "无文件变更时禁用源码 Diff");
+eq(
+  commitActionsAvailable(
+    { ...detail, files: [{ path: "refs.bib", added: 1, deleted: 0, binary: false }] },
+    false,
+  ).pdfDiff,
+  false,
+  "没有 TeX 文件时 PDF Diff 置灰（不放假入口）",
+);
 const busy = commitActionsAvailable(detail, true);
 eq(busy.branch, false, "忙碌态禁用建分支");
 eq(busy.copyOid, false, "忙碌态禁用复制哈希");

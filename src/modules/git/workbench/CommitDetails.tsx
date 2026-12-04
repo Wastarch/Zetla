@@ -1,4 +1,4 @@
-// Git 工作台 · U2：右栏「提交详情」——元信息 / 完整消息 / 父提交 / 文件列表 / 动作条。
+// Git 工作台 · U2/U2b：右栏「提交详情」——元信息 / 完整消息 / 父提交 / 文件列表 / 动作条。
 // 由 ContextDetails 在 Graph 且选中提交时挂载；选中态来自 gitWorkbenchStore（Graph 与父提交跳转共用）。
 import { useEffect, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -17,7 +17,13 @@ import {
   relativeTime,
   revertConfirm,
 } from "./commitActionModel.ts";
-import { clearCommitSelection, openCommitDiff, selectCommit } from "./commitActions.ts";
+import { pickCommitPdfFile } from "@/diff/commitDiffModel";
+import {
+  clearCommitSelection,
+  openCommitDiff,
+  openCommitPdfDiff,
+  selectCommit,
+} from "./commitActions.ts";
 import { useGitWorkbenchStore } from "./gitWorkbenchStore";
 import type { GitCommitDetail, GitErrorPayload } from "@/types/git";
 
@@ -63,6 +69,8 @@ export default function CommitDetails() {
   }, [oid, root]);
 
   const available = commitActionsAvailable(detail, busy);
+  // PDF 对照只挑提交里真正编译得出来的 TeX 文件；没有时按钮置灰而不是打开空壳
+  const pdfFile = pickCommitPdfFile(detail?.files ?? []);
 
   const doRevert = async () => {
     if (!root || !oid || busy) return;
@@ -219,8 +227,16 @@ export default function CommitDetails() {
         </Button>
         <Button
           variant="mini"
-          disabled
-          title="查看 PDF Diff · 接通 U2b"
+          disabled={!available.pdfDiff || !pdfFile}
+          title={
+            available.pdfDiff && pdfFile
+              ? `排版对照：${pdfFile.path}（${parents[0]?.slice(0, 7) ?? "根提交空树"} → ${oid.slice(0, 7)}）`
+              : "该提交没有可用于 PDF 对照的 TeX 文件"
+          }
+          onClick={() => {
+            if (!root || !pdfFile) return;
+            void openCommitPdfDiff(root, oid, parents[0] ?? "", pdfFile.path);
+          }}
         >
           <Icon name="pdf" size={12} /> 查看 PDF Diff
         </Button>

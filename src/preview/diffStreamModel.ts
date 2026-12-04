@@ -321,14 +321,25 @@ export function groupInlineDiffs(items: readonly InlineDiffItem[], gap = 36): In
 
 /**
  * 预览面板能否用这个会话渲染差异流。
- * openDiff 不写 sessionId（commit 视角更是 v1 统一 diff、无会话），左侧 DiffTab
- * 建立的 activeId 必须按 path + endpoint 双重校验，才不会把上一次的会话或提交
- * diff 误显示成当前文件的排版差异。
+ * 左侧 DiffTab 建立的 activeId 必须按 path + endpoint 双重校验，才不会把上一次的会话
+ * 或 v1 提交 diff 误显示成当前文件的排版差异。
+ * U2b：提交 PDF 对照也带 commit 字段（用于标签），但它有 sessionId；
+ * 有 sessionId 时以会话 id 为准并放行 commit，无 sessionId 的 commit 仍是 v1，必须拒绝。
  */
 export function sessionMatchesPreview(
   session: ReviewSession | null,
-  input: { path: string; endpoint: DiffEndpoint; commit?: string | null } | null,
+  input: {
+    path: string;
+    endpoint: DiffEndpoint;
+    commit?: string | null;
+    sessionId?: string | null;
+  } | null,
 ): boolean {
-  if (!session || !input || input.commit) return false;
+  if (!session || !input) return false;
+  if (input.sessionId) {
+    if (session.id !== input.sessionId) return false;
+  } else if (input.commit) {
+    return false;
+  }
   return session.path === input.path && session.meta.endpoint === input.endpoint;
 }

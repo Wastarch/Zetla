@@ -1,6 +1,8 @@
-// Git 工作台 · U2：Graph 搜索 / 引用树 / 提交详情动作可用性（纯函数）。
-// 零运行时 import（仅 type），可直接经 node --experimental-strip-types 单测。
+// Git 工作台 · U2/U2b：Graph 搜索 / 引用树 / 提交详情动作可用性（纯函数）。
+// 唯一运行时 import 是同为纯函数的 commitDiffModel（PDF 文件判定），无 store/IPC 依赖，
+// 可直接经 node --experimental-strip-types 单测。
 // 本模块不碰 IPC、不写 localStorage：那部分留在 GitGraphTab / CommitDetails。
+import { pickCommitPdfFile } from "../../../diff/commitDiffModel.ts";
 import type { GitCommitDetail, GitLogEntry } from "../../../types/git";
 import type { GitRefItem } from "../refModel.ts";
 
@@ -69,7 +71,7 @@ export function relativeTime(ts: number, now: number = Date.now()): string {
 export interface CommitActionAvailability {
   /** 查看源码 Diff（默认首文件） */
   sourceDiff: boolean;
-  /** 查看 PDF Diff：U2 置灰，U2b 再放开 */
+  /** 查看 PDF Diff：提交里有可编译的 TeX 文件即可（U2b） */
   pdfDiff: boolean;
   branch: boolean;
   revert: boolean;
@@ -83,7 +85,7 @@ export function commitActionsAvailable(
   const ready = !!detail && !busy;
   return {
     sourceDiff: ready && detail.files.length > 0,
-    pdfDiff: false, // U2b 才接通：UI 常显置灰 + tooltip，不放假入口
+    pdfDiff: ready && pickCommitPdfFile(detail.files) !== null,
     branch: ready,
     revert: ready,
     copyOid: ready,

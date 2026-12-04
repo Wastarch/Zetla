@@ -19,6 +19,11 @@ import { useSettingsStore } from "@/core/settings";
 import { useProjectStore } from "@/project/useProject";
 import { gitErrorText } from "@/modules/git/gitClient";
 import { publishGitMutation } from "@/modules/git/gitMutations";
+import {
+  commitDiffLabels,
+  commitDiffSessionId,
+  isCommitDiffEndpoint,
+} from "./commitDiffModel";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
 import { anchorKey, isTexSource, matFile, mergeSyncHits, syncLines } from "./pdfStageModel";
@@ -90,6 +95,10 @@ export interface ReviewSessionInput {
   source?: DiffSource;
   /** 未跟踪文件：git diff 无输出，回读磁盘内容整文件按新增处理 */
   untracked?: boolean;
+  /** U2b：提交对照的父提交 oid（根提交空串） */
+  baseOid?: string;
+  /** U2b：提交对照的目标提交 oid */
+  targetOid?: string;
 }
 
 /** 动作分发回执：D5 之前恒为拒绝（不做 AI/暂存落盘） */
@@ -169,6 +178,14 @@ interface ReviewState {
 
 /** 会话 id：同一 (来源, 端点, 路径) 复用同一会话，重复点同一文件不堆会话 */
 export function reviewSessionId(input: ReviewSessionInput): string {
+  // 提交会话必须按 (base, target, path) 分键：同一文件换提交不能复用旧锚点与裁剪图
+  if (isCommitDiffEndpoint(input.endpoint)) {
+    return commitDiffSessionId({
+      path: input.path,
+      baseOid: input.baseOid,
+      targetOid: input.targetOid,
+    });
+  }
   return `${input.source ?? "git"}:${input.endpoint}:${input.path}`;
 }
 
@@ -181,8 +198,11 @@ export function commentKey(sessionId: string, hunkId: string): string {
  * 两侧标签。端点字符串沿用设计文档，差异口径按 git 语义：
  * worktree-vs-head = 工作区 vs 暂存区、index-vs-head = 暂存区 vs HEAD。
  */
-function labelsFor(endpoint: DiffEndpoint): { baseLabel: string; targetLabel: string } {
-  return endpoint === "index-vs-head"
+function labelsFor(input: ReviewSessionInput): { baseLabel: string; targetLabel: string } {
+  if (isCommitDiffEndpoint(input.endpoint)) {
+    return commitDiffLabels(input.baseOid, input.targetOid);
+  }
+  return input.endpoint === "index-vs-head"
     ? { baseLabel: "HEAD", targetLabel: "暂存区" }
     : { baseLabel: "暂存区", targetLabel: "工作区" };
 }
@@ -197,7 +217,13 @@ async function loadHunks(input: ReviewSessionInput): Promise<{ hunks: SourceHunk
     const doc = await projectApi.readFile(joinRel(input.root, input.path));
     return { hunks: addedFileHunks(input.path, splitTextLines(doc.content)), error: null };
   }
-  const raw = await diffApi.hunks(input.root, input.path, input.endpoint);
+  const raw = await diffApi.hunks(
+    input.root,
+    input.path,
+    input.endpoint,
+    input.baseOid,
+    input.targetOid,
+  );
   if (raw.binary) {
     return { hunks: [], error: "二进制文件：不做行级差异比对" };
   }
@@ -224,7 +250,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
   startSession: async (input) => {
     const id = reviewSessionId(input);
-    const { baseLabel, targetLabel } = labelsFor(input.endpoint);
+    const { baseLabel, targetLabel } = labelsFor(input);
     // 同一会话重拉（改盘/切端点回来）时先沿用旧内容：刷新期间视图不闪空，
     // 新结果到达后整体替换。首次打开时这些字段自然是空。
     const previous = get().sessions[id];
@@ -241,6 +267,9 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         generatedAt: new Date().toISOString(),
         stage: "coarse",
         endpoint: input.endpoint,
+        ...(isCommitDiffEndpoint(input.endpoint)
+          ? { baseOid: input.baseOid ?? "", targetOid: input.targetOid ?? "" }
+          : {}),
       },
       hunks: previous?.hunks ?? [],
       // 精确区域与裁剪图都是 anchors 的派生结果：换端点就整批作废
@@ -293,9 +322,10 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       patchSession(set, id, (s) => ({ ...s, error: "未识别主文件，无法精算（请在项目配置里指定 mainFile）" }));
       return;
     }
-    // 保存门控（设计 §5）：after 侧取工作区快照，脏缓冲会让 PDF 与编辑器内容不一致
+    // 保存门控（设计 §5）：只有工作区/暂存区端点才取工作区快照；U2b 提交对照的两侧
+    // 都来自 Git 对象库，脏缓冲与快照无关，不该把「查看历史 PDF」挡住。
     const dirty = useBuffersStore.getState().dirtyCount();
-    if (dirty > 0) {
+    if (!isCommitDiffEndpoint(session.meta.endpoint) && dirty > 0) {
       patchSession(set, id, (s) => ({ ...s, error: `有 ${dirty} 个文件未保存，精算前请先保存` }));
       return;
     }
@@ -330,7 +360,14 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
     for (const side of ["before", "after"] as const) {
       try {
-        const mat = await diffApi.materialize(root, id, side, session.meta.endpoint);
+        const mat = await diffApi.materialize(
+          root,
+          id,
+          side,
+          session.meta.endpoint,
+          session.meta.baseOid,
+          session.meta.targetOid,
+        );
         // 物化目录要记下来：Synctex 正查必须查「这一侧编译时读的那份文件」
         patchSession(set, id, (s) => ({
           ...s,
@@ -347,6 +384,9 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
           mainFile: tree.mainFile,
           engine,
           recipe,
+          endpoint: session.meta.endpoint,
+          baseOid: session.meta.baseOid,
+          targetOid: session.meta.targetOid,
         });
         // 命中缓存：回执已带 result，直接走同一合并路径（不等事件）
         if (ack.cached && ack.result) {

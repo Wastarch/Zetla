@@ -77,22 +77,65 @@ impl Side {
     }
 }
 
-/// 端点：决定 before 侧取「暂存区」还是「HEAD」——必须与 git_diff_hunks 同口径，
+/// 端点：决定两侧取哪两份内容——必须与 git_diff_hunks 同口径，
 /// 否则部分暂存时 PDF 对照的旧侧与源码 hunk 的旧侧不是同一份内容。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum Endpoint {
     /// 工作区 vs 暂存区（`git diff`）：before = 暂存区内容
     Worktree,
     /// 暂存区 vs HEAD（`git diff --cached`）：before = HEAD 内容
     Index,
+    /// U2b：提交 vs 第一父提交。before = 父 tree（根提交为空树），after = 该提交 tree。
+    /// 两侧都来自 Git 对象库，与工作区/暂存区的脏状态无关。
+    Commit { base: Option<String>, target: String },
 }
 
 impl Endpoint {
-    fn parse(raw: &str) -> Result<Endpoint, String> {
+    fn parse(raw: &str, base_oid: Option<&str>, target_oid: Option<&str>) -> Result<Endpoint, String> {
         match raw {
             "worktree-vs-head" => Ok(Endpoint::Worktree),
             "index-vs-head" => Ok(Endpoint::Index),
+            "commit-vs-parent" => {
+                let target = target_oid
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| "提交 PDF 对照缺少 targetOid".to_string())?;
+                super::git::validate_oid(target)
+                    .map_err(|e| e.message)?;
+                let base = match base_oid.filter(|s| !s.is_empty()) {
+                    Some(oid) => {
+                        super::git::validate_oid(oid).map_err(|e| e.message)?;
+                        Some(oid.to_string())
+                    }
+                    // 根提交：没有父提交，before 侧为空树
+                    None => None,
+                };
+                Ok(Endpoint::Commit {
+                    base,
+                    target: target.to_string(),
+                })
+            }
             other => Err(format!("未知的 diff 端点：{other}")),
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Endpoint::Worktree => "worktree-vs-head",
+            Endpoint::Index => "index-vs-head",
+            Endpoint::Commit { .. } => "commit-vs-parent",
+        }
+    }
+
+    /// 缓存别名：提交端点必须把 oid 纳入 key，避免不同提交的快照误命中同一份产物；
+    /// 工作区/暂存区端点沿用纯内容 key（同内容必然同 PDF），返回 None 保持旧缓存有效。
+    fn cache_scope(&self) -> Option<String> {
+        match self {
+            Endpoint::Commit { base, target } => Some(format!(
+                "commit-vs-parent:{}:{}",
+                base.as_deref().unwrap_or("root"),
+                target
+            )),
+            _ => None,
         }
     }
 }
@@ -265,7 +308,7 @@ fn materialize_at(
     root: &Path,
     base: &Path,
     side: Side,
-    endpoint: Endpoint,
+    endpoint: &Endpoint,
 ) -> Result<(PathBuf, u32), String> {
     let dir = base.join(side.as_str());
     if dir.exists() {
@@ -289,6 +332,23 @@ fn materialize_at(
         (Side::Before, Endpoint::Index, true) => {
             run_git_at(exe, root, &["read-tree", "HEAD"], Some(&index))
                 .and_then(|_| run_git_at(exe, root, &["checkout-index", "-a", "-f", &prefix], Some(&index)))
+        }
+        // U2b：提交对照的两侧都从 Git 对象库导出。oid 已在 Endpoint::parse 里做过
+        // 严格十六进制校验，不会出现 --foo 参数注入；根提交的父侧为空树。
+        (side, Endpoint::Commit { base, target }, _) => {
+            let tree = match side {
+                Side::Before => base.as_deref(),
+                Side::After => Some(target.as_str()),
+            };
+            match tree {
+                None => Ok(Vec::new()),
+                Some(oid) => {
+                    let treeish = format!("{oid}^{{tree}}");
+                    run_git_at(exe, root, &["read-tree", &treeish], Some(&index)).and_then(|_| {
+                        run_git_at(exe, root, &["checkout-index", "-a", "-f", &prefix], Some(&index))
+                    })
+                }
+            }
         }
         // 工作区快照：临时 index = HEAD 树（或空树）+ add -A，再 checkout-index
         (Side::After, _, has_head) => {
@@ -314,7 +374,7 @@ fn materialize(
     root: &Path,
     session_id: &str,
     side: Side,
-    endpoint: Endpoint,
+    endpoint: &Endpoint,
 ) -> Result<DiffMaterialize, String> {
     let exe = find_git(app).ok_or_else(|| "未检测到 git，请先安装 Git 并重启应用".to_string())?;
     let base = review_root(app, root, session_id)?;
@@ -418,7 +478,13 @@ fn project_rel(root: &Path, main_file: &str) -> Result<String, String> {
 }
 
 /// 缓存 key：内容 hash 可用时才返回（不可用 = 本次不缓存，仍照常编译）
-fn cache_key(engine: &str, recipe: &str, main_rel: &str, digest: Option<&str>) -> Option<String> {
+fn cache_key(
+    engine: &str,
+    recipe: &str,
+    main_rel: &str,
+    digest: Option<&str>,
+    scope: Option<&str>,
+) -> Option<String> {
     let digest = digest?;
     let mut h = Sha256::new();
     h.update(CACHE_SALT);
@@ -429,6 +495,12 @@ fn cache_key(engine: &str, recipe: &str, main_rel: &str, digest: Option<&str>) -
     h.update(main_rel.replace('\\', "/").as_bytes());
     h.update([0u8]);
     h.update(digest.as_bytes());
+    // 工作区/暂存区端点传 None：保持 v2 的纯内容 key（同内容跨端点可复用）。
+    // 提交端点传 base/target oid：快照按提交隔离，绝不与工作区产物串台。
+    if let Some(scope) = scope {
+        h.update([0u8]);
+        h.update(scope.as_bytes());
+    }
     Some(hex::encode(h.finalize())[..24].to_string())
 }
 
@@ -483,10 +555,12 @@ pub async fn git_materialize(
     session_id: String,
     side: String,
     endpoint: String,
+    base_oid: Option<String>,
+    target_oid: Option<String>,
 ) -> Result<DiffMaterialize, String> {
     let side = Side::parse(&side)?;
-    let endpoint = Endpoint::parse(&endpoint)?;
-    materialize(&app, Path::new(&root), &session_id, side, endpoint)
+    let endpoint = Endpoint::parse(&endpoint, base_oid.as_deref(), target_oid.as_deref())?;
+    materialize(&app, Path::new(&root), &session_id, side, &endpoint)
 }
 
 /// 编译一侧内容：命中缓存直接回执（<1s），否则后台跑并走 `diff_compile_*` 事件
@@ -500,8 +574,17 @@ pub async fn diff_compile(
     main_file: String,
     engine: Option<String>,
     recipe: Option<String>,
+    endpoint: Option<String>,
+    base_oid: Option<String>,
+    target_oid: Option<String>,
 ) -> Result<DiffCompileAck, String> {
     let side = Side::parse(&side)?;
+    let endpoint = Endpoint::parse(
+        endpoint.as_deref().unwrap_or("worktree-vs-head"),
+        base_oid.as_deref(),
+        target_oid.as_deref(),
+    )?;
+    let scope = endpoint.cache_scope();
     let root_path = PathBuf::from(&root);
     // 前端给的是绝对路径（见 project_rel 注释）：必须先归一，否则 src.join(绝对) 会丢掉物化目录
     let main_rel = project_rel(&root_path, &main_file)?;
@@ -531,6 +614,7 @@ pub async fn diff_compile(
         &recipe_name,
         &main_rel,
         digest.as_ref().map(|(h, _)| h.as_str()),
+        scope.as_deref(),
     )
     .map(|key| cache_root(&app).map(|d| d.join(key)))
     .transpose()?;
@@ -705,9 +789,38 @@ mod tests {
         assert_eq!(Side::parse("after").unwrap(), Side::After);
         assert!(Side::parse("Before").is_err(), "大小写敏感：前端只传小写");
         assert!(Side::parse("").is_err());
-        assert_eq!(Endpoint::parse("worktree-vs-head").unwrap(), Endpoint::Worktree);
-        assert_eq!(Endpoint::parse("index-vs-head").unwrap(), Endpoint::Index);
-        assert!(Endpoint::parse("worktree").is_err());
+        assert_eq!(
+            Endpoint::parse("worktree-vs-head", None, None).unwrap(),
+            Endpoint::Worktree
+        );
+        assert_eq!(
+            Endpoint::parse("index-vs-head", None, None).unwrap(),
+            Endpoint::Index
+        );
+        assert!(Endpoint::parse("worktree", None, None).is_err());
+
+        let oid = "0123456789abcdef0123456789abcdef01234567";
+        let commit = Endpoint::parse("commit-vs-parent", Some(oid), Some(oid)).unwrap();
+        assert_eq!(
+            commit,
+            Endpoint::Commit {
+                base: Some(oid.to_string()),
+                target: oid.to_string()
+            }
+        );
+        let root = Endpoint::parse("commit-vs-parent", Some(""), Some(oid)).unwrap();
+        assert_eq!(
+            root,
+            Endpoint::Commit {
+                base: None,
+                target: oid.to_string()
+            },
+            "根提交用空 base 表示空树"
+        );
+        assert_eq!(commit.as_str(), "commit-vs-parent");
+        assert!(Endpoint::parse("commit-vs-parent", Some(oid), None).is_err());
+        assert!(Endpoint::parse("commit-vs-parent", Some(oid), Some("--all")).is_err());
+        assert!(Endpoint::parse("commit-vs-parent", Some("HEAD"), Some(oid)).is_err());
     }
 
     #[test]
@@ -746,26 +859,55 @@ mod tests {
 
     #[test]
     fn cache_key_depends_on_engine_recipe_and_content() {
-        let base = cache_key("xelatex", "latexmk", "main.tex", Some("abc"));
+        let base = cache_key("xelatex", "latexmk", "main.tex", Some("abc"), None);
         assert!(base.is_some());
         assert_eq!(
             base,
-            cache_key("xelatex", "latexmk", "main.tex", Some("abc")),
+            cache_key("xelatex", "latexmk", "main.tex", Some("abc"), None),
             "同输入必须稳定"
         );
-        assert_ne!(base, cache_key("pdflatex", "latexmk", "main.tex", Some("abc")));
-        assert_ne!(base, cache_key("xelatex", "xelatex-only", "main.tex", Some("abc")));
-        assert_ne!(base, cache_key("xelatex", "latexmk", "chap/main.tex", Some("abc")));
-        assert_ne!(base, cache_key("xelatex", "latexmk", "main.tex", Some("abd")));
-        assert!(cache_key("xelatex", "latexmk", "main.tex", None).is_none());
-        assert_eq!(base.unwrap().len(), 24);
+        assert_ne!(base, cache_key("pdflatex", "latexmk", "main.tex", Some("abc"), None));
+        assert_ne!(base, cache_key("xelatex", "xelatex-only", "main.tex", Some("abc"), None));
+        assert_ne!(base, cache_key("xelatex", "latexmk", "chap/main.tex", Some("abc"), None));
+        assert_ne!(base, cache_key("xelatex", "latexmk", "main.tex", Some("abd"), None));
+        assert!(cache_key("xelatex", "latexmk", "main.tex", None, None).is_none());
+        assert_eq!(base.clone().unwrap().len(), 24);
+
+        // U2b：提交端点把 base/target 纳入 key；同内容不同提交绝不互相命中
+        let a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let c = "cccccccccccccccccccccccccccccccccccccccc";
+        let scope = format!("commit-vs-parent:{a}:{b}");
+        let scoped = cache_key("xelatex", "latexmk", "main.tex", Some("abc"), Some(&scope));
+        assert_ne!(scoped, base, "提交端点不得命中工作区端点的产物");
+        assert_eq!(
+            scoped,
+            cache_key("xelatex", "latexmk", "main.tex", Some("abc"), Some(&scope))
+        );
+        assert_ne!(
+            scoped,
+            cache_key(
+                "xelatex",
+                "latexmk",
+                "main.tex",
+                Some("abc"),
+                Some(&format!("commit-vs-parent:{a}:{c}"))
+            )
+        );
+        assert_eq!(
+            Endpoint::parse("commit-vs-parent", Some(a), Some(b))
+                .unwrap()
+                .cache_scope(),
+            Some(scope)
+        );
+        assert!(Endpoint::Worktree.cache_scope().is_none());
     }
 
     #[test]
     fn cache_key_normalizes_windows_separators() {
         assert_eq!(
-            cache_key("xelatex", "latexmk", "chap\\main.tex", Some("abc")),
-            cache_key("xelatex", "latexmk", "chap/main.tex", Some("abc")),
+            cache_key("xelatex", "latexmk", "chap\\main.tex", Some("abc"), None),
+            cache_key("xelatex", "latexmk", "chap/main.tex", Some("abc"), None),
             "同一主文件的不同分隔符写法必须命中同一份缓存"
         );
     }
@@ -835,14 +977,14 @@ mod tests {
 
         // before（worktree 端点）= 暂存区内容 = 提交内容
         let (before_dir, n) =
-            materialize_at(&exe, &root, &base, Side::Before, Endpoint::Worktree).unwrap();
+            materialize_at(&exe, &root, &base, Side::Before, &Endpoint::Worktree).unwrap();
         assert_eq!(n, 2, "before 只有两个已跟踪文件");
         assert_eq!(read_text(&before_dir.join("main.tex")), "v1\n");
         assert!(!before_dir.join("新建.tex").exists(), "未跟踪文件不进 before");
 
         // after = 工作区快照：改动 + 未跟踪文件
         let (after_dir, n2) =
-            materialize_at(&exe, &root, &base, Side::After, Endpoint::Worktree).unwrap();
+            materialize_at(&exe, &root, &base, Side::After, &Endpoint::Worktree).unwrap();
         assert_eq!(n2, 3, "after 含未跟踪文件");
         assert_eq!(read_text(&after_dir.join("main.tex")), "v2\n");
         assert!(after_dir.join("新建.tex").exists(), "未跟踪文件必须进 after 快照");
@@ -874,7 +1016,7 @@ mod tests {
 
         // index-vs-head 的 before = HEAD（一个字）
         let (before_dir, _) =
-            materialize_at(&exe, &root, &base, Side::Before, Endpoint::Index).unwrap();
+            materialize_at(&exe, &root, &base, Side::Before, &Endpoint::Index).unwrap();
         assert_eq!(
             fs::read(before_dir.join("main.tex")).unwrap(),
             gbk.to_vec(),
@@ -882,7 +1024,7 @@ mod tests {
         );
         // after 恒为工作区（三个字）
         let (after_dir, _) =
-            materialize_at(&exe, &root, &base, Side::After, Endpoint::Index).unwrap();
+            materialize_at(&exe, &root, &base, Side::After, &Endpoint::Index).unwrap();
         assert_eq!(
             fs::read(after_dir.join("main.tex")).unwrap(),
             b"\xC4\xE3\xC4\xE3\xC4\xE3\n".to_vec()
@@ -898,15 +1040,70 @@ mod tests {
         };
         let exe = which::which("git").unwrap();
         // 空仓库（无 commit）：before 侧什么都没有，不能报错
-        let (dir, n) = materialize_at(&exe, &root, &base, Side::Before, Endpoint::Index).unwrap();
+        let (dir, n) = materialize_at(&exe, &root, &base, Side::Before, &Endpoint::Index).unwrap();
         assert_eq!(n, 0);
         assert!(dir.is_dir(), "空侧也要给出目录（前端据此提示「该侧没有内容」）");
 
         // 空仓库 + 未跟踪文件：after 照样能出内容
         fs::write(root.join("main.tex"), "only\n").unwrap();
-        let (dir2, n2) = materialize_at(&exe, &root, &base, Side::After, Endpoint::Index).unwrap();
+        let (dir2, n2) = materialize_at(&exe, &root, &base, Side::After, &Endpoint::Index).unwrap();
         assert_eq!(n2, 1, "空仓库的 after = 未跟踪文件");
         assert_eq!(read_text(&dir2.join("main.tex")), "only\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// U2b：非 HEAD / HEAD / 根提交三种提交对照的真实 git 物化。
+    /// 根提交的 before 侧必须为空且不报错；GBK 字节原样导出（不做编码转换）。
+    #[test]
+    fn materialize_commit_endpoint_head_nonhead_and_root() {
+        let Some((root, base)) = temp_repo("commit") else {
+            eprintln!("跳过：未安装 git");
+            return;
+        };
+        let exe = which::which("git").unwrap();
+        let gbk: &[u8] = b"\xC4\xE3\n";
+        fs::write(root.join("main.tex"), gbk).unwrap();
+        run_git_at(&exe, &root, &["add", "."], None).unwrap();
+        run_git_at(&exe, &root, &["commit", "-qm", "c1"], None).unwrap();
+        let oid1 = String::from_utf8_lossy(
+            &run_git_at(&exe, &root, &["rev-parse", "HEAD"], None).unwrap(),
+        )
+        .trim()
+        .to_string();
+        fs::write(root.join("main.tex"), "v2\n").unwrap();
+        run_git_at(&exe, &root, &["add", "."], None).unwrap();
+        run_git_at(&exe, &root, &["commit", "-qm", "c2"], None).unwrap();
+        let oid2 = String::from_utf8_lossy(
+            &run_git_at(&exe, &root, &["rev-parse", "HEAD"], None).unwrap(),
+        )
+        .trim()
+        .to_string();
+
+        // 非 HEAD：target=oid2、base=oid1 → before 是 c1 的 GBK 字节，after 是 c2 的 v2
+        let ep = Endpoint::parse("commit-vs-parent", Some(&oid1), Some(&oid2)).unwrap();
+        let (before, n1) = materialize_at(&exe, &root, &base, Side::Before, &ep).unwrap();
+        assert_eq!(n1, 1);
+        assert_eq!(
+            fs::read(before.join("main.tex")).unwrap(),
+            gbk.to_vec(),
+            "父侧必须逐字节等于父提交内容"
+        );
+        let (after, _) = materialize_at(&exe, &root, &base, Side::After, &ep).unwrap();
+        assert_eq!(read_text(&after.join("main.tex")), "v2\n");
+
+        // HEAD：after 是工作区当前内容之外的 HEAD 提交内容（工作区再改也不参与）
+        fs::write(root.join("main.tex"), "dirty\n").unwrap();
+        let head_ep = Endpoint::parse("commit-vs-parent", Some(&oid2), Some(&oid2)).unwrap();
+        let (head_after, _) = materialize_at(&exe, &root, &base, Side::After, &head_ep).unwrap();
+        assert_eq!(read_text(&head_after.join("main.tex")), "v2\n", "提交对照不看工作区");
+
+        // 根提交：base 为空 = 空树，before 目录存在但没有任何文件
+        let root_ep = Endpoint::parse("commit-vs-parent", Some(""), Some(&oid1)).unwrap();
+        let (empty_before, n0) = materialize_at(&exe, &root, &base, Side::Before, &root_ep).unwrap();
+        assert_eq!(n0, 0, "根提交没有父提交，before 侧为空树");
+        assert!(empty_before.is_dir());
+        let (root_after, _) = materialize_at(&exe, &root, &base, Side::After, &root_ep).unwrap();
+        assert_eq!(fs::read(root_after.join("main.tex")).unwrap(), gbk.to_vec());
         let _ = fs::remove_dir_all(&root);
     }
 

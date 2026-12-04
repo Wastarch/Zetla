@@ -73,11 +73,18 @@ export function PdfPreview({
   const diffBuffer = useBuffersStore((s) =>
     s.buffers.find((b) => b.path === s.activePath && b.kind === "diff") ?? null,
   );
-  // openDiff 不写 sessionId（commit 视角更是 v1 统一 diff、无会话），因此按
-  // path + endpoint 双重校验 activeId，避免把上一次的会话或提交 diff 误显示成差异流。
-  const diffEndpoint: DiffEndpoint = diffBuffer?.diff?.staged ? "index-vs-head" : "worktree-vs-head";
+  // 按 path + endpoint（U2b 再加 sessionId）校验 activeId，避免把上一次的会话或
+  // v1 提交源码 diff 误显示成排版差异流。提交对照端点必须直接读载荷，不能从 staged 猜。
+  const diffEndpoint: DiffEndpoint =
+    diffBuffer?.diff?.endpoint ??
+    (diffBuffer?.diff?.staged ? "index-vs-head" : "worktree-vs-head");
   const diffMatch = diffBuffer?.diff
-    ? { path: diffBuffer.diff.path, endpoint: diffEndpoint, commit: diffBuffer.diff.commit }
+    ? {
+        path: diffBuffer.diff.path,
+        endpoint: diffEndpoint,
+        commit: diffBuffer.diff.commit,
+        sessionId: diffBuffer.diff.sessionId,
+      }
     : null;
   const diffSession = useReviewStore((s) => {
     const session = s.activeId ? s.sessions[s.activeId] ?? null : null;

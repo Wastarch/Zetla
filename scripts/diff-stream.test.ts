@@ -168,6 +168,32 @@ console.log("=== 预览会话匹配（防误显示）===");
   check(!sessionMatchesPreview(s, { ...ok, commit: "abc123" }), "commit 视角（v1 diff）→ 不显示");
   check(!sessionMatchesPreview(null, ok), "无会话 → 不显示");
   check(!sessionMatchesPreview(s, null), "无 diff buffer → 不显示");
+
+  // U2b：提交 PDF 对照带 commit + sessionId，必须放行；id 不一致仍要拒绝
+  const cs: ReviewSession = {
+    ...s,
+    id: "git:commit-vs-parent:aaa:bbb:main.tex",
+    meta: { ...s.meta, endpoint: "commit-vs-parent" },
+  };
+  const commitInput = {
+    path: "main.tex",
+    endpoint: "commit-vs-parent" as const,
+    commit: "bbb",
+    sessionId: cs.id,
+  };
+  check(sessionMatchesPreview(cs, commitInput), "U2b 提交会话（带 sessionId）→ 显示差异流");
+  check(
+    !sessionMatchesPreview(cs, { ...commitInput, sessionId: "other" }),
+    "U2b 会话 id 不一致 → 不显示",
+  );
+  check(
+    !sessionMatchesPreview(cs, { ...commitInput, endpoint: "worktree-vs-head" }),
+    "U2b 端点不一致 → 不显示",
+  );
+  check(
+    !sessionMatchesPreview(s, { ...commitInput, endpoint: "worktree-vs-head" }),
+    "普通会话不能被提交 sessionId 顶替",
+  );
 }
 
 console.log("=== 整页原位条带落点 ===");
