@@ -211,6 +211,8 @@ fn run_git_at(
             command: args.join(" "),
             exit_code: out.status.code(),
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            conflicts: Vec::new(),
+            operation: None,
         };
         return Err(err_text(e));
     }

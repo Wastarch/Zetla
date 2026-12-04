@@ -110,6 +110,12 @@ pub struct GitError {
     pub command: String,
     pub exit_code: Option<i32>,
     pub stderr: String,
+    /// U2：冲突路径（未合并文件）。revert 失败时补 `git diff --name-only --diff-filter=U` 的结果。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    /// U2：冲突发生时的操作名（revert / merge / rebase / cherry-pick），供 UI 选择中止入口。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
 }
 
 impl std::fmt::Display for GitError {
@@ -124,6 +130,8 @@ fn git_error(message: impl Into<String>, command: &str) -> GitError {
         command: command.to_string(),
         exit_code: None,
         stderr: String::new(),
+        conflicts: Vec::new(),
+        operation: None,
     }
 }
 
@@ -241,6 +249,8 @@ fn exec_bytes_at(
             command: args.join(" "),
             exit_code: out.status.code(),
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            conflicts: Vec::new(),
+            operation: None,
         });
     }
     Ok(out.stdout)
@@ -1340,6 +1350,97 @@ pub async fn git_branch_create(
     })
 }
 
+/// U2：读取当前未合并（冲突）路径。冲突态里的 `git diff --diff-filter=U` 本身会成功返回，
+/// 只在读取失败时降级为空列表——不能让它盖掉真正的 revert 失败原因。
+fn unmerged_paths(app: &AppHandle, root: &Path) -> Vec<String> {
+    let raw = exec(
+        app,
+        root,
+        &["diff", "--name-only", "--diff-filter=U", "-z", "--no-ext-diff", "--no-color"],
+        None,
+    )
+    .unwrap_or_default();
+    parse_unmerged_paths(&raw)
+}
+
+/// NUL 分隔的 `diff --name-only --diff-filter=U` 原文 → 去空路径（纯函数，可单测）
+fn parse_unmerged_paths(raw: &str) -> Vec<String> {
+    raw.split('\0')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// U2：从指定提交新建分支，**不切换**（caller 仍在原分支）。起点 oid 走同一套 4–64 位
+/// 十六进制校验，并先 `rev-parse --verify` 确保是真实提交；参数全程数组传参。
+#[tauri::command(async)]
+pub async fn git_branch_create_at(
+    app: AppHandle,
+    root: String,
+    name: String,
+    oid: String,
+) -> Result<GitMutation, GitError> {
+    validate_branch_name(&name)?;
+    validate_oid(&oid)?;
+    let root_path = Path::new(&root);
+    exec(&app, root_path, &["check-ref-format", "--branch", &name], None)?;
+    exec(
+        &app,
+        root_path,
+        &["rev-parse", "--verify", &format!("{oid}^{{commit}}")],
+        None,
+    )?;
+    exec(&app, root_path, &["branch", &name, &oid], None)?;
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        // 只写 refs，不动工作区：前端按 branch 发事件刷 Graph / chip，不重读缓冲
+        mutating: false,
+    })
+}
+
+/// U2：撤销指定提交的改动（`git revert --no-edit`），不自动改历史。
+/// 冲突时把未合并文件结构化回 GitError.conflicts，并附在 stderr 末尾供 UI 直接显示。
+#[tauri::command(async)]
+pub async fn git_revert(app: AppHandle, root: String, oid: String) -> Result<GitMutation, GitError> {
+    validate_oid(&oid)?;
+    let root_path = Path::new(&root);
+    // 前置：工作区必须干净，否则 revert 会带着用户改动进入冲突态
+    let status = exec(
+        &app,
+        root_path,
+        &["status", "--porcelain", "--untracked-files=no", "-z"],
+        None,
+    )?;
+    if status.chars().any(|c| !c.is_whitespace() && c != '\0') {
+        return Err(git_error(
+            "工作区有未提交改动，无法 Revert。请先提交或储藏后再试。",
+            "git_revert",
+        ));
+    }
+    match exec(&app, root_path, &["revert", "--no-edit", &oid], None) {
+        Ok(_) => Ok(GitMutation {
+            root,
+            paths: Vec::new(),
+            mutating: true,
+        }),
+        Err(mut err) => {
+            let conflicts = unmerged_paths(&app, root_path);
+            if !conflicts.is_empty() {
+                err.message = format!("Revert 冲突：{}", conflicts.join("、"));
+                if !err.stderr.is_empty() {
+                    err.stderr.push('\n');
+                }
+                err.stderr.push_str(&format!("冲突文件：{}", conflicts.join("、")));
+            }
+            err.operation = Some("revert".to_string());
+            err.conflicts = conflicts;
+            Err(err)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1473,6 +1574,25 @@ mod tests {
         ] {
             assert!(validate_checkout_ref(bad, &branches).is_err(), "bad ref: {bad}");
         }
+    }
+
+    #[test]
+    fn parse_unmerged_paths_keeps_order_and_drops_empty() {
+        let raw = "src/main.tex\0fig/a.png\0\0  \0";
+        assert_eq!(
+            parse_unmerged_paths(raw),
+            vec!["src/main.tex".to_string(), "fig/a.png".to_string()]
+        );
+        assert!(parse_unmerged_paths("").is_empty(), "无冲突时不该有路径");
+    }
+
+    #[test]
+    fn branch_create_at_inputs_share_existing_guards() {
+        // 起点 oid 与分支名两条校验链复用 G2/G3 的守卫，拒绝选项注入与非法 ref 字符
+        assert!(validate_oid("0123456789abcdef0123456789abcdef01234567").is_ok());
+        assert!(validate_oid("--all").is_err());
+        assert!(validate_branch_name("feature/from-commit").is_ok());
+        assert!(validate_branch_name("--upload-pack=x").is_err());
     }
 
     #[test]

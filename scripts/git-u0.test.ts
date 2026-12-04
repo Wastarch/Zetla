@@ -112,7 +112,7 @@ check(contextKeyOf("git-page", "changes") !== contextKeyOf("git-page", "branches
 console.log("\n[detailsPlaceholder]");
 const graph = detailsPlaceholder("git-graph");
 eq(graph.title, "提交详情", "Graph 详情标题");
-check(graph.note !== null, "Graph 详情标注接通切片");
+eq(graph.note, null, "Graph 提交详情 U2 已接通，不再标注切片");
 const branches = detailsPlaceholder("git-page", "branches");
 eq(branches.title, "分支详情", "分支详情标题");
 check(branches.note?.includes("U3") === true, "分支详情标注 U3");

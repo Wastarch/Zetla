@@ -208,6 +208,9 @@ pub fn run() {
             commands::git::git_branches,
             commands::git::git_checkout_ref,
             commands::git::git_branch_create,
+            // U2：从指定提交建分支（不切换）/ Revert（冲突结构化回执）
+            commands::git::git_branch_create_at,
+            commands::git::git_revert,
             // G4：Graph 按任意引用（本地/远程/标签）过滤
             commands::git::git_refs,
             // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）

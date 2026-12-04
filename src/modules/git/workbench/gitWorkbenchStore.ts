@@ -13,6 +13,10 @@ export interface WorkbenchSelection {
   id: string;
   /** history 条目带文件路径 */
   path?: string;
+  /** commit：父提交 oid 列表，供右栏详情点父提交跳转（Graph 选中时一并写入） */
+  parents?: string[];
+  /** commit：提交主题，供右栏确认弹窗文案 */
+  subject?: string;
 }
 
 export interface GitWorkbenchState {

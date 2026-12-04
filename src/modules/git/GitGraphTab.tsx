@@ -1,6 +1,6 @@
-// Git 客户端集成 · G2：Git Graph 提交历史标签页（单例伪 buffer）。
-// 过滤条 + SVG lane 轨道 + 提交详情抽屉；分页续拉、git:mutated 自动刷新。
-// lane 分配是纯函数（graphLayout.ts），本文件只负责取数、渲染与交互。
+// Git 客户端集成 · G2 / U2：Git Graph 提交历史标签页（单例伪 buffer）。
+// 左过滤 rail + SVG lane 轨道占满主区；选中态写 gitWorkbenchStore，详情由右栏 CommitDetails 渲染。
+// 分页续拉、git:mutated 自动刷新；lane 分配（graphLayout.ts）与过滤（commitActionModel.ts）均为纯函数。
 import {
   useCallback,
   useEffect,
@@ -13,13 +13,17 @@ import { bus } from "@/core/bus";
 import { useSettingsStore } from "@/core/settings";
 import { BusEvents } from "@/ipc/events";
 import { gitApi } from "@/ipc/invoke";
-import { useBuffersStore } from "@/editor/useBuffers";
 import { useProjectStore, notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu } from "@/ui/InsertCtxMenu";
 import { detectGit, gitErrorText } from "./gitClient";
 import { publishGitMutation } from "./gitMutations";
 import { laneColor, layoutGraph } from "./graphLayout";
+import GraphRail from "./workbench/GraphRail";
+import { moveSelection, searchLoadedCommits } from "./workbench/commitActionModel.ts";
+import { clearCommitSelection, openCommitDiff, selectCommit } from "./workbench/commitActions.ts";
+import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
+import { useGitWorkbenchStore } from "./workbench/gitWorkbenchStore";
 import {
   clampColumn,
   fitColumnWidth,
@@ -29,14 +33,7 @@ import {
   type GraphColumns,
 } from "./graphVirtual";
 import { parseCommitDetail, parseDecorations, parseLog } from "./logModel";
-import {
-  parseRefs,
-  refFilterOptions,
-  refLabel,
-  type GitRefItem,
-} from "./refModel";
 import type {
-  GitCommitDetail,
   GitDetect,
   GitLogEntry,
   GitMutatedPayload,
@@ -74,11 +71,6 @@ function formatDate(ts: number): string {
   return d.toLocaleDateString("zh-CN", { year: "2-digit", month: "2-digit", day: "2-digit" });
 }
 
-function formatDateTime(ts: number): string {
-  const d = new Date(ts * 1000);
-  return d.toLocaleString("zh-CN", { hour12: false });
-}
-
 function badgeTitle(badge: GitRefBadge): string {
   switch (badge.kind) {
     case "head":
@@ -111,15 +103,12 @@ export default function GitGraphTab() {
       return "";
     }
   });
-  const [refs, setRefs] = useState<GitRefItem[]>([]);
+  const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<GitLogEntry[]>([]);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [detail, setDetail] = useState<GitCommitDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   // G3：分支徽章右键 → 切换到此分支（本地分支）
   const [branchCtx, setBranchCtx] = useState<{ x: number; y: number; name: string } | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -137,7 +126,20 @@ export default function GitGraphTab() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
-  const rows = useMemo(() => layoutGraph(entries), [entries]);
+  // 引用来自 U0 仓库单源（不重复起 git 进程）；选中态来自右栏共用 store。
+  const refs = useGitRepoStore((s) => s.refs.data) ?? [];
+  const selection = useGitWorkbenchStore((s) => s.selection);
+  const selected = selection?.kind === "commit" ? selection.id : null;
+
+  // 搜索只过滤已加载页，不触发额外 git 进程；total 用于「仅搜索已加载 N 条」提示。
+  const search = useMemo(() => searchLoadedCommits(entries, query), [entries, query]);
+  const shown = search.entries;
+  const selectedIndex = useMemo(
+    () => (selected ? shown.findIndex((e) => e.oid === selected) : -1),
+    [shown, selected],
+  );
+
+  const rows = useMemo(() => layoutGraph(shown), [shown]);
   const laneCount = useMemo(
     () =>
       rows.reduce(
@@ -147,10 +149,6 @@ export default function GitGraphTab() {
     [rows],
   );
   const graphWidth = LANE_X + laneCount * LANE_STEP + 12;
-  const refOptions = useMemo(
-    () => refFilterOptions(refs, showRemote),
-    [refs, showRemote],
-  );
   // 表头与数据行共用同一套 grid：表头要有与轨道等宽的左侧留白，否则拖列宽后两侧不对齐。
   const gridColumns = `minmax(90px, 1fr) ${columns.date}px ${columns.author}px ${columns.oid}px`;
   // 列宽总预算：给说明列留 90px，3 个 8px 间距 + 两侧 10px 内边距，避免说明列被挤成 0 宽。
@@ -164,9 +162,9 @@ export default function GitGraphTab() {
       Array.from({ length: Math.max(0, range.end - range.start) }, (_, i) => ({
         index: range.start + i,
         row: rows[range.start + i]!,
-        entry: entries[range.start + i]!,
+        entry: shown[range.start + i]!,
       })),
-    [rows, entries, range.start, range.end],
+    [rows, shown, range.start, range.end],
   );
 
   useEffect(() => {
@@ -198,26 +196,22 @@ export default function GitGraphTab() {
     }
   }, [refFilter]);
 
-  // 加载全部引用供过滤下拉；分支创建/删除或 checkout 后随总线刷新。
-  // 持久化的引用若已不存在则自动清空，避免每次加载都报「引用不存在」。
+  // 引用从 U0 的 gitRepoStore.refs 槽懒加载；git:mutated 由幂等桥接去抖刷新，
+  // Graph 不再自己起 refs 进程，避免 Graph + 侧栏 + chip 三处重复读。
+  useEffect(() => {
+    initGitRepoBridge();
+  }, []);
   useEffect(() => {
     if (!root || !detect?.available) return;
-    let alive = true;
-    void gitApi
-      .refs(root)
-      .then((raw) => {
-        if (!alive) return;
-        const items = parseRefs(raw.raw);
-        setRefs(items);
-        if (refFilter && !items.some((item) => item.full === refFilter)) setRefFilter("");
-      })
-      .catch(() => {
-        if (alive) setRefs([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [root, detect?.available, revision]);
+    void useGitRepoStore.getState().ensure("refs");
+  }, [root, detect?.available]);
+
+  // 持久化的引用若已不存在则自动清空，避免重启后一直过滤到已删除引用
+  useEffect(() => {
+    const slot = useGitRepoStore.getState().refs;
+    if (!refFilter || !slot.loaded || slot.loading) return;
+    if (!refs.some((item) => item.full === refFilter)) setRefFilter("");
+  }, [refFilter, refs]);
 
   // 虚拟滚动：视口尺寸实测（ResizeObserver，表头/行共用 containerWidth 预算）；
   // 过滤/刷新后回到顶部并重置窗口。
@@ -237,7 +231,7 @@ export default function GitGraphTab() {
     const el = scrollRef.current;
     if (el) el.scrollTop = 0;
     setViewport((v) => ({ ...v, top: 0 }));
-  }, [root, scope, showRemote, refFilter, revision]);
+  }, [root, scope, showRemote, refFilter, query, revision]);
 
   // 列宽拖动：指针事件（Tauri v2 Windows 下 HTML5 draggable 会被拦截），松手写 localStorage。
   const onResizeDown = (key: GraphColumnKey, e: ReactPointerEvent<HTMLElement>) => {
@@ -337,48 +331,42 @@ export default function GitGraphTab() {
     return () => io.disconnect();
   }, [hasMore, loading, entries.length, detect?.available, loadPage]);
 
-  // 选中提交 → 详情（完整消息 + numstat 文件列表）
-  useEffect(() => {
-    if (!selected || !root) {
-      setDetail(null);
-      return;
-    }
-    let alive = true;
-    setDetailLoading(true);
-    void gitApi
-      .showCommit(root, selected)
-      .then((raw) => {
-        if (alive) setDetail(parseCommitDetail(raw));
-      })
-      .catch((err: unknown) => {
-        if (alive) {
-          notify(gitErrorText(err), "err");
-          setDetail(null);
-        }
-      })
-      .finally(() => {
-        if (alive) setDetailLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [selected, root, revision]);
-
-  const openCommitDiff = async (path: string) => {
+  // Enter：打开选中提交的首个文件差异（右栏详情懒加载，这里按需取一次 numstat）
+  const openFirstDiff = useCallback(async () => {
     if (!root || !selected) return;
     try {
-      const text = await gitApi.diffCommit(root, selected, path);
-      useBuffersStore.getState().openDiff({
-        path,
-        staged: false,
-        untracked: false,
-        text,
-        commit: selected,
-      });
+      const parsed = parseCommitDetail(await gitApi.showCommit(root, selected));
+      if (parsed.files[0]) await openCommitDiff(root, selected, parsed.files[0].path);
+      else notify("该提交没有可查看的文件差异");
     } catch (err) {
       notify(gitErrorText(err), "err");
     }
-  };
+  }, [root, selected]);
+
+  // 键盘：↑/↓ 移动选中（边界不回绕）、Enter 打开首文件差异、Esc 清除选中。
+  // 输入框 / 下拉 / 弹窗打开时不接管按键，避免抢走建分支弹窗的输入。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!root || !detect?.available || document.querySelector(".modal")) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el?.tagName ?? "")) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (shown.length === 0) return;
+        e.preventDefault();
+        const next = moveSelection(selectedIndex, e.key === "ArrowDown" ? 1 : -1, shown.length);
+        const entry = next >= 0 ? shown[next] : undefined;
+        if (entry) selectCommit(entry.oid, entry.parents, entry.subject);
+      } else if (e.key === "Enter" && selected) {
+        e.preventDefault();
+        void openFirstDiff();
+      } else if (e.key === "Escape" && selected) {
+        e.preventDefault();
+        clearCommitSelection();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [root, detect?.available, shown, selectedIndex, selected, openFirstDiff]);
 
   // G3：Graph 内本地分支徽章右键 → checkout；成功后发 git:mutated（本组件的订阅会重绘图）
   const checkoutBranch = async (name: string) => {
@@ -411,55 +399,43 @@ export default function GitGraphTab() {
 
   return (
     <div className="graph-pane">
+      <GraphRail
+        refs={refs}
+        query={query}
+        scope={scope}
+        refFilter={refFilter}
+        showRemote={showRemote}
+        loadedCount={entries.length}
+        totalCount={search.total}
+        hasMore={hasMore}
+        onQuery={setQuery}
+        onScope={setScope}
+        onRefFilter={setRefFilter}
+        onShowRemote={setShowRemote}
+        onClear={() => {
+          setQuery("");
+          setRefFilter("");
+          setScope("all");
+        }}
+      />
+
+      <div className="graph-content">
       <div className="graph-toolbar">
-        <select
-          value={scope}
-          disabled={!!refFilter}
-          onChange={(e) => setScope(e.target.value as "head" | "all")}
-          title={refFilter ? "已按指定引用过滤，清除分支过滤后可切换范围" : "提交范围"}
-        >
-          <option value="all">所有分支</option>
-          <option value="head">当前 HEAD</option>
-        </select>
-        <select
-          value={refFilter}
-          onChange={(e) => setRefFilter(e.target.value)}
-          title="按本地分支 / 远程分支 / 标签过滤提交（刷新后保留）"
-        >
-          <option value="">全部引用</option>
-          {refOptions.map((item) => (
-            <option key={item.full} value={item.full}>
-              {refLabel(item)}
-            </option>
-          ))}
-        </select>
-        <label className={`graph-check${scope === "head" && !refFilter ? " disabled" : ""}`} title="把远程分支纳入作用域与过滤选项（刷新后保留）">
-          <input
-            type="checkbox"
-            checked={showRemote}
-            disabled={scope === "head" && !refFilter}
-            onChange={(e) => {
-              const next = e.target.checked;
-              setShowRemote(next);
-              // 关掉远程显示时，若当前正按远程引用过滤则清除，避免选项与状态不一致
-              if (!next && refFilter.startsWith("refs/remotes/")) setRefFilter("");
-            }}
-          />
-          显示远程分支
-        </label>
         <button
           type="button"
           className="btn mini-btn"
           title="刷新提交历史"
           onClick={() => setRevision((r) => r + 1)}
         >
-          <Icon name="refresh" />
+          <Icon name="refresh" /> 刷新
         </button>
-        <span className="graph-count">{entries.length} 条{hasMore ? "+" : ""}</span>
+        <span className="graph-count">{shown.length} 条{hasMore ? "+" : ""}</span>
+        <span className="graph-key-hint" title="键盘快捷键（输入框内不生效）">
+          ↑↓ 选择 · Enter 差异 · Esc 取消
+        </span>
       </div>
 
-      {/* 主体区：表格与详情抽屉并排。抽屉参与 flex 布局而不是绝对定位浮层，
-          否则会盖住日期/作者/哈希列，且拖动列宽时宽度基准互相错位。 */}
+      {/* U2：行内详情抽屉已移除，图谱占满主区；选中提交写 store，由右栏 ContextPane 渲染详情。 */}
       <div className="graph-main">
       {error ? (
         <div className="side-empty">
@@ -520,7 +496,7 @@ export default function GitGraphTab() {
               />
             </span>
           </div>
-          {entries.length === 0 && !loading ? (
+          {shown.length === 0 && !loading ? (
             <div className="side-empty">尚无提交</div>
           ) : (
             <div className="graph-body" style={{ height: rows.length * ROW_H }}>
@@ -602,7 +578,7 @@ export default function GitGraphTab() {
                         className={`graph-row${selected === entry.oid ? " selected" : ""}${row.isHead ? " head" : ""}`}
                         style={{ height: ROW_H, gridTemplateColumns: gridColumns }}
                       title={entry.subject}
-                      onClick={() => setSelected(entry.oid)}
+                      onClick={() => selectCommit(entry.oid, entry.parents, entry.subject)}
                     >
                       <div className="graph-subject">
                         {badges.map((badge, j) => (
@@ -668,57 +644,8 @@ export default function GitGraphTab() {
         />
       )}
 
-      {selected && (
-        <aside className="graph-drawer">
-          <div className="graph-drawer-head">
-            <span>提交详情</span>
-            <button
-              type="button"
-              className="btn mini-btn"
-              title="关闭详情"
-              onClick={() => setSelected(null)}
-            >
-              <Icon name="x" />
-            </button>
-          </div>
-          {detailLoading ? (
-            <div className="side-loading">加载中…</div>
-          ) : detail ? (
-            <>
-              <div className="graph-detail-msg">{detail.message}</div>
-              <div className="graph-detail-meta">
-                {detail.author} &lt;{detail.email}&gt; · {formatDateTime(detail.timestamp)}
-                <br />
-                <span title={detail.oid}>{detail.oid}</span>
-              </div>
-              <div className="graph-detail-title">变更文件（{detail.files.length}）</div>
-              <div className="graph-detail-files">
-                {detail.files.length === 0 ? (
-                  <div className="diff-pane-empty">该提交没有文件变更</div>
-                ) : (
-                  detail.files.map((file) => (
-                    <button
-                      type="button"
-                      className="graph-detail-file"
-                      key={file.path}
-                      title={`查看 ${file.path} 在此提交的差异`}
-                      onClick={() => void openCommitDiff(file.path)}
-                    >
-                      <Icon name="file" />
-                      <span className="graph-detail-path">{file.path}</span>
-                      <span className="graph-stat add">+{file.added ?? "-"}</span>
-                      <span className="graph-stat del">-{file.deleted ?? "-"}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="side-empty">无法读取提交详情</div>
-          )}
-        </aside>
-      )}
       </div>
+    </div>
     </div>
   );
 }

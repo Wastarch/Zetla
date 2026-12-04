@@ -10888,15 +10888,68 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
   user-select: none;
 }
 
-/* Git Graph · G2：提交历史并排时间线（轨道色由 graphLayout 固定，UI chrome 全走语义 token） */
+/* Git Graph · G2/U2：左过滤 rail + 占满主区的时间线（轨道色由 graphLayout 固定，UI chrome 全走语义 token） */
 .graph-pane {
   position: absolute;
   inset: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   background: var(--paper);
   color: var(--paper-ink);
 }
+.graph-content { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.graph-rail {
+  flex: 0 0 218px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1);
+  border-right: 1px solid var(--line);
+  font-size: 11px;
+}
+.graph-rail.collapsed { flex-basis: 34px; align-items: center; }
+.graph-rail-top {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 8px; border-bottom: 1px solid var(--line-soft);
+  color: var(--txt-2); font-weight: 600;
+}
+.graph-rail.collapsed .graph-rail-top { flex-direction: column; gap: 8px; padding: 7px 0; }
+.graph-rail-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 9px 8px 12px; }
+.rail-search { display: flex; align-items: center; gap: 5px; }
+.rail-search .entry-input { height: 26px; padding: 0 6px; font-size: 11px; }
+.rail-field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; color: var(--txt-3); }
+.rail-field select {
+  height: 25px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--bg-2); color: var(--txt-1); font: inherit; font-size: 11px;
+}
+.rail-check { display: flex; align-items: center; gap: 5px; margin-top: 10px; color: var(--txt-2); cursor: pointer; }
+.rail-check.disabled { opacity: 0.45; cursor: default; }
+.rail-section-head {
+  margin: 14px 0 6px; padding-top: 9px; border-top: 1px solid var(--line-soft);
+  color: var(--txt-3); font-size: 10px; font-weight: 600;
+}
+.rail-ref-group { margin-bottom: 9px; }
+.rail-ref-label {
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 2px; color: var(--txt-3); font-size: 10px;
+}
+.rail-ref-empty { padding: 2px 8px; color: var(--txt-3); font-size: 10px; }
+.rail-ref {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  width: 100%; padding: 3px 7px; border: 0; border-radius: 3px;
+  background: transparent; color: var(--txt-2); font: inherit; font-size: 11px;
+  text-align: left; cursor: pointer;
+}
+.rail-ref span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-ref:hover { background: var(--bg-2); }
+.rail-ref.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.rail-foot {
+  display: flex; flex-direction: column; gap: 7px;
+  margin-top: 12px; padding-top: 9px; border-top: 1px solid var(--line-soft);
+}
+.rail-count { color: var(--txt-3); font-size: 10px; line-height: 1.4; }
+.rail-collapsed-hint { margin-top: 10px; color: var(--txt-3); font-size: 10px; writing-mode: vertical-rl; }
+.graph-key-hint { margin-left: auto; color: var(--txt-3); font-size: 10px; }
 .graph-toolbar {
   display: flex;
   align-items: center;
@@ -10916,7 +10969,7 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .graph-check { display: inline-flex; align-items: center; gap: 5px; color: var(--txt-2); cursor: pointer; }
 .graph-check.disabled { opacity: 0.45; cursor: default; }
 .graph-count { margin-left: auto; color: var(--txt-3); font-size: 10.5px; }
-/* 主体区：表格与详情抽屉并排（抽屉参与布局，不用绝对定位盖住日期/作者/哈希列） */
+/* 主体区：图谱占满剩余宽度（U2 已移除行内详情抽屉） */
 .graph-main { position: relative; display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .graph-scroll { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; }
 .graph-body { display: flex; align-items: flex-start; min-height: 100%; }
@@ -10987,54 +11040,53 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .graph-oid { color: var(--txt-3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; }
 .graph-oid { font-family: ui-monospace, Consolas, "Courier New", monospace; }
 .graph-sentinel { padding: 10px; text-align: center; color: var(--txt-3); font-size: 10.5px; }
-.graph-drawer {
-  position: relative;
-  flex: 0 0 min(380px, 60%);
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-1);
-  border-left: 1px solid var(--line);
-  box-shadow: -4px 0 12px rgba(0, 0, 0, 0.08);
-  z-index: 1;
-}
-.graph-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  font-weight: 600;
-}
-.graph-detail-msg { padding: 12px 12px 8px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
-.graph-detail-meta {
-  padding: 0 12px 12px;
-  border-bottom: 1px solid var(--line-soft);
-  color: var(--txt-3);
-  font-size: 10.5px;
-  line-height: 1.6;
-}
-.graph-detail-title { padding: 8px 12px; color: var(--txt-2); font-size: 11px; font-weight: 600; }
-.graph-detail-files { flex: 1 1 auto; min-height: 0; overflow: auto; padding-bottom: 8px; }
-.graph-detail-file {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 5px 12px;
-  border: 0;
-  background: transparent;
-  color: var(--txt-1);
-  font-size: 11px;
-  text-align: left;
-  cursor: pointer;
-}
-.graph-detail-file:hover { background: var(--bg-2); }
-.graph-detail-path { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .graph-stat { font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 10px; }
 .graph-stat.add { color: #3d8b5b; }
 .graph-stat.del { color: #c04a4a; }
+
+/* Git 工作台 · U2：右栏提交详情（与原 Graph 行内抽屉同一套语义 token） */
+.commit-details { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.cd-oid {
+  margin-left: 6px; padding: 1px 5px; border-radius: 3px;
+  background: var(--bg-2); color: var(--txt-3);
+  font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 10px; font-weight: 400;
+}
+.cd-error {
+  margin: 8px 10px; padding: 7px 8px; border: 1px solid var(--warn);
+  border-radius: 4px; color: var(--warn); font-size: 10.5px; line-height: 1.5;
+  word-break: break-word;
+}
+.cd-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.cd-message {
+  padding: 12px 12px 8px; font-size: 12px; line-height: 1.6;
+  white-space: pre-wrap; word-break: break-word;
+}
+.cd-meta {
+  padding: 0 12px 10px; border-bottom: 1px solid var(--line-soft);
+  color: var(--txt-3); font-size: 10.5px; line-height: 1.7;
+}
+.cd-parents { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cd-parent {
+  padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px;
+  background: var(--bg-2); color: var(--txt-2); font: inherit; font-size: 10px; cursor: pointer;
+}
+.cd-parent:hover { border-color: var(--accent); color: var(--accent); }
+.cd-parent-root { color: var(--txt-3); }
+.cd-section-title { padding: 9px 12px 5px; color: var(--txt-2); font-size: 11px; font-weight: 600; }
+.cd-files { padding-bottom: 6px; }
+.cd-file {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 5px 12px; border: 0; background: transparent;
+  color: var(--txt-1); font: inherit; font-size: 11px; text-align: left; cursor: pointer;
+}
+.cd-file:hover:not(:disabled) { background: var(--bg-2); }
+.cd-file:disabled { opacity: 0.5; cursor: default; }
+.cd-file-path { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cd-actions {
+  display: flex; flex-wrap: wrap; gap: 5px; flex: 0 0 auto;
+  padding: 8px 10px; border-top: 1px solid var(--line); background: var(--bg-1);
+}
+.cd-actions .btn { gap: 3px; font-size: 10.5px; }
 
 /* Git 客户端集成 · G3：状态栏分支 chip + 分支菜单（UI chrome 全走语义 token） */
 .git-chip { color: var(--txt); }

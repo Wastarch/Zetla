@@ -76,7 +76,8 @@ export function detailsPlaceholder(
       icon: "graph",
       title: "提交详情",
       hint: "未选中提交。在提交图谱中点选一条提交后，这里显示它的详情。",
-      note: "提交详情与动作 · 接通 U2",
+      // U2 已接通：选中态由 ContextDetails 交给 CommitDetails，空态不再标「未接通」
+      note: null,
     };
   }
   if (kind === "git-page" && page && page !== "changes") {

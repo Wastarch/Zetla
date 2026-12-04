@@ -505,6 +505,12 @@ export const gitApi = {
   /** G3：新建分支并切换（名称经 git check-ref-format 校验） */
   branchCreate: (root: string, name: string) =>
     call<GitMutation>("git_branch_create", { root, name }),
+  /** U2：从指定提交新建分支，不切换（分支名与 oid 后端双重校验） */
+  branchCreateAt: (root: string, name: string, oid: string) =>
+    call<GitMutation>("git_branch_create_at", { root, name, oid }),
+  /** U2：撤销指定提交；冲突时回执 conflicts[]，工作区不干净时直接拒绝 */
+  revert: (root: string, oid: string) =>
+    call<GitMutation>("git_revert", { root, oid }),
   /** U1：增删统计原文；staged=true 读暂存区，false 读工作区（二进制为 -/-） */
   numstat: (root: string, staged: boolean) =>
     call<GitNumstatRaw>("git_numstat", { root, staged }),

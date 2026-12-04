@@ -40,6 +40,10 @@ export interface GitErrorPayload {
   command: string;
   exitCode: number | null;
   stderr: string;
+  /** U2：未合并（冲突）路径；仅 revert / merge / rebase 失败时可能出现 */
+  conflicts?: string[];
+  /** U2：冲突所在操作，供 UI 选择中止入口 */
+  operation?: string | null;
 }
 
 /** porcelain v2 单条变更记录（XY 两位状态码原样保留） */

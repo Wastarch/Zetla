@@ -1,8 +1,9 @@
-// Git 工作台 · U0：右栏详情占位。
-// U0 不接任何详情数据：按当前页面给出标题与「未接通」说明，不渲染任何无行为的按钮
-// （AGENTS.md：不做假入口）。提交 / 分支 / 远程 / 储藏 / 文件历史详情在 U2–U4 接通。
+// Git 工作台 · 右栏详情路由：Graph 选中提交 → U2 的 CommitDetails；其余页面仍按占位说明。
+// 不渲染无行为的按钮（AGENTS.md：不做假入口）；分支 / 远程 / 储藏 / 文件历史详情在 U3–U4 接通。
 import { Icon } from "@/ui/Icon";
 import { detailsPlaceholder } from "./pageModel";
+import { useGitWorkbenchStore } from "./gitWorkbenchStore";
+import CommitDetails from "./CommitDetails";
 import type { GitPage } from "@/types/git";
 
 export interface ContextDetailsProps {
@@ -11,6 +12,9 @@ export interface ContextDetailsProps {
 }
 
 export default function ContextDetails({ kind, page }: ContextDetailsProps) {
+  const selection = useGitWorkbenchStore((s) => s.selection);
+  if (kind === "git-graph" && selection?.kind === "commit") return <CommitDetails />;
+
   const spec = detailsPlaceholder(kind, page);
   return (
     <div className="ctx-details">
