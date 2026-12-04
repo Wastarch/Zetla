@@ -83,7 +83,7 @@ export default function RemoteDetails() {
                 onClick={() => {
                   // 切到分支页再选中，避免右栏停在「未选中远程」的空态
                   useGitWorkbenchStore.getState().setSelection({ kind: "branch", id: b.name });
-                  useBuffersStore.getState().openGitPage("branches");
+                  useBuffersStore.getState().openGitWorkbench("branches");
                   useGitWorkbenchStore.getState().setTab("details", true);
                 }}
               >

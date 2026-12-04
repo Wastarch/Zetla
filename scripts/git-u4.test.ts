@@ -243,12 +243,12 @@ deepEq(historyFileStat([{ path: "img.png", binary: true }], "img.png"), {
 eq(historyFileStat([{ path: "a.tex", added: 1, deleted: 1 }], "b.tex"), null, "该提交没改此文件返回 null");
 
 // ── pageModel：文件历史已接通 ────────────────────────────────
-eq(gitPageLabel("history"), "文件历史", "页面标题");
-const historyDetails = detailsPlaceholder("git-page", "history");
-eq(historyDetails.title, "文件历史详情", "详情标题");
+eq(gitPageLabel("history"), "历史", "页面标题（V0 起统一为两字导航）");
+const historyDetails = detailsPlaceholder("git-workbench", "history");
+eq(historyDetails.title, "历史详情", "详情标题");
 eq(historyDetails.note, null, "U4 已接通，不再标未接通");
-eq(detailsPlaceholder("git-page", "branches").note, null, "分支页同样无标注");
-check(detailsPlaceholder("git-page").title === "变更摘要", "changes 页保持摘要占位");
+eq(detailsPlaceholder("git-workbench", "branches").note, null, "分支页同样无标注");
+check(detailsPlaceholder("git-workbench").title === "变更摘要", "changes 页保持摘要占位");
 
 if (failures > 0) {
   console.error(`\n${failures}/${total} 项断言失败`);

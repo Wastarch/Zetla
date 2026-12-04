@@ -80,8 +80,8 @@ export interface GitIdentity {
   email: string | null;
 }
 
-/** git-page 伪 buffer 的页面标识（U0 起；本切片只接通 changes，其余页面在 U2–U4 落地） */
-export type GitPage = "changes" | "branches" | "remotes" | "stashes" | "history";
+/** Git 工作台页面标识（V0 起合并为单一伪 buffer，图谱与各管理页共用一个 Tab） */
+export type GitPage = "changes" | "graph" | "branches" | "remotes" | "stashes" | "history";
 
 /**
  * 改盘动作类别。前 7 个是 G1–G3 已有命令发出的动作；

@@ -24,11 +24,10 @@ import { findPanelBridge } from "./findStore";
 // M2·F1-1：绘图工作台挂在 diagram://editor 伪 buffer 上。
 // 懒加载：F1-3 起 Tab 内会引入 vendored tikz-editor 引擎，避免打进主 bundle。
 const DiagramTab = lazy(() => import("@/modules/diagram/DiagramTab"));
-// Git 客户端集成 · G1/G2：差异与提交历史标签页懒加载（git 模块未启用时不进主 bundle）
+// Git 客户端集成 · G1：差异标签页懒加载（git 模块未启用时不进主 bundle）
 const DiffTab = lazy(() => import("@/diff/DiffTab"));
-const GitGraphTab = lazy(() => import("@/modules/git/GitGraphTab"));
-// Git 工作台 · U0：git-page 伪 buffer（变更总览等页面）懒加载
-const GitPageTab = lazy(() => import("@/modules/git/workbench/GitPageTab"));
+// Git 工作台 · V0：图谱与各管理页合并为单一工作台 Tab（懒加载）
+const GitWorkbenchTab = lazy(() => import("@/modules/git/workbench/GitWorkbenchTab"));
 
 export function EditorWorkspace() {
   const buffers = useBuffersStore((s) => s.buffers);
@@ -231,13 +230,9 @@ export function EditorWorkspace() {
                   <Suspense fallback={<div className="side-loading">加载差异…</div>}>
                     <DiffTab />
                   </Suspense>
-                ) : b.kind === "git-graph" ? (
-                  <Suspense fallback={<div className="side-loading">加载 Git Graph…</div>}>
-                    <GitGraphTab />
-                  </Suspense>
-                ) : b.kind === "git-page" ? (
-                  <Suspense fallback={<div className="side-loading">加载 Git 页面…</div>}>
-                    <GitPageTab page={b.page ?? "changes"} />
+                ) : b.kind === "git-workbench" ? (
+                  <Suspense fallback={<div className="side-loading">加载 Git 工作台…</div>}>
+                    <GitWorkbenchTab page={b.page ?? "changes"} />
                   </Suspense>
                 ) : (
                   <LaTeXEditor

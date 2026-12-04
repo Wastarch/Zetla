@@ -13,7 +13,7 @@ import { cancelCompile, effectiveEngine, startCompile } from "@/compile/useCompi
 import { RecipeMenu } from "@/compile/RecipeMenu";
 import { useCurrentRecipe } from "@/compile/recipePicker";
 import { useBuffersStore } from "./useBuffers";
-import { gitPageIcon, gitPageLabel } from "@/modules/git/workbench/pageModel";
+import { gitPageIcon } from "@/modules/git/workbench/pageModel";
 import { insertionIndex, type TabSpan } from "./bufferOrder";
 import { createDragGhost, type DragGhost } from "@/ui/dragGhost";
 import { TabCtxMenu, type TabCtxState } from "./TabCtxMenu";
@@ -154,8 +154,7 @@ export function TabBar({ onFind }: TabBarProps) {
                   : b.kind === "diagram" ? "draw"
                     : b.kind === "settings" ? "sliders"
                       : b.kind === "diff" ? "branch"
-                        : b.kind === "git-graph" ? "graph"
-                          : b.kind === "git-page" ? gitPageIcon(b.page ?? "changes")
+                        : b.kind === "git-workbench" ? gitPageIcon(b.page ?? "changes")
                             : "tex";
           const title =
             b.kind === "diagram"
@@ -166,11 +165,9 @@ export function TabBar({ onFind }: TabBarProps) {
                     ? b.diff?.commit
                       ? `差异审阅：${b.diff.path}（提交 ${b.diff.commit.slice(0, 7)}）`
                       : `差异审阅：${b.diff?.path ?? ""}（${b.diff?.staged ? "已暂存" : "未暂存"}）`
-                    : b.kind === "git-graph"
-                      ? "Git Graph（提交历史）"
-                      : b.kind === "git-page"
-                        ? `${gitPageLabel(b.page ?? "changes")}（Git 工作台）`
-                        : b.path;
+                    : b.kind === "git-workbench"
+                      ? "Git 工作台（更改 / 图谱 / 分支 / 远程 / 储藏 / 历史）"
+                      : b.path;
           const cls = [
             "tab",
             active ? "active" : "",
@@ -213,8 +210,7 @@ export function TabBar({ onFind }: TabBarProps) {
                       b.kind === "figure" ||
                       b.kind === "diagram" ||
                       b.kind === "settings" ||
-                      b.kind === "git-graph" ||
-                      b.kind === "git-page"
+                      b.kind === "git-workbench"
                         ? "var(--accent)"
                         : "var(--txt-3)",
                     opacity: 0.75,

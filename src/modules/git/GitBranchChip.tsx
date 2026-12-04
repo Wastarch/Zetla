@@ -17,7 +17,9 @@ import {
 import { gitErrorText } from "./gitClient";
 import { publishGitMutation } from "./gitMutations";
 import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
+import { useGitWorkbenchStore } from "./workbench/gitWorkbenchStore";
 import { changeCounts } from "./workbench/repoSummary";
+import { useBuffersStore } from "@/editor/useBuffers";
 
 type Pos = { x: number; y: number };
 
@@ -111,6 +113,10 @@ export default function GitBranchChip() {
     setCreateErr(null);
   };
 
+  const openWorkbench = () => {
+    useBuffersStore.getState().openGitWorkbench("changes");
+  };
+
   const actions: CtxAction[] = [
     ...switchableBranches(branches).map<CtxAction>((b) => ({
       label: b.name,
@@ -124,6 +130,23 @@ export default function GitBranchChip() {
       hint: "创建分支并立即切换（支持中文名）",
       onClick: openCreate,
     },
+    {
+      label: "打开 Git 工作台",
+      hint: "更改 / 图谱 / 分支 / 远程 / 储藏 / 历史",
+      onClick: openWorkbench,
+    },
+    ...(snapshot.staged.length > 0
+      ? [
+          {
+            label: `提交已暂存（${snapshot.staged.length}）…`,
+            hint: "打开更改页并聚焦提交坞",
+            onClick: () => {
+              openWorkbench();
+              useGitWorkbenchStore.getState().requestCommitFocus();
+            },
+          } satisfies CtxAction,
+        ]
+      : []),
   ];
 
   return (

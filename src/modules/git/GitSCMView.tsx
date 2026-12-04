@@ -1,27 +1,37 @@
-// Git 客户端集成 · G1 → U1：源代码管理侧栏容器。
-// U0 起只编排：数据来自 gitRepoStore（状态单源）；U1 接通分节批量、过滤、行内统计与提交抽屉。
-// 动作语义与 G1 一致：暂存 / 取消暂存 / 丢弃 / 提交 / 标记已解决 / 中止合并。
+// Git 客户端集成 · V0/V1：源代码管理侧栏（仓库头 / 变更分组 / 页面导航 / 最近提交 / 快捷提交）。
+// 数据单源 = gitRepoStore；提交输入已迁到工作台「更改」页的提交坞，这里只保留入口。
 import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
+import { bus } from "@/core/bus";
 import { useBuffersStore } from "@/editor/useBuffers";
-import { useProjectStore } from "@/project/useProject";
+import { BusEvents } from "@/ipc/events";
+import { gitApi } from "@/ipc/invoke";
+import { notify, useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
-import GitRepoHeader from "./workbench/GitRepoHeader";
 import GitSection, { type GitBatchAction } from "./workbench/GitSection";
 import GitFileRow from "./workbench/GitFileRow";
 import { changeRowActions } from "./workbench/rowActions.ts";
-import GitCommitBox from "./workbench/GitCommitBox";
 import ChangeFilterBar from "./workbench/ChangeFilterBar";
 import { useChangeFilterStore } from "./workbench/changeFilterStore.ts";
 import { filterActive, filterGroups, formatNumstat, numstatFor } from "./workbench/changesModel.ts";
 import { useChangeActions } from "./workbench/useChangeActions.ts";
-import { currentBranch, hasRemotes, primaryRemote, pushRemote } from "./workbench/remoteActions.ts";
 import { openFileHistory } from "./workbench/historyActions.ts";
-import type { GitStatusEntry } from "@/types/git";
+import { selectCommit } from "./workbench/commitActions.ts";
+import { relativeTime } from "./workbench/commitActionModel.ts";
+import { useGitWorkbenchStore } from "./workbench/gitWorkbenchStore";
+import { GIT_PAGES, gitPageIcon, gitPageLabel } from "./workbench/pageModel";
+import { baseName } from "./historyModel.ts";
+import { parseLog } from "./logModel";
+import type { GitLogEntry, GitMutatedPayload, GitPage, GitStatusEntry } from "@/types/git";
 
 type GroupKind = "conflicts" | "staged" | "changes" | "untracked";
+
+/** 侧栏导航：更改页由变更分组本身代表，导航只列其余工作台页面 */
+const NAV_PAGES = GIT_PAGES.filter((p) => p !== "changes");
+
+const RECENT_LIMIT = 4;
 
 interface CtxState {
   x: number;
@@ -35,13 +45,18 @@ export default function GitSCMView() {
   const detect = useGitRepoStore((s) => s.detect);
   const statusSlot = useGitRepoStore((s) => s.status);
   const numstatSlot = useGitRepoStore((s) => s.numstat);
-  const identitySlot = useGitRepoStore((s) => s.identity);
+  const branchRows = useGitRepoStore((s) => s.branchList.data) ?? [];
+  const remoteRows = useGitRepoStore((s) => s.remotes.data) ?? [];
+  const stashRows = useGitRepoStore((s) => s.stashes.data) ?? [];
   const filter = useChangeFilterStore((s) => s.filter);
   const resetFilter = useChangeFilterStore((s) => s.reset);
   const actions = useChangeActions();
+  const buffers = useBuffersStore((s) => s.buffers);
+  const activePath = useBuffersStore((s) => s.activePath);
+
   const [filterOpen, setFilterOpen] = useState(false);
   const [ctx, setCtx] = useState<CtxState | null>(null);
-  const [commitError, setCommitError] = useState<string | null>(null);
+  const [recent, setRecent] = useState<GitLogEntry[]>([]);
 
   useEffect(() => {
     initGitRepoBridge();
@@ -56,59 +71,40 @@ export default function GitSCMView() {
     void st.ensure("numstat");
   }, [root, detect?.available]);
 
+  // 最近提交：侧栏只取 HEAD 前 4 条；任何 git 动作后重取
+  useEffect(() => {
+    if (!root || !detect?.available) {
+      setRecent([]);
+      return;
+    }
+    let alive = true;
+    const load = () => {
+      void gitApi
+        .logPage(root, 0, RECENT_LIMIT, "head", false)
+        .then((raw) => {
+          if (alive) setRecent(parseLog(raw.raw));
+        })
+        .catch(() => {
+          if (alive) setRecent([]);
+        });
+    };
+    load();
+    const off = bus.on(BusEvents.gitMutated, (raw) => {
+      const payload = raw as GitMutatedPayload | undefined;
+      if (payload?.root && payload.root !== root) return;
+      load();
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [root, detect?.available]);
+
   const refresh = useCallback(() => {
     void useGitRepoStore.getState().reload("status");
     void useGitRepoStore.getState().reload("identity");
     void useGitRepoStore.getState().reload("numstat");
   }, []);
-
-  const commit = useCallback(
-    async (message: string, amend: boolean): Promise<boolean> => {
-      const res = await actions.commit(message, amend);
-      setCommitError(res.ok ? null : (res.error ?? "提交失败"));
-      return res.ok;
-    },
-    [actions],
-  );
-
-  /**
-   * U4 收尾：Ctrl+Shift+Enter「提交并推送」。
-   * 提交成功即返回 true（清空消息），推送失败只写错误条 —— 已提交的事实不能被一条推送错误掩盖。
-   * 远程列表可能还没懒加载过，这里按需拉一次再解析目标远程。
-   */
-  const commitAndPush = useCallback(
-    async (message: string, amend: boolean): Promise<boolean> => {
-      if (!root) return false;
-      const res = await actions.commit(message, amend);
-      if (!res.ok) {
-        setCommitError(res.error ?? "提交失败");
-        return false;
-      }
-      setCommitError(null);
-      const branch = currentBranch();
-      if (!branch) {
-        setCommitError("已提交，但当前是 detached HEAD，无法推送");
-        return true;
-      }
-      const repo = useGitRepoStore.getState();
-      if (!repo.remotes.data) await repo.ensure("remotes");
-      if (!hasRemotes()) {
-        setCommitError("已提交，但没有配置远程。到「远程」页添加后即可推送");
-        return true;
-      }
-      const remote = primaryRemote();
-      const upstream = useGitRepoStore.getState().status.data?.upstream ?? null;
-      const out = await pushRemote(root, {
-        remote,
-        branch,
-        publish: !upstream,
-        forceWithLease: false,
-      });
-      if (!out.ok) setCommitError(`已提交，但推送失败：${out.error?.text ?? "未知错误"}`);
-      return true;
-    },
-    [actions, root],
-  );
 
   const ctxActions = (state: CtxState): CtxAction[] => {
     const { entry, group } = state;
@@ -169,12 +165,50 @@ export default function GitSCMView() {
   const snapshot = statusSlot.data;
   if (!snapshot) return <div className="side-loading">正在读取仓库状态…</div>;
 
-  const identity = identitySlot.data;
-  const identityReady = !!identity?.name && !!identity?.email;
-  const missingIdentity = identity !== null && !identityReady;
   const groups = filterGroups(snapshot, filter);
   const filtered = filterActive(filter);
-  const anyVisible = groups.staged.length + groups.changes.length + groups.conflicts.length + groups.untracked.length > 0;
+  const anyVisible =
+    groups.staged.length + groups.changes.length + groups.conflicts.length + groups.untracked.length > 0;
+  const stagedCount = snapshot.staged.length;
+  const dirty =
+    snapshot.changes.length + snapshot.untracked.length + snapshot.staged.length + snapshot.conflicts.length > 0;
+  const ab = snapshot.ahead > 0 || snapshot.behind > 0;
+  const branchLabel = snapshot.branch ?? (snapshot.detached ? "分离 HEAD" : "未检出");
+  const active = buffers.find((b) => b.path === activePath);
+  const activePage: GitPage | null =
+    active?.kind === "git-workbench" ? (active.page ?? "changes") : null;
+
+  const openPage = (page: GitPage) => useBuffersStore.getState().openGitWorkbench(page);
+
+  const navMeta = (page: GitPage): string => {
+    switch (page) {
+      case "branches": {
+        if (branchRows.length === 0) return "";
+        const locals = branchRows.filter((b) => !b.remote).length;
+        const remotes = branchRows.length - locals;
+        return remotes > 0 ? `${locals} 本地 · ${remotes} 远程` : `${locals} 本地`;
+      }
+      case "remotes":
+        return remoteRows.length > 0 ? String(remoteRows.length) : "";
+      case "stashes":
+        return stashRows.length > 0 ? String(stashRows.length) : "";
+      case "history":
+        return "文件级";
+      case "graph":
+      case "changes":
+        return "";
+    }
+  };
+
+  const quickCommit = () => {
+    openPage("changes");
+    useGitWorkbenchStore.getState().requestCommitFocus();
+  };
+
+  const openRecent = (entry: GitLogEntry) => {
+    openPage("graph");
+    selectCommit(entry.oid, entry.parents, entry.subject);
+  };
 
   const batch = (kind: GroupKind, label: string): GitBatchAction => ({
     label,
@@ -187,10 +221,22 @@ export default function GitSCMView() {
     },
   });
 
-  const section = (title: string, rows: GitStatusEntry[], hint: string, kind: GroupKind, batchLabel?: string) => {
+  const section = (
+    title: string,
+    rows: GitStatusEntry[],
+    hint: string,
+    kind: GroupKind,
+    batchLabel?: string,
+  ) => {
     if (rows.length === 0) return null;
     return (
-      <GitSection key={kind} title={title} hint={hint} count={rows.length} batch={batchLabel ? batch(kind, batchLabel) : undefined}>
+      <GitSection
+        key={kind}
+        title={title}
+        hint={hint}
+        count={rows.length}
+        batch={batchLabel ? batch(kind, batchLabel) : undefined}
+      >
         {rows.map((entry) => (
           <GitFileRow
             key={`${kind}-${entry.path}-${entry.oldPath ?? ""}`}
@@ -198,7 +244,9 @@ export default function GitSCMView() {
             stat={formatNumstat(numstatFor(numstatSlot.data, entry, kind === "staged"))}
             actions={changeRowActions(actions, entry, kind)}
             onOpen={() => actions.openDiff(entry, kind === "staged")}
-            onContextMenu={(e: ReactMouseEvent) => setCtx({ x: e.clientX, y: e.clientY, entry, group: kind })}
+            onContextMenu={(e: ReactMouseEvent) =>
+              setCtx({ x: e.clientX, y: e.clientY, entry, group: kind })
+            }
           />
         ))}
       </GitSection>
@@ -207,13 +255,63 @@ export default function GitSCMView() {
 
   return (
     <div className="git-pane">
-      <GitRepoHeader snapshot={snapshot} version={detect.version} onRefresh={refresh} />
+      <div className="git-sb-head">
+        <div className="git-sb-repo-row">
+          <Icon name="branch" />
+          <span className="git-sb-repo" title={root}>
+            {baseName(root)}
+          </span>
+          <button
+            type="button"
+            className="git-sb-icon-btn"
+            title="打开 Git 工作台"
+            aria-label="打开 Git 工作台"
+            onClick={() => openPage("changes")}
+          >
+            <Icon name="graph" size={13} />
+          </button>
+          <button
+            type="button"
+            className="git-sb-icon-btn"
+            title="刷新仓库状态"
+            aria-label="刷新仓库状态"
+            onClick={refresh}
+          >
+            <Icon name="refresh" size={13} />
+          </button>
+        </div>
+        <div className="git-sb-branch-row">
+          <button
+            type="button"
+            className="git-sb-branch"
+            title="打开分支页（切换 / 新建 / 删除）"
+            onClick={() => openPage("branches")}
+          >
+            <Icon name="branch" size={12} />
+            <span className="git-sb-branch-name">{branchLabel}</span>
+            {ab && (
+              <span className="git-sb-ab">
+                {snapshot.ahead > 0 ? `↑${snapshot.ahead}` : ""}
+                {snapshot.behind > 0 ? ` ↓${snapshot.behind}` : ""}
+              </span>
+            )}
+          </button>
+          <span className="git-sb-sync" title={snapshot.upstream ?? "尚未设置上游分支"}>
+            {snapshot.upstream ?? "未设置上游"}
+          </span>
+        </div>
+      </div>
 
       {snapshot.conflicts.length > 0 && (
         <div className="git-conflict-banner">
-          <div>检测到 {snapshot.conflicts.length} 个未解决冲突，提交前请先处理</div>
+          <div>合并冲突 · {snapshot.conflicts.length} 个文件未解决</div>
           <div className="git-conflict-actions">
-            <button type="button" className="btn mini-btn" disabled={actions.busy} onClick={() => void actions.resolve(snapshot.conflicts.map((e) => e.path))}>
+            <button
+              type="button"
+              className="btn mini-btn"
+              disabled={actions.busy}
+              onClick={() => void actions.resolve(snapshot.conflicts.map((e) => e.path))}
+            >
               全部标记已解决
             </button>
             <button
@@ -229,7 +327,7 @@ export default function GitSCMView() {
                 });
                 if (!ok) return;
                 const res = await actions.abortMerge();
-                if (!res.ok) setCommitError(res.error ?? "中止合并失败");
+                if (!res.ok) notify(res.error ?? "中止合并失败", "err");
               }}
             >
               中止合并
@@ -238,64 +336,116 @@ export default function GitSCMView() {
         </div>
       )}
 
-      <div className="git-filter-toggle">
-        <button
-          type="button"
-          className="btn mini-btn"
-          title={filterOpen ? "收起过滤条" : "展开过滤条"}
-          onClick={() => setFilterOpen((v) => !v)}
-        >
-          <Icon name="search" size={12} /> 过滤{filtered ? " · 已启用" : ""}
-        </button>
-      </div>
-      {filterOpen && <ChangeFilterBar compact />}
-
       <div className="git-scroll">
+        <div className="git-filter-toggle">
+          <button
+            type="button"
+            className="btn mini-btn"
+            title={filterOpen ? "收起过滤条" : "展开过滤条"}
+            onClick={() => setFilterOpen((v) => !v)}
+          >
+            <Icon name="search" size={12} /> 筛选变更{filtered ? " · 已启用" : ""}
+          </button>
+          {filtered && (
+            <button type="button" className="git-filter-clear" onClick={resetFilter}>
+              清除
+            </button>
+          )}
+        </div>
+        {filterOpen && <ChangeFilterBar compact />}
+
         {!anyVisible ? (
           <div className="git-clean">
             {snapshot.clean ? (
               <>
                 <div>工作区干净，没有待提交的变更</div>
-                <button
-                  type="button"
-                  className="btn mini-btn"
-                  onClick={() => useBuffersStore.getState().openGitGraph()}
-                >
-                  查看最近提交
+                <button type="button" className="btn mini-btn" onClick={() => openPage("graph")}>
+                  查看图谱
                 </button>
               </>
             ) : (
               <>
                 <div>没有符合当前过滤条件的变更</div>
                 {filtered && (
-                  <button type="button" className="btn mini-btn" onClick={resetFilter}>清除过滤</button>
+                  <button type="button" className="btn mini-btn" onClick={resetFilter}>
+                    清除过滤
+                  </button>
                 )}
               </>
             )}
           </div>
         ) : (
-          <>
+          <div className="git-sb-groups">
             {section("冲突", groups.conflicts, "需要先解决冲突再提交", "conflicts", "全部标记已解决")}
-            {section("已暂存", groups.staged, "将随下次提交一起写入", "staged", "全部取消")}
+            {section("已暂存", groups.staged, "将随下次提交一起写入", "staged", "全部取消暂存")}
             {section("更改", groups.changes, "尚未暂存的工作区改动", "changes", "全部暂存")}
             {section("未跟踪", groups.untracked, "尚未加入版本控制", "untracked", "全部暂存")}
-          </>
+          </div>
         )}
+
+        <div className="git-sb-nav" role="navigation" aria-label="Git 页面导航">
+          <div className="git-sb-label">导航</div>
+          {NAV_PAGES.map((page) => {
+            const meta = navMeta(page);
+            return (
+              <button
+                key={page}
+                type="button"
+                className={`git-sb-nav-row${activePage === page ? " active" : ""}`}
+                aria-current={activePage === page ? "page" : undefined}
+                title={`打开${gitPageLabel(page)}页`}
+                onClick={() => openPage(page)}
+              >
+                <Icon name={gitPageIcon(page)} size={13} />
+                <span className="git-sb-nav-label">{gitPageLabel(page)}</span>
+                {meta && <span className="git-sb-nav-meta">{meta}</span>}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="git-sb-recent">
+          <div className="git-sb-label">最近提交</div>
+          {recent.length === 0 ? (
+            <div className="git-sb-recent-empty">暂无提交记录</div>
+          ) : (
+            recent.map((entry) => (
+              <button
+                key={entry.oid}
+                type="button"
+                className="git-sb-recent-row"
+                title={`${entry.oid}\n${entry.subject}`}
+                onClick={() => openRecent(entry)}
+              >
+                <span className="git-sb-recent-oid">{entry.oid.slice(0, 7)}</span>
+                <span className="git-sb-recent-msg">{entry.subject}</span>
+                <span className="git-sb-recent-time">{relativeTime(entry.timestamp)}</span>
+              </button>
+            ))
+          )}
+          <button type="button" className="git-sb-link" onClick={() => openPage("graph")}>
+            查看图谱 →
+          </button>
+        </div>
       </div>
 
-      <GitCommitBox
-        blocked={snapshot.conflicts.length > 0}
-        busy={actions.busy}
-        identityReady={identityReady}
-        missingIdentity={missingIdentity}
-        staged={snapshot.staged}
-        numstat={numstatSlot.data}
-        unstagedCount={snapshot.changes.length + snapshot.untracked.length}
-        error={commitError}
-        onCommit={commit}
-        onCommitAndPush={commitAndPush}
-        onOpenTerminal={actions.openTerminal}
-      />
+      <div className="git-sb-foot">
+        <button
+          type="button"
+          className="btn primary git-sb-commit"
+          title={
+            stagedCount > 0
+              ? "打开更改页并聚焦提交坞"
+              : "没有已暂存的变更；可先暂存文件再提交"
+          }
+          onClick={quickCommit}
+        >
+          提交已暂存（{stagedCount}）…
+        </button>
+        {dirty && stagedCount === 0 && (
+          <span className="git-sb-foot-hint">有改动未暂存</span>
+        )}
+      </div>
 
       {ctx && (
         <InsertCtxMenu

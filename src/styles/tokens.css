@@ -27,6 +27,20 @@
   --row-height: 24px;
   --panel-head-height: 36px;
 
+  /* ── V5 字号阶梯（10.5 为全局下限，禁用 9.5/10 裸值） ── */
+  --fs-meta: 10.5px;
+  --fs-sm: 11.5px;
+  --fs-body: 12px;
+  --fs-title: 13px;
+  --fs-lg: 15px;
+
+  /* ── V0 Git 工作台骨架尺寸 ── */
+  --wb-top-h: 38px;
+  --wb-band-h: 28px;
+  --wb-nav-h: 34px;
+  --wb-graph-row-h: 30px;
+  --wb-blame-row-h: 24px;
+
   /* ── Primitive：动效选项（N7 接入组件；主题包可覆盖 --motion-*） ── */
   --motion-duration-instant: 80ms;
   --motion-duration-quick: 120ms;

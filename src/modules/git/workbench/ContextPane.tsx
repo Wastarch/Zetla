@@ -25,11 +25,13 @@ const PDF_STYLE: CSSProperties = {
 export function ContextPane({ style }: { style?: CSSProperties }) {
   const active = useBuffersStore((s) => s.buffers.find((b) => b.path === s.activePath) ?? null);
   const kind = active?.kind ?? null;
-  const page = active?.kind === "git-page" ? (active.page as GitPage | undefined) : undefined;
+  const page = active?.kind === "git-workbench" ? (active.page as GitPage | undefined) : undefined;
 
   const tab = useGitWorkbenchStore((s) => s.tab);
+  const pinned = useGitWorkbenchStore((s) => s.pinned);
   const syncContext = useGitWorkbenchStore((s) => s.syncContext);
   const setTab = useGitWorkbenchStore((s) => s.setTab);
+  const togglePinned = useGitWorkbenchStore((s) => s.togglePinned);
 
   const contextKey = contextKeyOf(kind, page);
   const fallback = defaultContextTab(kind, page);
@@ -54,7 +56,7 @@ export function ContextPane({ style }: { style?: CSSProperties }) {
           onClick={() => setTab("pdf")}
         >
           <Icon name="pdf" size={13} />
-          <span>PDF</span>
+          <span>审阅</span>
         </button>
         <button
           type="button"
@@ -66,6 +68,15 @@ export function ContextPane({ style }: { style?: CSSProperties }) {
         >
           <Icon name="list" size={13} />
           <span>详情</span>
+        </button>
+        <button
+          type="button"
+          className={`ctx-pin${pinned ? " on" : ""}`}
+          aria-pressed={pinned}
+          title={pinned ? "已固定：切换页面不自动换页签" : "固定当前页签（切换页面不自动跟随）"}
+          onClick={togglePinned}
+        >
+          <Icon name="pin" size={12} />
         </button>
       </div>
 

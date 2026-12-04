@@ -82,12 +82,13 @@ eq(syncLabel({ detached: false, upstream: "origin/main", ahead: 2, behind: 1 }),
 
 // ── 页面元数据 ─────────────────────────────────────────────
 console.log("\n[pageModel]");
-eq(GIT_PAGES.length, 5, "五个页面");
+eq(GIT_PAGES.length, 6, "六个页面（V0 起图谱并入工作台）");
 check(GIT_PAGES.every((p) => isGitPage(p)), "GIT_PAGES 全部通过 isGitPage");
-check(!isGitPage("graph") && !isGitPage(null) && !isGitPage(1), "非法页面名被拒绝");
-eq(gitPageLabel("changes"), "变更总览", "changes 标题");
-eq(gitPageLabel("history"), "文件历史", "history 标题");
-eq(gitPageIcon("changes"), "branch", "changes 图标");
+check(isGitPage("graph") && !isGitPage("nope") && !isGitPage(null) && !isGitPage(1), "非法页面名被拒绝");
+eq(gitPageLabel("changes"), "更改", "changes 标题");
+eq(gitPageLabel("graph"), "图谱", "graph 标题");
+eq(gitPageLabel("history"), "历史", "history 标题");
+eq(gitPageIcon("changes"), "file-text", "changes 图标");
 eq(gitPageIcon("remotes"), "cloud", "remotes 图标（U0 新增符号）");
 eq(gitPageIcon("stashes"), "archive", "stashes 图标（U0 新增符号）");
 eq(gitPageIcon("history"), "history", "history 图标（U0 新增符号）");
@@ -96,31 +97,33 @@ eq(gitPageIcon("history"), "history", "history 图标（U0 新增符号）");
 console.log("\n[defaultContextTab]");
 eq(defaultContextTab("text"), "pdf", "源码编辑器 → PDF");
 eq(defaultContextTab("diff"), "pdf", "差异审阅 → PDF");
-eq(defaultContextTab("git-graph"), "details", "Graph → 详情");
-eq(defaultContextTab("git-page", "changes"), "pdf", "变更总览 → PDF");
-eq(defaultContextTab("git-page", "branches"), "details", "分支页 → 详情");
-eq(defaultContextTab("git-page", "remotes"), "details", "远程页 → 详情");
-eq(defaultContextTab("git-page", "stashes"), "details", "储藏页 → 详情");
-eq(defaultContextTab("git-page", "history"), "details", "文件历史页 → 详情");
+eq(defaultContextTab("git-workbench", "graph"), "details", "图谱 → 详情");
+eq(defaultContextTab("git-workbench", "changes"), "pdf", "更改 → 审阅");
+eq(defaultContextTab("git-workbench", "branches"), "details", "分支页 → 详情");
+eq(defaultContextTab("git-workbench", "remotes"), "details", "远程页 → 详情");
+eq(defaultContextTab("git-workbench", "stashes"), "details", "储藏页 → 详情");
+eq(defaultContextTab("git-workbench", "history"), "details", "历史页 → 详情");
 eq(defaultContextTab(null), "pdf", "无缓冲 → PDF");
 
-eq(contextKeyOf("git-page", "changes"), "git-page:changes", "页面 key = kind:page");
-eq(contextKeyOf("git-graph"), "git-graph:", "无 page 时 key 尾部为空");
+eq(contextKeyOf("git-workbench", "changes"), "git-workbench:changes", "页面 key = kind:page");
+eq(contextKeyOf("git-workbench"), "git-workbench:", "无 page 时 key 尾部为空");
 eq(contextKeyOf(null), "none:", "无缓冲 key");
-check(contextKeyOf("git-page", "changes") !== contextKeyOf("git-page", "branches"), "换页必须换 key");
+check(
+  contextKeyOf("git-workbench", "changes") !== contextKeyOf("git-workbench", "branches"),
+  "换页必须换 key",
+);
 
 console.log("\n[detailsPlaceholder]");
-const graph = detailsPlaceholder("git-graph");
-eq(graph.title, "提交详情", "Graph 详情标题");
-eq(graph.note, null, "Graph 提交详情 U2 已接通，不再标注切片");
-const branches = detailsPlaceholder("git-page", "branches");
+const graph = detailsPlaceholder("git-workbench", "graph");
+eq(graph.title, "提交详情", "图谱详情标题");
+eq(graph.note, null, "提交详情已接通，不再标注切片");
+const branches = detailsPlaceholder("git-workbench", "branches");
 eq(branches.title, "分支详情", "分支详情标题");
-// U3 已接通分支/远程/储藏详情（各自组件内含空态）→ note 为 null；U4 起历史同理
-eq(branches.note, null, "分支详情 U3 已接通，不再标注切片");
-eq(detailsPlaceholder("git-page", "remotes").note, null, "远程详情 U3 已接通");
-eq(detailsPlaceholder("git-page", "stashes").note, null, "储藏详情 U3 已接通");
-// U4 起文件历史详情也已接通（HistoryDetails 内含空态）→ 全部页面 note 为 null
-eq(detailsPlaceholder("git-page", "history").note, null, "文件历史详情 U4 已接通");
+// 分支/远程/储藏/历史详情均已接通（各自组件内含空态）→ note 为 null
+eq(branches.note, null, "分支详情已接通，不再标注切片");
+eq(detailsPlaceholder("git-workbench", "remotes").note, null, "远程详情已接通");
+eq(detailsPlaceholder("git-workbench", "stashes").note, null, "储藏详情已接通");
+eq(detailsPlaceholder("git-workbench", "history").note, null, "历史详情已接通");
 eq(detailsPlaceholder("text").note, null, "已接通页面不标注切片");
 
 console.log(`\n${total - failures}/${total} 通过`);

@@ -230,7 +230,7 @@ export default function HistoryPage() {
           className="btn mini-btn"
           title="在 Git Graph 中查看提交"
           disabled={!path}
-          onClick={() => useBuffersStore.getState().openGitGraph()}
+          onClick={() => useBuffersStore.getState().openGitWorkbench("graph")}
         >
           打开 Graph
         </button>

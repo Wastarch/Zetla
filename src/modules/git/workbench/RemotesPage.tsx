@@ -7,6 +7,7 @@ import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import GitSection from "./GitSection";
 import GitModal from "./GitModal";
 import RemoteSyncCard from "./RemoteSyncCard";
+import NetworkLogDrawer from "./NetworkLogDrawer";
 import { initGitRepoBridge, useGitRepoStore } from "./gitRepoStore";
 import { useGitWorkbenchStore } from "./gitWorkbenchStore";
 import {
@@ -198,6 +199,8 @@ export default function RemotesPage() {
           </GitSection>
         )}
       </div>
+
+      <NetworkLogDrawer />
 
       {ctx && (
         <InsertCtxMenu

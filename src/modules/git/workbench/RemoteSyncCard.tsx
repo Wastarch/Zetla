@@ -191,7 +191,7 @@ export default function RemoteSyncCard({ root, snapshot, onAddRemote }: RemoteSy
             type="button"
             className="btn mini-btn"
             title="在 Git Graph 中查看 incoming / outgoing 提交"
-            onClick={() => useBuffersStore.getState().openGitGraph()}
+            onClick={() => useBuffersStore.getState().openGitWorkbench("graph")}
           >
             查看提交
           </button>

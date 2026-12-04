@@ -26,7 +26,13 @@ export interface GitWorkbenchState {
   locked: boolean;
   /** 上一次 auto-follow 时的页面 key（kind:page） */
   contextKey: string;
+  /** V4：固定上下文——页面变化时不再自动切页签 */
+  pinned: boolean;
   selection: WorkbenchSelection | null;
+  /** V1：侧栏 / 状态栏的「提交」直达信号；CommitDock 监听后展开并聚焦标题 */
+  commitFocusTick: number;
+  requestCommitFocus: () => void;
+  togglePinned: () => void;
   /** U4：文件历史页的目标（相对路径 + 当前视图），由项目树/标签页入口写入 */
   historyTarget: HistoryTarget | null;
   /** U4：只切「历史 / Blame」视图，保留当前文件 */
@@ -50,8 +56,14 @@ export const useGitWorkbenchStore = create<GitWorkbenchState>((set, get) => ({
   tab: "pdf",
   locked: false,
   contextKey: "",
+  pinned: false,
   selection: null,
   historyTarget: null,
+  commitFocusTick: 0,
+
+  requestCommitFocus: () => set((s) => ({ commitFocusTick: s.commitFocusTick + 1 })),
+
+  togglePinned: () => set((s) => ({ pinned: !s.pinned, locked: !s.pinned || s.locked })),
 
   setHistoryMode: (mode) => {
     const target = get().historyTarget;
@@ -63,6 +75,10 @@ export const useGitWorkbenchStore = create<GitWorkbenchState>((set, get) => ({
 
   syncContext: (contextKey, fallback) => {
     const s = get();
+    if (s.pinned) {
+      if (s.contextKey !== contextKey) set({ contextKey });
+      return;
+    }
     if (s.contextKey !== contextKey) {
       set({ contextKey, tab: fallback, locked: false });
       return;

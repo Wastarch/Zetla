@@ -28,12 +28,12 @@ export function openFileHistory(absPath: string, mode: HistoryMode = "log"): voi
   // 换文件时清掉上一个文件的选中提交，避免右栏显示与当前列表无关的详情
   if (store.historyTarget?.path !== rel) store.setSelection(null);
   store.setHistoryTarget({ path: rel, mode });
-  useBuffersStore.getState().openGitPage("history");
+  useBuffersStore.getState().openGitWorkbench("history");
 }
 
 /** 跳到 Graph 并选中该提交（Blame / 历史行点击共用） */
 export function openCommitInGraph(oid: string): void {
-  useBuffersStore.getState().openGitGraph();
+  useBuffersStore.getState().openGitWorkbench("graph");
   selectCommit(oid, []);
 }
 
