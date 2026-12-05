@@ -9,7 +9,14 @@ import {
   filterActive,
 } from "./changesModel.ts";
 
-export default function ChangeFilterBar({ compact = false }: { compact?: boolean }) {
+export default function ChangeFilterBar({
+  compact = false,
+  autoFocusSearch = false,
+}: {
+  compact?: boolean;
+  /** 侧栏展开时自动聚焦搜索框（总览页保持不抢焦点） */
+  autoFocusSearch?: boolean;
+}) {
   const filter = useChangeFilterStore((s) => s.filter);
   const setQuery = useChangeFilterStore((s) => s.setQuery);
   const setKind = useChangeFilterStore((s) => s.setKind);
@@ -25,6 +32,7 @@ export default function ChangeFilterBar({ compact = false }: { compact?: boolean
           onChange={(e) => setQuery(e.target.value)}
           placeholder="搜索路径…"
           aria-label="按路径搜索变更"
+          autoFocus={autoFocusSearch}
         />
       </label>
       <select

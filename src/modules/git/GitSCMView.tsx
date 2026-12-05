@@ -10,7 +10,7 @@ import { notify, useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
-import GitSection, { type GitBatchAction } from "./workbench/GitSection";
+import GitSection, { type GitBatchAction, type GitSectionTone } from "./workbench/GitSection";
 import GitFileRow from "./workbench/GitFileRow";
 import { changeRowActions } from "./workbench/rowActions.ts";
 import ChangeFilterBar from "./workbench/ChangeFilterBar";
@@ -30,6 +30,14 @@ type GroupKind = "conflicts" | "staged" | "changes" | "untracked";
 
 /** 侧栏导航：更改页由变更分组本身代表，导航只列其余工作台页面 */
 const NAV_PAGES = GIT_PAGES.filter((p) => p !== "changes");
+
+/** 分组状态 LED 语义色 */
+const GROUP_TONE: Record<GroupKind, GitSectionTone> = {
+  conflicts: "err",
+  staged: "ok",
+  changes: "warn",
+  untracked: "info",
+};
 
 const RECENT_LIMIT = 4;
 
@@ -167,11 +175,13 @@ export default function GitSCMView() {
 
   const groups = filterGroups(snapshot, filter);
   const filtered = filterActive(filter);
-  const anyVisible =
-    groups.staged.length + groups.changes.length + groups.conflicts.length + groups.untracked.length > 0;
+  const visibleTotal =
+    groups.staged.length + groups.changes.length + groups.conflicts.length + groups.untracked.length;
+  const anyVisible = visibleTotal > 0;
   const stagedCount = snapshot.staged.length;
-  const dirty =
-    snapshot.changes.length + snapshot.untracked.length + snapshot.staged.length + snapshot.conflicts.length > 0;
+  const conflictCount = snapshot.conflicts.length;
+  const unstagedCount = snapshot.changes.length + snapshot.untracked.length;
+  const dirty = stagedCount + conflictCount + unstagedCount > 0;
   const ab = snapshot.ahead > 0 || snapshot.behind > 0;
   const branchLabel = snapshot.branch ?? (snapshot.detached ? "分离 HEAD" : "未检出");
   const active = buffers.find((b) => b.path === activePath);
@@ -235,6 +245,7 @@ export default function GitSCMView() {
         title={title}
         hint={hint}
         count={rows.length}
+        tone={GROUP_TONE[kind]}
         batch={batchLabel ? batch(kind, batchLabel) : undefined}
       >
         {rows.map((entry) => (
@@ -255,30 +266,34 @@ export default function GitSCMView() {
 
   return (
     <div className="git-pane">
-      <div className="git-sb-head">
+      <header className="git-sb-head">
         <div className="git-sb-repo-row">
-          <Icon name="branch" />
+          <span className="git-sb-mark" aria-hidden="true">
+            <Icon name="commit" size={13} />
+          </span>
           <span className="git-sb-repo" title={root}>
             {baseName(root)}
           </span>
-          <button
-            type="button"
-            className="git-sb-icon-btn"
-            title="打开 Git 工作台"
-            aria-label="打开 Git 工作台"
-            onClick={() => openPage("changes")}
-          >
-            <Icon name="graph" size={13} />
-          </button>
-          <button
-            type="button"
-            className="git-sb-icon-btn"
-            title="刷新仓库状态"
-            aria-label="刷新仓库状态"
-            onClick={refresh}
-          >
-            <Icon name="refresh" size={13} />
-          </button>
+          <div className="git-sb-head-acts">
+            <button
+              type="button"
+              className="git-sb-icon-btn"
+              title="打开 Git 工作台"
+              aria-label="打开 Git 工作台"
+              onClick={() => openPage("changes")}
+            >
+              <Icon name="layout" size={13} />
+            </button>
+            <button
+              type="button"
+              className="git-sb-icon-btn"
+              title="刷新仓库状态"
+              aria-label="刷新仓库状态"
+              onClick={refresh}
+            >
+              <Icon name="refresh" size={13} />
+            </button>
+          </div>
         </div>
         <div className="git-sb-branch-row">
           <button
@@ -287,24 +302,33 @@ export default function GitSCMView() {
             title="打开分支页（切换 / 新建 / 删除）"
             onClick={() => openPage("branches")}
           >
-            <Icon name="branch" size={12} />
+            <Icon name="branch" size={11} />
             <span className="git-sb-branch-name">{branchLabel}</span>
-            {ab && (
-              <span className="git-sb-ab">
-                {snapshot.ahead > 0 ? `↑${snapshot.ahead}` : ""}
-                {snapshot.behind > 0 ? ` ↓${snapshot.behind}` : ""}
-              </span>
-            )}
           </button>
-          <span className="git-sb-sync" title={snapshot.upstream ?? "尚未设置上游分支"}>
+          {ab && (
+            <span
+              className="git-sb-ab"
+              title={`领先上游 ${snapshot.ahead} · 落后上游 ${snapshot.behind}`}
+            >
+              {snapshot.ahead > 0 && <span className="ab-ahead">↑{snapshot.ahead}</span>}
+              {snapshot.behind > 0 && <span className="ab-behind">↓{snapshot.behind}</span>}
+            </span>
+          )}
+          <span
+            className={`git-sb-upstream${snapshot.upstream ? "" : " is-none"}`}
+            title={snapshot.upstream ?? "尚未设置上游分支"}
+          >
             {snapshot.upstream ?? "未设置上游"}
           </span>
         </div>
-      </div>
+      </header>
 
-      {snapshot.conflicts.length > 0 && (
-        <div className="git-conflict-banner">
-          <div>合并冲突 · {snapshot.conflicts.length} 个文件未解决</div>
+      {conflictCount > 0 && (
+        <div className="git-conflict-banner" role="alert">
+          <div className="git-conflict-head">
+            <Icon name="alert" size={13} />
+            <span>合并冲突 · {conflictCount} 个文件未解决</span>
+          </div>
           <div className="git-conflict-actions">
             <button
               type="button"
@@ -337,43 +361,64 @@ export default function GitSCMView() {
       )}
 
       <div className="git-scroll">
-        <div className="git-filter-toggle">
+        <div className={`git-sb-filter${filtered ? " is-active" : ""}`}>
           <button
             type="button"
-            className="btn mini-btn"
+            className={`git-sb-filter-btn${filterOpen ? " is-open" : ""}`}
             title={filterOpen ? "收起过滤条" : "展开过滤条"}
+            aria-expanded={filterOpen}
             onClick={() => setFilterOpen((v) => !v)}
           >
-            <Icon name="search" size={12} /> 筛选变更{filtered ? " · 已启用" : ""}
+            <Icon name="search" size={12} />
+            <span className="git-sb-filter-label">
+              {filtered ? (
+                <>
+                  已筛选 · <span className="git-sb-filter-count">{visibleTotal}</span> 项
+                </>
+              ) : (
+                "筛选变更"
+              )}
+            </span>
+            <Icon name="chev-down" size={11} className="git-sb-filter-chev" />
           </button>
           {filtered && (
-            <button type="button" className="git-filter-clear" onClick={resetFilter}>
-              清除
+            <button
+              type="button"
+              className="git-sb-filter-x"
+              title="清除筛选"
+              aria-label="清除筛选"
+              onClick={resetFilter}
+            >
+              <Icon name="x" size={11} />
             </button>
           )}
         </div>
-        {filterOpen && <ChangeFilterBar compact />}
+        {filterOpen && <ChangeFilterBar compact autoFocusSearch />}
 
         {!anyVisible ? (
-          <div className="git-clean">
-            {snapshot.clean ? (
-              <>
-                <div>工作区干净，没有待提交的变更</div>
-                <button type="button" className="btn mini-btn" onClick={() => openPage("graph")}>
-                  查看图谱
-                </button>
-              </>
-            ) : (
-              <>
-                <div>没有符合当前过滤条件的变更</div>
-                {filtered && (
-                  <button type="button" className="btn mini-btn" onClick={resetFilter}>
-                    清除过滤
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          dirty ? (
+            <div className="git-sb-empty is-filtered">
+              <span className="git-sb-empty-seal" aria-hidden="true">
+                <Icon name="search" size={13} />
+              </span>
+              <div className="git-sb-empty-title">没有匹配的变更</div>
+              <div className="git-sb-empty-sub">当前筛选条件下没有变更文件</div>
+              <button type="button" className="git-sb-link" onClick={resetFilter}>
+                清除筛选 <span className="git-sb-link-arrow">→</span>
+              </button>
+            </div>
+          ) : (
+            <div className="git-sb-empty">
+              <span className="git-sb-empty-seal" aria-hidden="true">
+                <Icon name="check" size={13} />
+              </span>
+              <div className="git-sb-empty-title">工作区干净</div>
+              <div className="git-sb-empty-sub">没有待提交的变更</div>
+              <button type="button" className="git-sb-link" onClick={() => openPage("graph")}>
+                查看图谱 <span className="git-sb-link-arrow">→</span>
+              </button>
+            </div>
+          )
         ) : (
           <div className="git-sb-groups">
             {section("冲突", groups.conflicts, "需要先解决冲突再提交", "conflicts", "全部标记已解决")}
@@ -383,7 +428,7 @@ export default function GitSCMView() {
           </div>
         )}
 
-        <div className="git-sb-nav" role="navigation" aria-label="Git 页面导航">
+        <nav className="git-sb-nav" aria-label="Git 页面导航">
           <div className="git-sb-label">导航</div>
           {NAV_PAGES.map((page) => {
             const meta = navMeta(page);
@@ -402,50 +447,73 @@ export default function GitSCMView() {
               </button>
             );
           })}
-        </div>
+        </nav>
 
-        <div className="git-sb-recent">
+        <section className="git-sb-recent" aria-label="最近提交">
           <div className="git-sb-label">最近提交</div>
           {recent.length === 0 ? (
             <div className="git-sb-recent-empty">暂无提交记录</div>
           ) : (
-            recent.map((entry) => (
-              <button
-                key={entry.oid}
-                type="button"
-                className="git-sb-recent-row"
-                title={`${entry.oid}\n${entry.subject}`}
-                onClick={() => openRecent(entry)}
-              >
-                <span className="git-sb-recent-oid">{entry.oid.slice(0, 7)}</span>
-                <span className="git-sb-recent-msg">{entry.subject}</span>
-                <span className="git-sb-recent-time">{relativeTime(entry.timestamp)}</span>
-              </button>
-            ))
+            <div className="git-sb-commit-list">
+              {recent.map((entry) => (
+                <button
+                  key={entry.oid}
+                  type="button"
+                  className="git-sb-recent-row"
+                  title={`${entry.oid}\n${entry.subject}`}
+                  onClick={() => openRecent(entry)}
+                >
+                  <span className="git-sb-recent-oid">{entry.oid.slice(0, 7)}</span>
+                  <span className="git-sb-recent-msg">{entry.subject}</span>
+                  <span className="git-sb-recent-time">{relativeTime(entry.timestamp)}</span>
+                </button>
+              ))}
+            </div>
           )}
-          <button type="button" className="git-sb-link" onClick={() => openPage("graph")}>
-            查看图谱 →
-          </button>
-        </div>
+          {recent.length > 0 && (
+            <button type="button" className="git-sb-link" onClick={() => openPage("graph")}>
+              查看完整图谱 <span className="git-sb-link-arrow">→</span>
+            </button>
+          )}
+        </section>
       </div>
 
-      <div className="git-sb-foot">
-        <button
-          type="button"
-          className="btn primary git-sb-commit"
-          title={
-            stagedCount > 0
-              ? "打开更改页并聚焦提交坞"
-              : "没有已暂存的变更；可先暂存文件再提交"
-          }
-          onClick={quickCommit}
-        >
-          提交已暂存（{stagedCount}）…
-        </button>
-        {dirty && stagedCount === 0 && (
-          <span className="git-sb-foot-hint">有改动未暂存</span>
-        )}
-      </div>
+      {dirty && (
+        <div className="git-sb-foot">
+          {conflictCount > 0 ? (
+            <button
+              type="button"
+              className="btn git-sb-commit is-warn"
+              title="打开更改页处理冲突文件"
+              onClick={() => openPage("changes")}
+            >
+              处理合并冲突（{conflictCount}）
+            </button>
+          ) : stagedCount > 0 ? (
+            <button
+              type="button"
+              className="btn primary git-sb-commit"
+              title="打开更改页并聚焦提交坞"
+              onClick={quickCommit}
+            >
+              提交已暂存
+              <span className="git-sb-commit-count">{stagedCount}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn git-sb-commit"
+              title="打开更改页，先暂存要提交的文件"
+              onClick={() => openPage("changes")}
+            >
+              去暂存变更（{unstagedCount}）
+            </button>
+          )}
+          {conflictCount === 0 && stagedCount > 0 && unstagedCount > 0 && (
+            <span className="git-sb-foot-hint">另有 {unstagedCount} 项未暂存</span>
+          )}
+        </div>
+      )}
 
       {ctx && (
         <InsertCtxMenu

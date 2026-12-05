@@ -30,6 +30,17 @@ const KIND_ICON: Record<ReturnType<typeof classifyFile>, string> = {
   other: "file",
 };
 
+/** 状态码 → 侧栏语义色（仅 `.git-pane` 内消费，总览页保持原样式） */
+function codeTone(entry: GitStatusEntry, code: string): string {
+  if (entry.conflict) return "conflict";
+  if (entry.untracked) return "untracked";
+  if (code.startsWith("A")) return "add";
+  if (code.startsWith("D")) return "del";
+  if (code.startsWith("R")) return "rename";
+  if (code.startsWith("M")) return "mod";
+  return "";
+}
+
 export default function GitFileRow({
   entry,
   onOpen,
@@ -39,6 +50,8 @@ export default function GitFileRow({
   compact = true,
 }: GitFileRowProps) {
   const label = renameLabel(entry);
+  const code = statusCode(entry);
+  const tone = codeTone(entry, code);
   return (
     <div
       className={`git-row${entry.conflict ? " conflict" : ""}`}
@@ -52,7 +65,7 @@ export default function GitFileRow({
       <Icon name={KIND_ICON[classifyFile(entry.path)]} />
       <span className="git-path">{compact ? middleEllipsis(label, 40) : label}</span>
       {stat && <span className="git-stat">{stat}</span>}
-      <span className="git-code">{statusCode(entry)}</span>
+      <span className={`git-code${tone ? ` code-${tone}` : ""}`}>{code}</span>
       {actions && actions.length > 0 && (
         <span className="git-row-acts">
           {actions.map((act) => (
