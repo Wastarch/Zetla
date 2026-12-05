@@ -110,9 +110,8 @@ export interface DiffCutCardsProps {
   session: ReviewSession;
   /** 这个缺口里要显示的改动（通常一处，相邻改动合并时多张卡） */
   blocks: DiffStreamBlock[];
+  /** 页面缩放：带内裁图与 PDF 使用同一 pt→px 倍率 */
   scale: number;
-  /** 页面基准宽度（pt）：卡片按版心列宽收进正文，而不是铺满整纸 */
-  pageW: number;
   dirty: number;
 }
 
@@ -120,7 +119,7 @@ export interface DiffCutCardsProps {
  * 页面缺口里的改动卡。卡片在正常文档流里（不是绝对定位），
  * 高度由裁图决定，因此上下页面切片会自然让位。
  */
-export function DiffCutCards({ session, blocks, scale, pageW, dirty }: DiffCutCardsProps) {
+export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProps) {
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
   const stageHunk = useReviewStore((s) => s.stageHunk);
@@ -148,21 +147,10 @@ export function DiffCutCards({ session, blocks, scale, pageW, dirty }: DiffCutCa
     });
   }, []);
 
-  // 卡片收进正文版心：优先用 after 侧的裁剪矩形（缺 after 的纯删除用 before）
-  const geo = blocks.flatMap((b) => [b.after, b.before]).find((b) => b.ptW != null);
-  const cardLeft = Math.max(0, geo?.ptX ?? 0);
-  const cardWidth = geo?.ptW ?? null;
-  const padRight =
-    cardWidth != null && pageW > cardLeft + cardWidth ? pageW - cardLeft - cardWidth : 0;
-
+  // 卡片 chrome 与红绿带铺满纸张；只有带内裁图按各自 ptX 对齐版心。
+  // 这样任何缩放档位下左右边缘都等于纸边，不会因卡片自身 padding 越界或变窄。
   return (
-    <div
-      className="dc-cut"
-      style={{
-        paddingLeft: cardLeft * scale,
-        paddingRight: padRight * scale,
-      }}
-    >
+    <div className="dc-cut">
       {blocks.map((block) => (
         <div
           key={block.hunk.id}
@@ -179,7 +167,7 @@ export function DiffCutCards({ session, blocks, scale, pageW, dirty }: DiffCutCa
             acting={acting}
             awaitingTypeset={awaiting}
             scale={scale}
-            cardLeft={cardLeft}
+            cardLeft={0}
             onSelect={() => selectHunk(block.hunk.id)}
             onJumpSource={() => {
               const line =

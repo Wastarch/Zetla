@@ -44,34 +44,50 @@ export function syncLines(hunk: SourceHunk, side: DiffSide, max = 12): number[] 
 }
 
 /**
- * 该 hunk 在该侧的上下文行（1-based、去重、限量）。
+ * 该 hunk 在该侧的上下文/邻近行（1-based、去重、限量）。
  *
- * 新增行在 Synctex 里常常只有零尺寸的 glue 记录，真正的行盒挂在段落最后一个
- * 源码行上；按「新增行」正查会落空。这时用改动前后最近的上下文行找回同一段
- * 排版的位置，再由词级改动块把新增内容并进裁剪区。
+ * 新增行在 Synctex 里常常只有零尺寸的 glue 记录，真正的行盒挂在同一段其它源码行上。
+ * 优先取 diff 自带的 context 行；但生产链路使用 `git diff --unified=0`，hunk 通常
+ * 根本没有 context，因此必须再按行号向改动区间前后扩展。这里只合成“查询候选”，
+ * 不伪造 diff 正文；Synctex 找不到几何时仍按未命中处理。
  */
 export function contextLines(hunk: SourceHunk, side: DiffSide, max = 4): number[] {
   const changedAt = hunk.lines.findIndex((line) => line.kind !== "context");
   if (changedAt < 0) return [];
   const lineNo = (line: DiffLine) => (side === "before" ? line.oldNo : line.newNo);
-  const pick = (lines: readonly DiffLine[], take: number): number[] =>
-    lines
-      .filter((line) => line.kind === "context")
-      .map((line) => lineNo(line))
-      .filter((no): no is number => no !== null && no > 0)
-      .slice(0, take);
-  const before = pick(
-    hunk.lines.slice(0, changedAt).reverse(),
-    Math.ceil(max / 2),
-  ).reverse();
-  const after = pick(
-    hunk.lines.slice(changedAt),
-    Math.max(1, Math.floor(max / 2)),
-  );
+  const explicit = hunk.lines
+    .filter((line) => line.kind === "context")
+    .map((line) => lineNo(line))
+    .filter((no): no is number => no !== null && no > 0);
   const out: number[] = [];
-  for (const no of [...before, ...after]) {
-    if (!out.includes(no)) out.push(no);
-    if (out.length >= max) break;
+  const push = (no: number) => {
+    if (no > 0 && !out.includes(no) && out.length < max) out.push(no);
+  };
+  for (const no of explicit) push(no);
+  if (out.length > 0 || max <= 0) return out;
+
+  // `--unified=0` 的 hunk 没有 context 行：以该侧真实改动行/插入点为中心向外找。
+  const want: DiffLine["kind"] = side === "before" ? "removed" : "added";
+  const changed = hunk.lines
+    .filter((line) => line.kind === want)
+    .map((line) => lineNo(line))
+    .filter((no): no is number => no !== null && no > 0);
+  let first: number;
+  let last: number;
+  if (changed.length > 0) {
+    first = Math.min(...changed);
+    last = Math.max(...changed);
+  } else {
+    const [start, count] = side === "before" ? hunk.oldRange : hunk.newRange;
+    first = Math.max(1, start);
+    last = count > 0 ? start + count - 1 : start;
+  }
+  // 后一行通常仍属于同一段，优先于前一行；只向外找有限圈，
+  // 避免把很远的段落也当成候选（max=4 时就是各找 2 行）。
+  const radius = Math.max(1, Math.ceil(max / 2));
+  for (let distance = 1; out.length < max && distance <= radius; distance += 1) {
+    push(last + distance);
+    push(first - distance);
   }
   return out;
 }

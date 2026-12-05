@@ -48,11 +48,10 @@ export default function DiffCard({
   const { hunk, before, after } = block;
   const line = hunk.newRange[1] > 0 ? hunk.newRange[0] : hunk.oldRange[0];
   const file = hunk.file.split(/[\\/]/).pop() || hunk.file;
-  const pureAdd = !before.hasLines && !before.crop;
-  const pureDelete = !after.hasLines && !after.crop;
-  const kind = pureAdd ? "+ 新增" : pureDelete ? "− 删除" : "修改";
-  const kindClass = pureAdd ? "add" : pureDelete ? "del" : "mod";
-  const page = after.page ?? before.page;
+  // 纯增/纯删由该侧有没有真实源码行决定，与是否裁到上下文图无关。
+  // 否则新增前的上下文裁图会被误当成 before 正文，删除点上下文也会被误当成 after。
+  const pureAdd = !before.hasLines;
+  const pureDelete = !after.hasLines;
 
   const stop = (e: MouseEvent, fn: () => void) => {
     e.stopPropagation();
@@ -76,10 +75,6 @@ export default function DiffCard({
         >
           {file}{line > 0 ? `:${line}` : ""}
         </button>
-        <span className={`dc-kind ${kindClass}`}>{kind}</span>
-        {page ? <span className="dc-page">p.{page}</span> : null}
-        {pureAdd ? <span className="dc-kind add">+ 新增内容</span> : null}
-        {pureDelete ? <span className="dc-kind del">− 删除内容</span> : null}
         <span className="dc-spacer" />
         <button
           type="button"

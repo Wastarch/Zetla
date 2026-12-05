@@ -223,11 +223,12 @@ const CUT_PAD = SVG_CLIP_PAD;
  *
  * 和 Papilot 的 paperPlan 同一个思路：after 页在改动带的 top..bottom 处切开，
  * 卡片插进缺口 —— 页面正文不会被卡片盖住，卡片高度也不会压住后文。
- * 只有 after 侧裁图确实存在时才挖页：裁图缺失（精算未命中/MuPDF 失败）时
- * 卡片退到上一处改动之后或页首，页面保持完整，绝不出现「挖了页却没有内容」。
+ * 只有「替换 after 正文」才挖页，且必须拿到 after 排版图；缺图时不挖掉原正文，
+ * 而是在 after 锚点做零高度插入 —— 位置仍由排版矩形决定，卡片就地显示占位。
  *
- * 纯删除没有 after 矩形，按 Papilot 的规则挂到前一处改动之后；排在最前面的
- * 改动挂到第 1 页页首（top === bottom，只插卡不挖页）。
+ * 纯删除只有 before 正文，after 矩形只是删除点附近的上下文锚点：同样零高度插入，
+ * 不把相邻正常正文一起挖掉。若连 after 锚点也没有，才挂到前一处改动之后；
+ * 排在最前面的改动挂到第 1 页页首。
  */
 export function pageDiffCuts(
   session: ReviewSession,
@@ -246,14 +247,16 @@ export function pageDiffCuts(
   for (const block of buildDiffStream(session, pageW)) {
     const region = session.regions.find((r) => r.hunkId === block.hunk.id);
     const rect = region?.after ?? null;
-    if (!rect || rect.page < 1 || rect.page > maxPage || block.after.render !== "crop") {
+    if (!rect || rect.page < 1 || rect.page > maxPage) {
       pending(block);
       continue;
     }
+    const top = Math.max(0, rect.y - CUT_PAD);
+    const canReplace = block.after.hasLines && block.after.render === "crop";
     const cut: DiffCut = {
       page: rect.page,
-      top: Math.max(0, rect.y - CUT_PAD),
-      bottom: rect.y + rect.height + CUT_PAD,
+      top,
+      bottom: canReplace ? rect.y + rect.height + CUT_PAD : top,
       blocks: [block],
     };
     cuts.push(cut);

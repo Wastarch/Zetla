@@ -78,14 +78,30 @@ check(anchorKey("main.tex:2-2", "before") === "main.tex:2-2:before", "锚点键�
 check(syncLine(hunk(), "before") === 2, "修改：before 查旧侧首行");
 check(syncLine(hunk(), "after") === 2, "修改：after 查新侧首行");
 
-const pureAdd = hunk({ oldRange: [4, 0], newRange: [5, 2], kind: "added" });
+const pureAdd = hunk({
+  oldRange: [4, 0],
+  newRange: [5, 2],
+  kind: "added",
+  lines: [
+    { kind: "added", oldNo: null, newNo: 5, oldText: null, newText: "新增一" },
+    { kind: "added", oldNo: null, newNo: 6, oldText: null, newText: "新增二" },
+  ],
+});
 check(syncLine(pureAdd, "before") === 4, "纯新增：before 用「插入点前一行」定位附近排版");
 check(syncLine(pureAdd, "after") === 5, "纯新增：after 查新增首行");
 check(!sideHasLines(pureAdd, "before") && sideHasLines(pureAdd, "after"), "纯新增：before 侧没有真实行");
 
 const pureDel = hunk({ oldRange: [3, 2], newRange: [3, 0], kind: "removed" });
 check(syncLine(pureDel, "after") === 3, "纯删除：after 用删除点前一行");
-const atStart = hunk({ oldRange: [0, 0], newRange: [1, 2], kind: "added" });
+const atStart = hunk({
+  oldRange: [0, 0],
+  newRange: [1, 2],
+  kind: "added",
+  lines: [
+    { kind: "added", oldNo: null, newNo: 1, oldText: null, newText: "开头新增一" },
+    { kind: "added", oldNo: null, newNo: 2, oldText: null, newText: "开头新增二" },
+  ],
+});
 check(syncLine(atStart, "before") === null, "文件开头插入：before 没有对应位置（不查 0 行）");
 
 // ── 上下文行兜底（新增行没有 Synctex 行盒时用它找回排版位置） ──
@@ -106,7 +122,9 @@ check(contextLines(withContext, "after", 1).length === 1, "上下文行数受上
 check(contextLines(hunk({ lines: [
   { kind: "removed", oldNo: 2, newNo: null, oldText: "旧", newText: null },
   { kind: "added", oldNo: null, newNo: 2, oldText: null, newText: "新" },
-]}), "after").length === 0, "没有上下文的 hunk 不硬造行号");
+]}), "after").join(",") === "3,1,4", "unified=0 没有 context 时按新侧行号向段落前后扩展");
+check(contextLines(pureAdd, "before", 4).join(",") === "5,3,6,2", "纯新增的旧侧按插入点向两侧找邻近行");
+check(contextLines(atStart, "before", 4).join(",") === "1,2", "文件开头插入不查 0 或负数行号");
 
 // ── matFile ───────────────────────────────────────────────────
 check(

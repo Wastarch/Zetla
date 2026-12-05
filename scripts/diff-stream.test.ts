@@ -236,12 +236,14 @@ function region(hunkId: string, before: PdfRegion["before"], after: PdfRegion["a
     region(h1.id, null, { page: 1, x: 60, y: 100, width: 100, height: 12 }),
     region(h2.id, null, { page: 1, x: 60, y: 200, width: 100, height: 12 }),
   ];
-  // 只有 h1 的裁图就绪：h2 不能挖页，否则挖掉的内容没人补
+  // h1 裁图就绪；h2 有 after 矩形但裁图失败。位置仍按 h2 自己的矩形原位插入，
+  // 不挖掉正文，也绝不把卡片踢回页首或前一处。
   s.crops[`${h1.id}:after`] = "svg:h1";
   const cuts = pageDiffCuts(s, 595, 10);
   const page1 = cuts.get(1)!;
-  check(page1.length === 1 && page1[0]!.blocks.map((b) => b.hunk.id).join(",") === "h1,h2",
-    "after 裁图缺失的改动退到前一处缺口，页面保持完整");
+  check(page1.length === 2, "after 有矩形但裁图缺失 → 仍在该处零高度插入");
+  check(page1[1]!.blocks.map((b) => b.hunk.id).join(",") === "h2", "缺图卡用自己的落点");
+  check(page1[1]!.top === 197 && page1[1]!.bottom === 197, "缺图不挖页（top === bottom）");
 }
 {
   const h1 = hunk("h1", [line("added", null, 20, null, "一")]);

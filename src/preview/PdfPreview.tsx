@@ -104,8 +104,13 @@ export function PdfPreview({
   // 标签页模式（path 指定）与右侧预览（store 驱动）解耦；interactive 决定是否支持 synctex 反向跳转
   const interactive = path == null;
   const diffAvailable = interactive && !!diffBuffer && !!diffSession;
-  const pdfPath = path ?? storePdfPath;
-  const effectiveRev = path != null ? (rev ?? 0) : storeRev;
+  const basePdfPath = path ?? storePdfPath;
+  // 合成排版流的页面与 region/crop 必须来自同一份 after 快照。暂存区/提交对照若继续
+  // 渲染工作区 PDF，即使锚点完全正确也会套到另一份页面上；worktree 端点也统一走快照，
+  // 避免审阅期间外部重编译把页面与已算好的切片坐标拆开。
+  const pdfPath =
+    diffAvailable && diffSession?.pdfFiles.after ? diffSession.pdfFiles.after : basePdfPath;
+  const effectiveRev = pdfPath === basePdfPath ? (path != null ? (rev ?? 0) : storeRev) : 0;
 
   const { doc, err, loading, reload } = usePdfDoc(pdfPath, effectiveRev);
   const find = usePdfFind(doc);
@@ -565,9 +570,9 @@ export function PdfPreview({
 
   const step = paged && layout === "double" ? 2 : 1;
   const sideW = Math.min(SIDE_MAX, Math.max(SIDE_MIN, pvSideWidth));
-  const title = pdfPath ? `PDF 预览 · ${fileBase(pdfPath)}` : "PDF 预览";
-  // stale 仅对右侧预览（store 驱动）有意义；标签页内嵌 PDF 不显示「未更新」
-  const stale = interactive && compileStatus === "error" && !!doc;
+  const title = basePdfPath ? `PDF 预览 · ${fileBase(basePdfPath)}` : "PDF 预览";
+  // stale 仅对普通右侧预览有意义；差异审阅显示的是独立 after 快照，不受主编译状态影响
+  const stale = interactive && !diffAvailable && compileStatus === "error" && !!doc;
 
   return (
     <aside
@@ -584,7 +589,7 @@ export function PdfPreview({
     >
       <div className="pv-head">
         <Icon name="pdf" style={{ color: "var(--txt-3)" }} />
-        <h2 title={pdfPath ?? undefined}>{title}</h2>
+        <h2 title={basePdfPath ?? undefined}>{title}</h2>
         {diffAvailable && (
           <span
             className="pv-stale"
@@ -857,7 +862,16 @@ export function PdfPreview({
                   onLink={handleLink}
                   onTextRendered={onTextRendered}
                   highlight={syncMark && syncMark.page === n ? syncMark : null}
-                  onSyncClick={interactive ? (p, x, y) => void jumpToSourceFromPdf(p, x, y) : undefined}
+                  onSyncClick={
+                    interactive
+                      ? (p, x, y) =>
+                          void jumpToSourceFromPdf(p, x, y, {
+                            pdf: pdfPath,
+                            snapshotDir: diffAvailable ? diffSession?.matDirs.after ?? null : null,
+                            projectRoot: diffAvailable ? diffSession?.root ?? null : null,
+                          })
+                      : undefined
+                  }
                   cuts={
                     diffAvailable && diffSession && interactive
                       ? cutsByPage.get(n)?.map((cut) => ({
@@ -868,7 +882,6 @@ export function PdfPreview({
                               session={diffSession}
                               blocks={cut.blocks}
                               scale={scale}
-                              pageW={baseSize.w}
                               dirty={dirty}
                             />
                           ),
