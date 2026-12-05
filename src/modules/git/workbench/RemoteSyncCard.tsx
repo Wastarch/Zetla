@@ -1,17 +1,10 @@
-// Git 工作台 · U3：远程同步卡（upstream / ahead-behind / Fetch·Pull·Push / 网络日志）。
-// 禁用规则与文案来自 remoteModel.syncAvailability（纯函数）；执行全部走 remoteActions。
-import { useEffect, useMemo, useState } from "react";
+// Git 工作台 · U3/V5：远程同步概览（只读）。
+// 同步动作只保留在顶栏（同一动作同屏只出现一次）；这里只展示状态：
+// 分支 / 上游 / 待推送 / 待拉取 / Pull 策略 / 最后 Fetch，以及进度、错误、冲突的就地反馈。
+import { useEffect, useState } from "react";
 import { Icon } from "@/ui/Icon";
-import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
-import { formatElapsed, lastFetchLabel, syncAvailability } from "../remoteModel";
-import {
-  readLastFetch,
-  fetchRemote,
-  pullRemote,
-  pushRemote,
-  confirmForcePush,
-  primaryRemote,
-} from "./remoteActions.ts";
+import { formatElapsed, lastFetchLabel } from "../remoteModel";
+import { primaryRemote, readLastFetch } from "./remoteActions.ts";
 import { useNetStore, tailLines } from "./netStore";
 import { useGitRepoStore } from "./gitRepoStore";
 import { abortOperation, openTerminal } from "./branchActions.ts";
@@ -20,9 +13,8 @@ import type { GitStatusSnapshot } from "@/types/git";
 
 const PULL_MODE_KEY = "zetla.git.pull.mode";
 
-type PullMode = "merge" | "rebase";
-
-function readPullMode(): PullMode {
+/** Pull 策略只读展示（与顶栏 split 按钮共用同一记忆键） */
+function readPullMode(): "merge" | "rebase" {
   try {
     return localStorage.getItem(PULL_MODE_KEY) === "rebase" ? "rebase" : "merge";
   } catch {
@@ -43,72 +35,21 @@ function useElapsed(startedAt: number | null, busy: boolean): number {
 export interface RemoteSyncCardProps {
   root: string;
   snapshot: GitStatusSnapshot;
-  onAddRemote: () => void;
 }
 
-export default function RemoteSyncCard({ root, snapshot, onAddRemote }: RemoteSyncCardProps) {
-  const remotes = useGitRepoStore((s) => s.remotes.data) ?? [];
+export default function RemoteSyncCard({ root, snapshot }: RemoteSyncCardProps) {
   const preview = useGitRepoStore((s) => s.syncPreview.data);
   const busy = useNetStore((s) => s.busy);
   const lines = useNetStore((s) => s.lines);
   const netError = useNetStore((s) => s.error);
   const startedAt = useNetStore((s) => s.startedAt);
   const elapsed = useElapsed(startedAt, busy);
-  const [mode, setMode] = useState<PullMode>(readPullMode);
-  const [more, setMore] = useState<{ x: number; y: number } | null>(null);
 
   const remote = preview?.upstream?.split("/")[0] ?? primaryRemote();
-  const branch = snapshot.branch ?? "";
   const upstream = preview?.upstream ?? snapshot.upstream;
   const ahead = preview?.ahead ?? snapshot.ahead;
   const behind = preview?.behind ?? snapshot.behind;
-  const dirty = !snapshot.clean;
-  const availability = useMemo(
-    () =>
-      syncAvailability({
-        detached: snapshot.detached,
-        upstream,
-        dirty,
-        hasRemote: remotes.length > 0,
-        busy,
-      }),
-    [snapshot.detached, upstream, dirty, remotes.length, busy],
-  );
-
-  const doPush = async (forceWithLease: boolean) => {
-    if (!branch) return;
-    const opts = {
-      remote: remote || primaryRemote(),
-      branch,
-      publish: !upstream,
-      forceWithLease,
-    };
-    if (forceWithLease && !(await confirmForcePush(opts))) return;
-    await pushRemote(root, opts);
-  };
-
-  const moreActions: CtxAction[] = [
-    {
-      label: "Fetch --prune",
-      hint: "清理远程已删除的分支引用",
-      disabled: !availability.fetch,
-      onClick: () => void fetchRemote(root, remote || null, true),
-    },
-    {
-      label: "发布分支（-u）",
-      hint: "首次推送并设置 upstream",
-      disabled: !availability.publish,
-      onClick: () => void doPush(false),
-    },
-    {
-      label: "强制推送（with lease）…",
-      className: "danger",
-      hint: "只覆盖 lease 允许的提交，绝不使用裸 --force",
-      disabled: !availability.push || !upstream,
-      onClick: () => void doPush(true),
-    },
-    { label: "添加远程…", onClick: onAddRemote },
-  ];
+  const mode = readPullMode();
 
   return (
     <div className="git-sync-card">
@@ -124,69 +65,11 @@ export default function RemoteSyncCard({ root, snapshot, onAddRemote }: RemoteSy
         </span>
       </div>
 
-      <div className="git-sync-actions">
-        <button
-          type="button"
-          className="btn mini-btn"
-          disabled={!availability.fetch}
-          title={availability.fetchReason ?? "git fetch"}
-          onClick={() => void fetchRemote(root, remote || null, false)}
-        >
-          Fetch
-        </button>
-        <button
-          type="button"
-          className="btn mini-btn primary"
-          disabled={!availability.pull}
-          title={availability.pullReason ?? `git pull ${mode === "rebase" ? "--rebase" : "--no-rebase"}`}
-          onClick={() => void pullRemote(root, mode)}
-        >
-          Pull
-        </button>
-        <button
-          type="button"
-          className="btn mini-btn primary"
-          disabled={!availability.push}
-          title={availability.pushReason ?? (upstream ? "git push" : "首次推送会设置 upstream")}
-          onClick={() => void doPush(false)}
-        >
-          {upstream ? "Push" : "发布分支"}
-        </button>
-        <button
-          type="button"
-          className="btn mini-btn"
-          disabled={busy}
-          onClick={(e) => {
-            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-            setMore({ x: r.left, y: r.bottom + 2 });
-          }}
-        >
-          更多
-        </button>
-        <label className="git-sync-mode" title="Pull 模式（记忆在本机）">
-          <span>Pull</span>
-          <select
-            value={mode}
-            onChange={(e) => {
-              const next = e.target.value === "rebase" ? "rebase" : "merge";
-              setMode(next);
-              try {
-                localStorage.setItem(PULL_MODE_KEY, next);
-              } catch {
-                // 隐私模式：仅本次会话生效
-              }
-            }}
-          >
-            <option value="merge">merge</option>
-            <option value="rebase">rebase</option>
-          </select>
-        </label>
-      </div>
-
-      {preview && (ahead > 0 || behind > 0) && (
-        <div className="git-sync-preview">
-          <span>待推送 {preview.outgoingTotal}</span>
-          <span>待拉取 {preview.incomingTotal}</span>
+      <div className="git-sync-preview">
+        <span>待推送 {ahead}</span>
+        <span>待拉取 {behind}</span>
+        <span title="Pull 使用 merge 还是 rebase（记忆在本机）">Pull 策略 {mode}</span>
+        {(ahead > 0 || behind > 0) && (
           <button
             type="button"
             className="btn mini-btn"
@@ -195,8 +78,8 @@ export default function RemoteSyncCard({ root, snapshot, onAddRemote }: RemoteSy
           >
             查看提交
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {busy && (
         <div className="git-sync-progress">
@@ -226,21 +109,6 @@ export default function RemoteSyncCard({ root, snapshot, onAddRemote }: RemoteSy
             中止当前操作
           </button>
         </div>
-      )}
-
-      {more && (
-        <InsertCtxMenu
-          x={more.x}
-          y={more.y}
-          onClose={() => setMore(null)}
-          actions={moreActions.map((a) => ({
-            ...a,
-            onClick: () => {
-              setMore(null);
-              a.onClick();
-            },
-          }))}
-        />
       )}
     </div>
   );

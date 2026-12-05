@@ -110,6 +110,39 @@ export function remoteUrlError(url: string): string | null {
   return null;
 }
 
+/** 「关联已有」协议段切换用的两种目标协议 */
+export type RemoteUrlProtocol = "https" | "ssh";
+
+/** URL 当前落在哪个协议段；空串按 HTTPS（表单默认）；file/git/本地路径返回 null */
+export function urlProtocol(url: string): RemoteUrlProtocol | null {
+  const u = url.trim();
+  if (!u) return "https";
+  if (/^https?:\/\//i.test(u)) return "https";
+  if (/^ssh:\/\//i.test(u) || /^[\w.-]+@[^:/]+:/.test(u)) return "ssh";
+  return null;
+}
+
+/**
+ * 在 HTTPS 与 SSH 之间转换常见托管地址：
+ *   `https://host/path.git` ↔ `git@host:path.git`（ssh://git@host/path.git 亦归一）。
+ * 带 token 的 https 认证段转换时丢弃（token 不该写进 ssh URL）；
+ * 无法识别的形态（本地路径 / git:// 等）原样返回，不猜。
+ */
+export function switchUrlProtocol(url: string, target: RemoteUrlProtocol): string {
+  const u = url.trim();
+  if (!u) return u;
+  if (target === "ssh") {
+    const m = /^https?:\/\/(?:[^/@]+@)?([^/]+)\/(.+)$/.exec(u);
+    if (!m) return u;
+    const [, host, path] = m;
+    return `git@${host}:${path.replace(/\/+$/, "")}`;
+  }
+  const m = /^(?:ssh:\/\/)?([\w.-]+)@([^:/]+)[:/](.+)$/.exec(u);
+  if (!m) return u;
+  const [, , host, path] = m; // 组 1 是用户名，不参与重组
+  return `https://${host}/${path.replace(/\/+$/, "")}`;
+}
+
 export interface SyncInput {
   detached: boolean;
   upstream: string | null;

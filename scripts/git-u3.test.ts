@@ -22,7 +22,9 @@ import {
   parseRemotes,
   remoteNameError,
   remoteUrlError,
+  switchUrlProtocol,
   syncAvailability,
+  urlProtocol,
 } from "../src/modules/git/remoteModel.ts";
 import {
   parseStashList,
@@ -274,6 +276,23 @@ eq(stashMessageError("好的消息"), null, "合法消息");
 eq(stashMessageError("换\n行"), "消息不能包含换行或控制字符", "拒绝换行");
 eq(stashMessageError("x".repeat(501)), "消息最多 500 字", "长度上限");
 eq(stashMessageError("🎉".repeat(500)), null, "按字符数而非 UTF-16 长度计（500 个 emoji 合法）");
+
+// 远程 URL 协议判断 / 切换（关联已有内联表单用）
+eq(urlProtocol(""), "https", "空串按表单默认 HTTPS");
+eq(urlProtocol("https://github.com/u/r.git"), "https", "https 识别");
+eq(urlProtocol("http://gitee.com/u/r.git"), "https", "http 归入 https 段");
+eq(urlProtocol("git@github.com:u/r.git"), "ssh", "scp-like 识别为 ssh");
+eq(urlProtocol("ssh://git@github.com/u/r.git"), "ssh", "ssh:// 识别");
+eq(urlProtocol("file:///tmp/repo"), null, "file 不归入两段");
+eq(urlProtocol("D:/code/repo"), null, "盘符路径不归入两段");
+
+eq(switchUrlProtocol("https://github.com/u/r.git", "ssh"), "git@github.com:u/r.git", "https → scp-like");
+eq(switchUrlProtocol("https://token@github.com/u/r.git", "ssh"), "git@github.com:u/r.git", "认证段丢弃");
+eq(switchUrlProtocol("git@github.com:u/r.git", "https"), "https://github.com/u/r.git", "scp-like → https");
+eq(switchUrlProtocol("ssh://git@gitlab.com/u/r.git", "https"), "https://gitlab.com/u/r.git", "ssh:// → https");
+eq(switchUrlProtocol("https://github.com/u/r.git/", "ssh"), "git@github.com:u/r.git", "尾部斜杠清掉，路径保留");
+eq(switchUrlProtocol("file:///tmp/repo", "ssh"), "file:///tmp/repo", "无法识别原样返回");
+eq(switchUrlProtocol("", "ssh"), "", "空串原样返回");
 
 if (failures > 0) {
   console.error(`\n${failures}/${total} 项断言失败`);

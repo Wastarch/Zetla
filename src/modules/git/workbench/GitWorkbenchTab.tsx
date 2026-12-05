@@ -43,6 +43,14 @@ function readPullMode(): "merge" | "rebase" {
   }
 }
 
+function writePullMode(mode: "merge" | "rebase"): void {
+  try {
+    localStorage.setItem(PULL_MODE_KEY, mode);
+  } catch {
+    // 隐私模式：仅本次会话生效
+  }
+}
+
 function repoName(root: string | null): string {
   if (!root) return "未打开项目";
   const segs = root.split(/[\\/]/).filter(Boolean);
@@ -74,6 +82,7 @@ export default function GitWorkbenchTab({ page }: { page: GitPage }) {
   const startedAt = useNetStore((s) => s.startedAt);
   const elapsed = useElapsed(startedAt, busy);
   const [branchMenu, setBranchMenu] = useState<{ x: number; y: number } | null>(null);
+  const [pullMenu, setPullMenu] = useState<{ x: number; y: number } | null>(null);
   const [branchBusy, setBranchBusy] = useState(false);
   const branchBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -114,9 +123,11 @@ export default function GitWorkbenchTab({ page }: { page: GitPage }) {
   const navMeta =
     page === "changes" && snapshot
       ? `${counts.total} 文件 · 已暂存 ${counts.staged}`
-      : branch
-        ? `${branch}${ahead || behind ? ` · ↑${ahead} ↓${behind}` : ""}`
-        : "Git 工作台";
+      : page === "remotes"
+        ? `${remotes.length} 个远程${upstream ? ` · ${upstream}` : ""}`
+        : branch
+          ? `${branch}${ahead || behind ? ` · ↑${ahead} ↓${behind}` : ""}`
+          : "Git 工作台";
 
   const go = (next: GitPage) => {
     useBuffersStore.getState().openGitWorkbench(next);
@@ -226,33 +237,60 @@ export default function GitWorkbenchTab({ page }: { page: GitPage }) {
           {upstream ?? "未设置上游"} · {lastFetchLabel(readLastFetch(root, remote || null))}
         </span>
         <div className="gw-top-actions">
-          <button
-            type="button"
-            className="btn mini-btn"
-            title={availability.fetchReason ?? "git fetch"}
-            disabled={!availability.fetch}
-            onClick={doFetch}
-          >
-            Fetch
-          </button>
-          <button
-            type="button"
-            className="btn mini-btn"
-            title={availability.pullReason ?? "git pull"}
-            disabled={!availability.pull}
-            onClick={doPull}
-          >
-            Pull {behind > 0 && <span className="gw-mono">↓{behind}</span>}
-          </button>
-          <button
-            type="button"
-            className="btn primary mini-btn"
-            title={availability.pushReason ?? (upstream ? "git push" : "首次推送会设置 upstream")}
-            disabled={!availability.push}
-            onClick={doPush}
-          >
-            {upstream ? "Push" : "发布分支"} {ahead > 0 && <span className="gw-mono">↑{ahead}</span>}
-          </button>
+          {remotes.length === 0 ? (
+            <span
+              className="gw-state-chip"
+              title="还没有远程仓库。到「远程」页接入后，这里会出现 Fetch / Pull / Push。"
+            >
+              <Icon name="cloud" size={11} />
+              未连接远程
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn mini-btn"
+                title={availability.fetchReason ?? "git fetch"}
+                disabled={!availability.fetch}
+                onClick={doFetch}
+              >
+                Fetch
+              </button>
+              <span className="gw-pull-group">
+                <button
+                  type="button"
+                  className="btn mini-btn gw-pull-main"
+                  title={availability.pullReason ?? `git pull ${readPullMode() === "rebase" ? "--rebase" : "--no-rebase"}`}
+                  disabled={!availability.pull}
+                  onClick={doPull}
+                >
+                  Pull {behind > 0 && <span className="gw-mono">↓{behind}</span>}
+                </button>
+                <button
+                  type="button"
+                  className="btn mini-btn gw-pull-split"
+                  title="Pull 策略（merge / rebase）"
+                  aria-label="选择 Pull 策略"
+                  disabled={!availability.pull}
+                  onClick={(e) => {
+                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                    setPullMenu({ x: r.left, y: r.bottom + 2 });
+                  }}
+                >
+                  <Icon name="chev-down" size={11} />
+                </button>
+              </span>
+              <button
+                type="button"
+                className="btn primary mini-btn"
+                title={availability.pushReason ?? (upstream ? "git push" : "首次推送会设置 upstream")}
+                disabled={!availability.push}
+                onClick={doPush}
+              >
+                {upstream ? "Push" : "发布分支"} {ahead > 0 && <span className="gw-mono">↑{ahead}</span>}
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="gw-icon-btn"
@@ -408,6 +446,42 @@ export default function GitWorkbenchTab({ page }: { page: GitPage }) {
             },
           }))}
           onClose={() => setBranchMenu(null)}
+        />
+      )}
+
+      {pullMenu && (
+        <InsertCtxMenu
+          x={pullMenu.x}
+          y={pullMenu.y}
+          onClose={() => setPullMenu(null)}
+          actions={[
+            {
+              label: "Pull（merge）",
+              hint: "把远端提交合并进来",
+              primary: readPullMode() === "merge",
+              disabled: branchBusy,
+              onClick: () => {
+                writePullMode("merge");
+                if (root) void pullRemote(root, "merge");
+              },
+            },
+            {
+              label: "Pull（rebase）",
+              hint: "把本地提交变基到远端之上",
+              primary: readPullMode() === "rebase",
+              disabled: branchBusy,
+              onClick: () => {
+                writePullMode("rebase");
+                if (root) void pullRemote(root, "rebase");
+              },
+            },
+          ].map((a) => ({
+            ...a,
+            onClick: () => {
+              setPullMenu(null);
+              a.onClick();
+            },
+          }))}
         />
       )}
     </div>

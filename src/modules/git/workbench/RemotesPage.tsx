@@ -1,8 +1,8 @@
-// Git 工作台 · U3：远程页（同步卡 + 远程列表 + 添加/编辑弹窗）。
-// 网络操作全部经 RemoteSyncCard / remoteActions；这里只负责列表与远程配置。
+// Git 工作台 · U3/V5：远程页（只读同步概览 + 远程列表 + 空态选项卡卡片）。
+// 设计真源：docs/dev/Git客户端集成/远程页接入-精简设计稿.html —— 页头删除（计数并入页签栏）、
+// 同步动作只在顶栏（同一动作同屏只出现一次）、无远程时空态垂直居中且「关联已有」为真内联表单。
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { useProjectStore } from "@/project/useProject";
-import { notify } from "@/project/useProject";
+import { useProjectStore, notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import GitSection from "./GitSection";
@@ -15,7 +15,10 @@ import {
   maskUrl,
   remoteNameError,
   remoteUrlError,
+  switchUrlProtocol,
+  urlProtocol,
   type GitRemoteRow,
+  type RemoteUrlProtocol,
 } from "../remoteModel";
 import {
   addRemote,
@@ -27,7 +30,7 @@ import {
 import { openTerminal } from "./branchActions.ts";
 import HostingLoginModal from "./HostingLoginModal";
 import CreateRepoModal from "./CreateRepoModal";
-import { initHostingBridge, preferredProvider, useHostingStore } from "./hostingStore";
+import { initHostingBridge, useHostingStore } from "./hostingStore";
 import { HOSTING_PROVIDERS, providerLabel } from "../hostingModel";
 import HostingMark from "./HostingMark";
 import type { HostingAccount, HostingCreateResult, HostingProviderId } from "@/types/hosting";
@@ -42,6 +45,16 @@ interface CtxState {
   x: number;
   y: number;
   row: GitRemoteRow;
+}
+
+/** 内联「关联已有」的远程名：origin 优先，被占用时依次回退 */
+export function nextRemoteName(taken: string[]): string {
+  for (const candidate of ["origin", "upstream", "remote"]) {
+    if (!taken.includes(candidate)) return candidate;
+  }
+  let i = 2;
+  while (taken.includes(`origin-${i}`)) i++;
+  return `origin-${i}`;
 }
 
 export default function RemotesPage() {
@@ -152,27 +165,6 @@ export default function RemotesPage() {
 
   return (
     <div className="git-page">
-      <div className="git-page-head">
-        <Icon name="cloud" />
-        <span>远程</span>
-        <span className="git-page-counts">
-          {remotes.length} 个远程
-          {snapshot?.upstream ? ` · upstream ${snapshot.upstream}` : " · 当前分支未设置上游"}
-        </span>
-        <span className="git-head-actions">
-          <button
-            type="button"
-            className="btn mini-btn primary"
-            onClick={() => startHosting(preferredProvider(accounts))}
-          >
-            ＋ 新建仓库
-          </button>
-          <button type="button" className="btn mini-btn" onClick={() => openDialog({ kind: "add" })}>
-            添加已有
-          </button>
-        </span>
-      </div>
-
       <div className="git-page-body">
         {Object.keys(accounts).length > 0 && (
           <div className="git-hosting-accounts">
@@ -197,106 +189,80 @@ export default function RemotesPage() {
           </div>
         )}
 
-        {snapshot && <RemoteSyncCard root={root} snapshot={snapshot} onAddRemote={() => openDialog({ kind: "add" })} />}
-
         {remotesSlot.error ? (
           <div className="git-page-empty">{remotesSlot.error}</div>
         ) : !remotesSlot.loaded && !remotesSlot.data ? (
           <div className="side-loading">正在读取远程…</div>
         ) : remotes.length === 0 ? (
-          <div className="git-page-empty">
-            <div>当前仓库还没有远程</div>
-            <div className="git-hosting-hint">选一种方式开始</div>
-            <div className="git-hosting-entry-cards">
-              <div className="git-hosting-entry primary">
-                <div className="git-hosting-entry-title">新建远程仓库</div>
-                <div className="git-hosting-hint">登录平台，建好后自动设为 origin</div>
-                <div className="git-hosting-platforms">
-                  {HOSTING_PROVIDERS.map((id) => (
+          <RemoteEmptyCard root={root} taken={remotes.map((r) => r.name)} onStartHosting={startHosting} />
+        ) : (
+          <>
+            {snapshot && <RemoteSyncCard root={root} snapshot={snapshot} />}
+
+            <GitSection
+              title="远程列表"
+              hint="URL 中的认证段默认打码；复制原始 URL 需二次确认"
+              count={remotes.length}
+              batch={{ label: "添加远程…", onClick: () => openDialog({ kind: "add" }) }}
+            >
+              {remotes.map((row) => {
+                const selected = selection?.kind === "remote" && selection.id === row.name;
+                return (
+                  <div
+                    key={row.name}
+                    className={`git-remote-row${selected ? " selected" : ""}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => select(row)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        select(row);
+                      }
+                    }}
+                    onContextMenu={(e: ReactMouseEvent) => {
+                      e.preventDefault();
+                      setCtx({ x: e.clientX, y: e.clientY, row });
+                    }}
+                  >
+                    <span className="git-remote-name">{row.name}</span>
+                    <span className="git-remote-url" title={maskUrl(row.fetchUrl)}>
+                      {maskUrl(row.fetchUrl)}
+                    </span>
+                    <span className="git-remote-default" title="默认分支">
+                      {row.defaultBranch ?? "未知"}
+                    </span>
+                    <span className="git-remote-count" title="跟踪分支数">
+                      {row.trackingCount} 个跟踪分支
+                    </span>
                     <button
-                      key={id}
                       type="button"
                       className="btn mini-btn"
-                      onClick={() => startHosting(id)}
+                      title={`Fetch ${row.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void fetchRemote(root, row.name, false);
+                      }}
                     >
-                      <HostingMark provider={id} />
-                      {providerLabel(id)}
+                      Fetch
                     </button>
-                  ))}
-                </div>
-              </div>
-              <div className="git-hosting-entry">
-                <div className="git-hosting-entry-title">关联已有远程</div>
-                <div className="git-hosting-hint">已有仓库地址，直接填写 URL</div>
-                <button
-                  type="button"
-                  className="btn mini-btn"
-                  onClick={() => openDialog({ kind: "add" })}
-                >
-                  填写远程 URL
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <GitSection title="远程列表" hint="URL 中的认证段默认打码；复制原始 URL 需二次确认" count={remotes.length}>
-            {remotes.map((row) => {
-              const selected = selection?.kind === "remote" && selection.id === row.name;
-              return (
-                <div
-                  key={row.name}
-                  className={`git-remote-row${selected ? " selected" : ""}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => select(row)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      select(row);
-                    }
-                  }}
-                  onContextMenu={(e: ReactMouseEvent) => {
-                    e.preventDefault();
-                    setCtx({ x: e.clientX, y: e.clientY, row });
-                  }}
-                >
-                  <span className="git-remote-name">{row.name}</span>
-                  <span className="git-remote-url" title={maskUrl(row.fetchUrl)}>
-                    {maskUrl(row.fetchUrl)}
-                  </span>
-                  <span className="git-remote-default" title="默认分支">
-                    {row.defaultBranch ?? "未知"}
-                  </span>
-                  <span className="git-remote-count" title="跟踪分支数">
-                    {row.trackingCount} 个跟踪分支
-                  </span>
-                  <button
-                    type="button"
-                    className="btn mini-btn"
-                    title={`Fetch ${row.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void fetchRemote(root, row.name, false);
-                    }}
-                  >
-                    Fetch
-                  </button>
-                  <button
-                    type="button"
-                    className="git-ref-more"
-                    title="更多远程动作"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                      setCtx({ x: r.left, y: r.bottom + 2, row });
-                    }}
-                  >
-                    ⋯
-                  </button>
-                </div>
-              );
-            })}
-          </GitSection>
+                    <button
+                      type="button"
+                      className="git-ref-more"
+                      title="更多远程动作"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        setCtx({ x: r.left, y: r.bottom + 2, row });
+                      }}
+                    >
+                      ⋯
+                    </button>
+                  </div>
+                );
+              })}
+            </GitSection>
+          </>
         )}
       </div>
 
@@ -387,6 +353,150 @@ export default function RemotesPage() {
           onCreated={onCreated}
         />
       )}
+    </div>
+  );
+}
+
+// ── 空态：选项卡卡片（新建 / 关联互斥切换，垂直居中） ──────────────────────────
+
+function RemoteEmptyCard(props: {
+  root: string;
+  taken: string[];
+  onStartHosting: (provider: HostingProviderId) => void;
+}) {
+  const { root, taken, onStartHosting } = props;
+  const [tab, setTab] = useState<"new" | "link">("new");
+  const [proto, setProto] = useState<RemoteUrlProtocol>("https");
+  const [url, setUrl] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const seg = urlProtocol(url) ?? proto;
+
+  const pickProto = (target: RemoteUrlProtocol) => {
+    setProto(target);
+    const trimmed = url.trim();
+    if (trimmed) setUrl(switchUrlProtocol(trimmed, target));
+    setErr(null);
+  };
+
+  const connect = async () => {
+    if (!root || busy) return;
+    const invalid = remoteUrlError(url);
+    if (invalid) {
+      setErr(invalid);
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    const remoteName = nextRemoteName(taken);
+    const error = await addRemote(root, remoteName, url.trim());
+    setBusy(false);
+    if (error) {
+      setErr(error);
+      return;
+    }
+    // 连接成功：立即 Fetch（不自动推送）
+    void fetchRemote(root, remoteName, false);
+  };
+
+  return (
+    <div className="git-empty">
+      <h3 className="git-empty-title">接入远程仓库</h3>
+      <p className="git-empty-sub">两种方式，随时可以更换。</p>
+
+      <div className="git-empty-card">
+        <div className="git-empty-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "new"}
+            className={`git-empty-tab${tab === "new" ? " on" : ""}`}
+            onClick={() => setTab("new")}
+          >
+            <Icon name="file-text" size={13} />
+            在平台上新建仓库
+            {tab === "new" && <span className="git-empty-badge">推荐</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "link"}
+            className={`git-empty-tab${tab === "link" ? " on" : ""}`}
+            onClick={() => setTab("link")}
+          >
+            <Icon name="link" size={13} />
+            关联已有仓库
+          </button>
+        </div>
+
+        {tab === "new" ? (
+          <div className="git-empty-pane" role="tabpanel">
+            {HOSTING_PROVIDERS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className="git-platform-row"
+                onClick={() => onStartHosting(id)}
+              >
+                <HostingMark provider={id} />
+                <span className="git-platform-name">{providerLabel(id)}</span>
+                <Icon name="chev-right" size={13} className="git-platform-go" />
+              </button>
+            ))}
+            <div className="git-empty-fine">
+              <Icon name="lock" size={11} />
+              凭据只存系统钥匙串
+            </div>
+          </div>
+        ) : (
+          <div className="git-empty-pane" role="tabpanel">
+            <div className="git-link-seg" role="group" aria-label="协议">
+              <button
+                type="button"
+                className={seg === "https" ? "on" : ""}
+                onClick={() => pickProto("https")}
+              >
+                HTTPS
+              </button>
+              <button type="button" className={seg === "ssh" ? "on" : ""} onClick={() => pickProto("ssh")}>
+                SSH
+              </button>
+            </div>
+            <div className="git-link-line">
+              <input
+                className="git-link-input"
+                value={url}
+                spellCheck={false}
+                placeholder={
+                  seg === "ssh" ? "git@github.com:user/repo.git" : "https://github.com/user/repo.git"
+                }
+                aria-label="远程仓库 URL"
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setErr(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void connect();
+                }}
+              />
+              <button
+                type="button"
+                className="btn mini-btn primary"
+                disabled={busy || !url.trim()}
+                onClick={() => void connect()}
+              >
+                {busy ? "连接中…" : "连接"}
+              </button>
+            </div>
+            {err && <div className="git-link-error">{err}</div>}
+            <div className="git-empty-fine">
+              <Icon name="check" size={11} />
+              连接后立即 Fetch，不会自动推送
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
