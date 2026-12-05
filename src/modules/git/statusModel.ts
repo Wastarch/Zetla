@@ -5,7 +5,7 @@
 //   "1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>\0"
 //   "2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>\0"
 //   "u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <hX> <path>\0"
-//   "? <path>\0"（! 忽略文件不进列表）
+//   "? <path>\0"（! 忽略文件不进列表；--untracked-files=all 下 path 恒为文件）
 import type {
   GitBranchInfo,
   GitStatusEntry,
@@ -92,7 +92,9 @@ export function parsePorcelain(porcelain: string): GitBranchInfo & {
     const tag = rec[0];
     if (tag === "?") {
       const path = rec.slice(2);
-      if (path) {
+      // --untracked-files=all 已展开目录；尾斜杠只可能来自嵌套仓库等 git 不递归的情形，
+      // 那不是文件，按「未跟踪仅限文件」口径丢弃。
+      if (path && !path.endsWith("/") && !path.endsWith("\\")) {
         untracked.push({
           path,
           oldPath: null,

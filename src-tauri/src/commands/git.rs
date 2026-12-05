@@ -165,7 +165,7 @@ pub struct GitDetect {
 #[serde(rename_all = "camelCase")]
 pub struct GitStatusRaw {
     pub root: String,
-    /// `git status --porcelain=v2 --branch -z` 原文（NUL 分隔记录，JSON 中转义为 \u0000）
+    /// `git status --porcelain=v2 --branch --untracked-files=all -z` 原文（NUL 分隔记录，JSON 中转义为 \u0000）
     pub porcelain: String,
 }
 
@@ -497,7 +497,7 @@ pub async fn git_status(app: AppHandle, root: String) -> Result<GitStatusRaw, Gi
     let raw = exec(
         &app,
         Path::new(&root),
-        &["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"],
+        &["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
         None,
     )
     .map_err(|mut e| {

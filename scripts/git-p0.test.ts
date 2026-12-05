@@ -59,6 +59,16 @@ const conflicted = parsePorcelain(
 check(conflicted.conflicts.length === 1 && conflicted.conflicts[0].path === "conflict.tex", "u 记录 → 冲突分组");
 check(!conflicted.staged.length && !conflicted.changes.length, "u 记录不重复进其它分组");
 
+// ── 未跟踪仅限文件（目录条目不进列表） ──────────────────────
+const dirSnap = parsePorcelain(
+  "? figures/\0? figures/a.png\0? .latex/config.json\0? nested-repo/\0",
+);
+check(
+  dirSnap.untracked.length === 2 &&
+    dirSnap.untracked.map((e) => e.path).join("|") === "figures/a.png|.latex/config.json",
+  "未跟踪只列文件：尾斜杠目录被忽略，目录内文件保留",
+);
+
 // ── 回执包装 ────────────────────────────────────────────────
 const wrapped = statusSnapshot({ root: "E:/proj", porcelain: heads });
 check(wrapped.root === "E:/proj" && wrapped.clean, "statusSnapshot 带 root 且解析正确");
