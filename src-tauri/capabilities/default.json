@@ -29,7 +29,11 @@
     "opener:allow-reveal-item-in-dir",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "zotero://*" }]
+      "allow": [
+        { "url": "zotero://*" },
+        { "url": "https://git-scm.com/*" },
+        { "url": "https://gitforwindows.org/*" }
+      ]
     },
     "dialog:default"
   ]

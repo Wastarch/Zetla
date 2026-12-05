@@ -67,11 +67,12 @@ let bridgeStarted = false;
 export function initNetBridge(): void {
   if (bridgeStarted) return;
   bridgeStarted = true;
-  void onKernelEvent<NetLogPayload>(RustEvents.gitNetLog, (payload) => {
-    useNetStore.getState().pushLine(payload);
-  }).catch(() => {
-    // 非 Tauri 环境（浏览器预览 / 单测）没有事件通道：静默降级，不影响命令本身
-  });
+  const push = (payload: NetLogPayload) => useNetStore.getState().pushLine(payload);
+  for (const event of [RustEvents.gitNetLog, RustEvents.gitInstallLog]) {
+    void onKernelEvent<NetLogPayload>(event, push).catch(() => {
+      // 非 Tauri 环境（浏览器预览 / 单测）没有事件通道：静默降级，不影响命令本身
+    });
+  }
 }
 
 /** 最近 N 行日志（同步面板用） */

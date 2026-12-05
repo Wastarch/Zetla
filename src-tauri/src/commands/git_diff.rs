@@ -256,6 +256,7 @@ fn run_git_at(
             conflicts: Vec::new(),
             operation: None,
             timed_out: false,
+            kind: None,
         };
         return Err(err_text(e));
     }

@@ -11,6 +11,7 @@ import { bus } from "@/core/bus";
 import { BusEvents } from "@/ipc/events";
 import { useProjectStore } from "@/project/useProject";
 import { detectGit, gitApi, gitErrorText } from "../gitClient";
+import { publishGitMutation } from "../gitMutations";
 import { parseBranches } from "../branchModel";
 import { parseRefs, type GitRefItem } from "../refModel";
 import { statusSnapshot } from "../statusModel";
@@ -41,6 +42,8 @@ export type GitSlotName =
 export interface GitSlot<T> {
   data: T | null;
   error: string | null;
+  /** E0：Rust 结构化错误种类；"not-repo" 表示尚未初始化（中性状态） */
+  errorKind: string | null;
   loading: boolean;
   /** 是否拉取过一次（懒加载判据；refresh 只重拉 loaded 的槽） */
   loaded: boolean;
@@ -71,6 +74,8 @@ export interface GitRepoState extends SlotMap {
   setRoot: (root: string | null) => void;
   /** Git 能力探测（进程内缓存；force=重新检测） */
   runDetect: (force?: boolean) => Promise<void>;
+  /** E1：初始化仓库并自动刷新状态/身份 */
+  initRepo: () => Promise<void>;
   ensure: (name: GitSlotName) => Promise<void>;
   reload: (name: GitSlotName) => Promise<void>;
   refresh: () => void;
@@ -102,7 +107,7 @@ const tokens: Record<GitSlotName, number> = {
 };
 
 function emptySlot<T>(): GitSlot<T> {
-  return { data: null, error: null, loading: false, loaded: false };
+  return { data: null, error: null, errorKind: null, loading: false, loaded: false };
 }
 
 const loaders: {
@@ -143,10 +148,17 @@ async function load(name: GitSlotName, force: boolean): Promise<void> {
     const data = await loaders[name](root);
     // 过期回执（期间换项目 / 又有新请求）直接丢弃，绝不覆盖新数据
     if (token !== tokens[name] || useGitRepoStore.getState().root !== root) return;
-    patchSlot(name, { data, error: null, loading: false, loaded: true });
+    patchSlot(name, { data, error: null, errorKind: null, loading: false, loaded: true });
   } catch (err) {
     if (token !== tokens[name] || useGitRepoStore.getState().root !== root) return;
-    patchSlot(name, { data: null, error: gitErrorText(err), loading: false, loaded: true });
+    const kind = (err as { kind?: unknown } | null)?.kind;
+    patchSlot(name, {
+      data: null,
+      error: gitErrorText(err),
+      errorKind: typeof kind === "string" ? kind : null,
+      loading: false,
+      loaded: true,
+    });
   }
 }
 
@@ -183,9 +195,20 @@ export const useGitRepoStore = create<GitRepoState>((set, get) => ({
 
   runDetect: async (force) => {
     if (!force && get().detect) return;
+    if (get().detecting) return; // 连续点击不叠加探测进程
     set({ detecting: true });
     const d = await detectGit(force);
     set({ detect: d, detecting: false });
+    // 重新检测成功后必须重拉状态：否则侧栏停在「未检测到 Git」的旧错误态
+    if (d.available && get().root) void load("status", true);
+  },
+
+  initRepo: async () => {
+    const root = get().root;
+    if (!root) return;
+    const result = await gitApi.init(root);
+    publishGitMutation(root, "init", result);
+    await Promise.all([load("status", true), load("identity", true)]);
   },
 
   ensure: (name) => load(name, false),

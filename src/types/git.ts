@@ -10,6 +10,10 @@ export interface GitDetect {
   path: string | null;
   /** 未检测到时的引导文案 */
   error: string | null;
+  /** E0：ok / missing / version-failed，显式原因（不靠文案猜） */
+  reason: "ok" | "missing" | "version-failed";
+  /** E2：windows / macos / linux / other，Rust 侧判定 */
+  platform: "windows" | "macos" | "linux" | "other";
 }
 
 /** git_status：`git status --porcelain=v2 --branch -z` 原文（NUL 分隔记录） */
@@ -46,6 +50,16 @@ export interface GitErrorPayload {
   operation?: string | null;
   /** U3：网络命令超时（180s 被杀），UI 给「检查网络/代理」文案 */
   timedOut?: boolean;
+  /** E0："not-repo" = 项目尚未初始化（中性状态，不是错误） */
+  kind?: string | null;
+}
+
+/** E2：git_install 回执；started=false 表示已降级为官网 + 复制命令引导 */
+export interface GitInstallResult {
+  started: boolean;
+  url: string;
+  command: string;
+  note: string;
 }
 
 /** porcelain v2 单条变更记录（XY 两位状态码原样保留） */
@@ -108,7 +122,9 @@ export type GitMutationAction =
   /** U1：追加 .gitignore 建议行（工作区元数据变化，不触碰已有文本缓冲） */
   | "gitignore"
   /** U3：远程增删改（只动 refs/config，不碰工作区） */
-  | "remote";
+  | "remote"
+  /** E1：初始化仓库（只创建 .git，不改工作区文件） */
+  | "init";
 
 /** git:mutated 总线负载（改盘时前端走 externalReload / 项目树刷新） */
 export interface GitMutatedPayload {

@@ -10,6 +10,8 @@ import { notify, useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
+import GitBootstrapPane from "./workbench/GitBootstrapPane.tsx";
+import { classifyRepoState } from "./workbench/repoBootstrapModel.ts";
 import GitSection, { type GitBatchAction, type GitSectionTone } from "./workbench/GitSection";
 import GitFileRow from "./workbench/GitFileRow";
 import { changeRowActions } from "./workbench/rowActions.ts";
@@ -51,6 +53,7 @@ interface CtxState {
 export default function GitSCMView() {
   const root = useProjectStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
+  const detecting = useGitRepoStore((s) => s.detecting);
   const statusSlot = useGitRepoStore((s) => s.status);
   const numstatSlot = useGitRepoStore((s) => s.numstat);
   const branchRows = useGitRepoStore((s) => s.branchList.data) ?? [];
@@ -146,30 +149,25 @@ export default function GitSCMView() {
     return acts;
   };
 
-  if (!detect) return <div className="side-loading">正在检测 Git…</div>;
-  if (!detect.available) {
+  const bootstrapState = classifyRepoState({
+    detect,
+    root,
+    statusError: statusSlot.error,
+    statusErrorKind: statusSlot.errorKind,
+    detecting,
+  });
+  if (bootstrapState !== "ready") {
     return (
-      <div className="side-empty">
-        <Icon name="alert" size={22} />
-        <div>{detect.error ?? "未检测到 Git"}</div>
-        <button type="button" className="btn" onClick={() => void useGitRepoStore.getState().runDetect(true)}>
-          重新检测
-        </button>
-      </div>
+      <GitBootstrapPane
+        detect={detect}
+        root={root}
+        statusError={statusSlot.error}
+        statusErrorKind={statusSlot.errorKind}
+        detecting={detecting}
+      />
     );
   }
   if (!root) return <div className="side-empty">未打开项目</div>;
-  if (statusSlot.error) {
-    const notRepo = /not a git repository/i.test(statusSlot.error);
-    return (
-      <div className="side-empty">
-        <Icon name="alert" size={22} />
-        <div>{notRepo ? "当前项目尚未初始化 Git 仓库" : "读取仓库状态失败"}</div>
-        <div title={statusSlot.error}>{statusSlot.error}</div>
-        <button type="button" className="btn" onClick={refresh}>重试</button>
-      </div>
-    );
-  }
   const snapshot = statusSlot.data;
   if (!snapshot) return <div className="side-loading">正在读取仓库状态…</div>;
 

@@ -35,6 +35,8 @@ export const RustEvents = {
   zoteroBibChanged: "zotero:bib-changed",
   /** U3：网络命令逐行日志（payload = NetLogPayload，见 types/git.ts） */
   gitNetLog: "git:net-log",
+  /** E2：Git 安装器逐行日志（payload = NetLogPayload，见 types/git.ts） */
+  gitInstallLog: "git:install-log",
 } as const;
 
 /** 前端内部总线事件名（bus.emit/on，见 core/bus.ts） */

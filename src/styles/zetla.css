@@ -13258,3 +13258,43 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .gw-body .git-sync-log,
 .gw-body .git-stash-actions .btn,
 .gw-body .ctx-badge { font-size: var(--fs-meta); }
+
+/* E 系列：仓库状态引导（not-repo 中性说明 / 异常态告警） */
+.git-bs {
+  display: flex; flex-direction: column; align-items: center; gap: 9px;
+  padding: 18px 14px; text-align: center;
+}
+.git-bs-icon {
+  width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); border: 1px solid var(--line-soft);
+}
+.git-bs-icon.is-warn { background: var(--bg-3); color: var(--warn); border-color: var(--warn); }
+.git-bs-title { font-size: var(--fs-title); font-weight: 600; color: var(--txt); }
+.git-bs-desc { max-width: 240px; font-size: var(--fs-meta); line-height: 1.6; color: var(--txt-3); }
+.git-bs-desc code { font-family: var(--font-mono); color: var(--txt-2); }
+.git-bs-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 240px; }
+.git-bs-actions .btn { display: inline-flex; align-items: center; gap: 4px; }
+.git-bs-install {
+  width: 100%; max-width: 240px; text-align: left; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 9px; border: 1px solid var(--line-soft); border-radius: var(--radius-md); background: var(--bg-3);
+}
+.git-bs-install .lbl { font-size: var(--fs-meta); color: var(--txt-3); }
+.git-bs-install .cmd,
+.git-bs-install .url {
+  padding: 5px 6px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+  background: var(--bg-4); color: var(--txt-2); font-family: var(--font-mono);
+  font-size: var(--fs-meta); user-select: text; word-break: break-all;
+}
+.git-bs-install .note { font-size: var(--fs-meta); line-height: 1.5; color: var(--warn); }
+.git-bs-path {
+  padding: 5px 7px; border-radius: var(--radius-sm); background: var(--bg-4);
+  color: var(--txt-2); font-family: var(--font-mono); font-size: var(--fs-meta); word-break: break-all;
+}
+.git-bs-raw { width: 100%; max-width: 240px; text-align: left; }
+.git-bs-raw summary { cursor: pointer; font-size: var(--fs-meta); color: var(--txt-3); }
+.git-bs-raw pre {
+  margin: 5px 0 0; padding: 6px 7px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+  background: var(--bg-3); color: var(--warn); font-family: var(--font-mono);
+  font-size: var(--fs-meta); white-space: pre-wrap; word-break: break-all;
+}
+.git-bs-confirm { white-space: pre-line; }

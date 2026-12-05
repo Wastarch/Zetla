@@ -12,6 +12,8 @@ import { publishGitMutation } from "../gitMutations";
 import { switchableBranches } from "../branchModel";
 import { formatElapsed, lastFetchLabel, syncAvailability } from "../remoteModel";
 import { initGitRepoBridge, useGitRepoStore } from "./gitRepoStore";
+import GitBootstrapPane from "./GitBootstrapPane.tsx";
+import { classifyRepoState } from "./repoBootstrapModel.ts";
 import {
   fetchRemote,
   primaryRemote,
@@ -60,6 +62,7 @@ function useElapsed(startedAt: number | null, busy: boolean): number {
 export default function GitWorkbenchTab({ page }: { page: GitPage }) {
   const root = useProjectStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
+  const detecting = useGitRepoStore((s) => s.detecting);
   const statusSlot = useGitRepoStore((s) => s.status);
   const branches = useGitRepoStore((s) => s.branches.data) ?? [];
   const remotes = useGitRepoStore((s) => s.remotes.data) ?? [];
@@ -164,45 +167,25 @@ export default function GitWorkbenchTab({ page }: { page: GitPage }) {
     });
   };
 
-  if (!detect) return <div className="side-loading">正在检测 Git…</div>;
-  if (!detect.available) {
+  const bootstrapState = classifyRepoState({
+    detect,
+    root,
+    statusError: statusSlot.error,
+    statusErrorKind: statusSlot.errorKind,
+    detecting,
+  });
+  if (bootstrapState !== "ready") {
     return (
-      <div className="side-empty">
-        <Icon name="alert" size={22} />
-        <div>{detect.error ?? "未检测到 Git"}</div>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => void useGitRepoStore.getState().runDetect(true)}
-        >
-          重新检测
-        </button>
-      </div>
+      <GitBootstrapPane
+        detect={detect}
+        root={root}
+        statusError={statusSlot.error}
+        statusErrorKind={statusSlot.errorKind}
+        detecting={detecting}
+      />
     );
   }
   if (!root) return <div className="side-empty">未打开项目</div>;
-  if (statusSlot.error) {
-    const notRepo = /not a git repository/i.test(statusSlot.error);
-    return (
-      <div className="side-empty">
-        <Icon name="alert" size={22} />
-        <div>{notRepo ? "当前项目尚未初始化 Git 仓库" : "读取仓库状态失败"}</div>
-        <div title={statusSlot.error}>{statusSlot.error}</div>
-        <div className="gw-empty-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => void useGitRepoStore.getState().reload("status")}
-          >
-            重试
-          </button>
-          <button type="button" className="btn" onClick={openTerminal}>
-            打开终端
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   const PageBody =
     page === "graph"

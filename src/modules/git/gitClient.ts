@@ -15,6 +15,8 @@ export function detectGit(force = false): Promise<GitDetect> {
       version: null,
       path: null,
       error: `Git 探测失败：${gitErrorText(err)}`,
+      reason: "missing",
+      platform: "other",
     }));
   }
   return cached;

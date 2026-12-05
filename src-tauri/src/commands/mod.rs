@@ -11,6 +11,8 @@ pub mod envsetup;
 pub mod fsdoc;
 // Git 客户端集成 · G0：git CLI 命令层（porcelain v2 / 参数数组 / stdin message）
 pub mod git;
+// E2：Git 安装引导（winget / xcode-select / 全平台降级 + 逐行安装日志）
+pub mod git_bootstrap;
 // D2：diff 精算内容层（双向物化 + 内容寻址缓存 + 独立编译通道）
 pub mod git_diff;
 // U3：远程网络命令（exec_net + fetch/pull/push/远程管理）

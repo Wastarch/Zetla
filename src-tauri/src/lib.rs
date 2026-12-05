@@ -196,6 +196,10 @@ pub fn run() {
             commands::git::git_unstage,
             commands::git::git_discard,
             commands::git::git_commit,
+            // E1：初始化仓库（仅创建 .git，不改工作区、不建提交）
+            commands::git::git_init,
+            // E2：按平台拉起 Git 安装器（日志走 git:install-log）
+            commands::git_bootstrap::git_install,
             // G1：单文件 diff / 提交身份探测 / 中止合并
             commands::git::git_diff_file,
             commands::git::git_identity,

@@ -175,6 +175,7 @@ pub(crate) fn exec_net(
                     conflicts: Vec::new(),
                     operation: None,
                     timed_out: false,
+                    kind: None,
                 });
             }
             Ok(stdout)
@@ -194,6 +195,7 @@ pub(crate) fn exec_net(
                 conflicts: Vec::new(),
                 operation: None,
                 timed_out: true,
+                kind: None,
             })
         }
         Err(e) => {

@@ -155,6 +155,10 @@ pub struct GitDetect {
     pub path: Option<String>,
     /// 未找到时的提示（available=false）
     pub error: Option<String>,
+    /// E0：ok / missing / version-failed（显式原因，前端不靠文案猜）
+    pub reason: String,
+    /// E2：windows / macos / linux / other（Rust 判定，前端不靠 UA 猜）
+    pub platform: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -246,6 +250,9 @@ pub struct GitError {
     /// U3：网络命令是否超时被杀（前端据此给「检查网络/代理」文案，而不是当普通失败）
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub timed_out: bool,
+    /// E0：结构化错误种类；`"not-repo"` 表示项目尚未初始化（中性状态，不是错误）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl std::fmt::Display for GitError {
@@ -263,11 +270,22 @@ pub(crate) fn git_error(message: impl Into<String>, command: &str) -> GitError {
         conflicts: Vec::new(),
         operation: None,
         timed_out: false,
+        kind: None,
     }
 }
 
 fn exe_name() -> &'static str {
     if cfg!(windows) { "git.exe" } else { "git" }
+}
+
+/// E2：平台标识（Rust 侧判定，前端与协议都只认这四个值）
+pub(crate) fn platform_id() -> &'static str {
+    match env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        "linux" => "linux",
+        _ => "other",
+    }
 }
 
 ///  augmented PATH：受管 TeX 目录在前（与终端一致），原 PATH 在后
@@ -361,6 +379,7 @@ fn exec_bytes_at(
             conflicts: Vec::new(),
             operation: None,
             timed_out: false,
+            kind: None,
         });
     }
     Ok(out.stdout)
@@ -422,28 +441,54 @@ pub(crate) fn validate_paths(root: &Path, paths: &[String]) -> Result<Vec<String
 
 #[tauri::command(async)]
 pub async fn git_detect(app: AppHandle) -> GitDetect {
+    let platform = platform_id().to_string();
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let unavailable = |reason: &str, error: Option<String>, path: Option<String>| GitDetect {
+        available: false,
+        version: None,
+        path,
+        error,
+        reason: reason.to_string(),
+        platform: platform.clone(),
+    };
     match find_git(&app) {
-        None => GitDetect {
-            available: false,
-            version: None,
-            path: None,
-            error: Some("未检测到 git。请安装 Git（https://git-scm.com/）后重启应用。".into()),
-        },
-        Some(path) => match exec(&app, &cwd, &["--version"], None) {
-            Ok(raw) => GitDetect {
-                available: true,
-                version: Some(raw.trim().to_string()),
-                path: Some(path.to_string_lossy().into_owned()),
-                error: None,
-            },
-            Err(e) => GitDetect {
-                available: false,
-                version: None,
-                path: None,
-                error: Some(e.stderr.is_empty().then(|| e.message.clone()).unwrap_or(e.stderr)),
-            },
-        },
+        None => unavailable(
+            "missing",
+            Some("未检测到 git。请安装 Git 后重新检测。".into()),
+            None,
+        ),
+        Some(path) => {
+            // 显式用 find_git 命中的路径探测： exec 会再搜一次 PATH，可能让 version-failed 丢掉 path
+            let path_text = path.to_string_lossy().into_owned();
+            let mut cmd = Command::new(&path);
+            cmd.current_dir(&cwd)
+                .arg("--version")
+                .env("PATH", augmented_path(&app))
+                .hide_console();
+            match run_captured(&mut cmd, None, LOCAL_TIMEOUT) {
+                Ok(out) if out.status.success() => GitDetect {
+                    available: true,
+                    version: Some(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+                    path: Some(path_text),
+                    error: None,
+                    reason: "ok".into(),
+                    platform,
+                },
+                Ok(out) => {
+                    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    unavailable(
+                        "version-failed",
+                        Some(if text.is_empty() { "git --version 执行失败".into() } else { text }),
+                        Some(path_text),
+                    )
+                }
+                Err(e) => unavailable(
+                    "version-failed",
+                    Some(e.describe("git --version")),
+                    Some(path_text),
+                ),
+            }
+        }
     }
 }
 
@@ -454,10 +499,44 @@ pub async fn git_status(app: AppHandle, root: String) -> Result<GitStatusRaw, Gi
         Path::new(&root),
         &["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"],
         None,
-    )?;
+    )
+    .map_err(|mut e| {
+        // not-a-repo 是「尚未初始化」的中性状态，结构化打标给前端；其它错误保持普通错误态
+        let text = format!("{}\n{}", e.message, e.stderr);
+        if text.contains("not a git repository") || text.contains("不是 git 仓库") {
+            e.kind = Some("not-repo".into());
+        }
+        e
+    })?;
     Ok(GitStatusRaw {
         root,
         porcelain: raw,
+    })
+}
+
+/// E1：在项目根执行 `git init`。不改工作区文件、不建提交、不配身份；
+/// 对已有仓库 git 只回 "Reinitialized"，按成功处理（幂等）。
+/// init 实现主体：显式收 exe，供单测用真实 git 验证幂等（不依赖 AppHandle）
+fn git_init_at(exe: &Path, root: &Path) -> Result<(), GitError> {
+    exec_bytes_at(exe, root, &["init"], None, None).map(|_| ())
+}
+
+#[tauri::command(async)]
+pub async fn git_init(app: AppHandle, root: String) -> Result<GitMutation, GitError> {
+    let path = Path::new(&root);
+    if !path.is_dir() {
+        return Err(git_error(
+            format!("项目目录不存在或不是目录：{root}"),
+            "git init",
+        ));
+    }
+    let exe = find_git(&app)
+        .ok_or_else(|| git_error("未检测到 git，请先安装 Git 后重新检测", "git init"))?;
+    git_init_at(&exe, path)?;
+    Ok(GitMutation {
+        root,
+        paths: Vec::new(),
+        mutating: true,
     })
 }
 
@@ -2324,6 +2403,25 @@ mod tests {
         assert!(staged.contains("+C"), "第二块仍在暂存区：{staged}");
         let worktree = fs::read_to_string(root.join("main.tex")).unwrap();
         assert!(worktree.contains('A') && worktree.contains('C'), "取消暂存不动工作区");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// E1：init 只创建 .git；重复执行按成功处理（git 自身 Reinitialized），工作区文件不变
+    #[test]
+    fn git_init_is_idempotent_and_leaves_worktree_untouched() {
+        let Some(exe) = which::which("git").ok() else {
+            eprintln!("跳过：未安装 git");
+            return;
+        };
+        let root = env::temp_dir().join(format!("zetla-e1-init-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("main.tex"), "hello\n").unwrap();
+
+        git_init_at(&exe, &root).unwrap();
+        assert!(root.join(".git").is_dir(), "项目根出现 .git");
+        git_init_at(&exe, &root).unwrap();
+        assert_eq!(fs::read_to_string(root.join("main.tex")).unwrap(), "hello\n");
         let _ = fs::remove_dir_all(&root);
     }
 }

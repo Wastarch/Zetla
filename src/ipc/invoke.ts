@@ -13,6 +13,7 @@ import type {
   GitDetect,
   GitFileAtRaw,
   GitIdentity,
+  GitInstallResult,
   GitLogRaw,
   GitMutation,
   GitNumstatRaw,
@@ -462,6 +463,11 @@ export const gitApi = {
   detect: () => call<GitDetect>("git_detect"),
   /** porcelain v2 -z 原文（解析交给 statusModel.ts 纯函数） */
   status: (root: string) => call<GitStatusRaw>("git_status", { root }),
+  /** E1：在项目根初始化仓库（仅创建 .git，不改工作区、不建提交） */
+  init: (root: string) => call<GitMutation>("git_init", { root }),
+  /** E2：按平台拉起安装器；opId 来自 netStore.begin()，用于过滤 git:install-log */
+  install: (platform: string, opId: string) =>
+    call<GitInstallResult>("git_install", { platform, opId }),
   stage: (root: string, paths: string[]) =>
     call<GitMutation>("git_stage", { root, paths }),
   unstage: (root: string, paths: string[]) =>
