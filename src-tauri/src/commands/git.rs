@@ -1552,7 +1552,9 @@ pub async fn git_branch_create_at(
 
 /// for-each-ref 字段：HEAD 标记、短名、完整 ref、oid、upstream、track、时间、subject、symref。
 /// 记录以 RS 分隔、字段 NUL 分隔，解析交给前端 branchListModel.ts（可 Node 单测）。
-const BRANCH_LIST_FORMAT: &str = "%(HEAD)%00%(refname:short)%00%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track)%00%(committerdate:unix)%00%(subject)%00%(symref)%x1e";
+// 注意：for-each-ref 的十六进制转义是 `%XX`（如 `%1e`），不是 log 的 `%xNN`；
+// 写成 `%x1e` 会原样输出，前端按 RS 切分将得到空列表。
+const BRANCH_LIST_FORMAT: &str = "%(HEAD)%00%(refname:short)%00%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track)%00%(committerdate:unix)%00%(subject)%00%(symref)%1e";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2235,6 +2237,32 @@ mod tests {
         git(&["add", "."]);
         git(&["commit", "-qm", "init"]);
         Some((root, exe))
+    }
+
+    /// 回归：for-each-ref 的 RS 必须用 `%1e`。曾误写 `%x1e`（log 语法），git 原样输出，
+    /// 前端按 RS 切分失败 → 分支页显示 0 个分支。
+    #[test]
+    fn branch_list_format_emits_real_rs_separator() {
+        let Some((root, exe)) = temp_repo("branchlist", "main.tex", "x\n") else {
+            eprintln!("跳过：未安装 git");
+            return;
+        };
+        let out = Command::new(&exe)
+            .current_dir(&root)
+            .args([
+                "for-each-ref",
+                &format!("--format={BRANCH_LIST_FORMAT}"),
+                "refs/heads",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let raw = String::from_utf8_lossy(&out.stdout);
+        assert!(raw.contains('\x1e'), "记录分隔符应为真实 RS：{raw:?}");
+        assert!(!raw.contains("%x1e"), "不得把 %x1e 原样输出：{raw:?}");
+        let records: Vec<&str> = raw.split('\x1e').filter(|s| !s.trim().is_empty()).collect();
+        assert_eq!(records.len(), 1, "初始仓库应有 1 条本地分支记录");
+        assert!(records[0].contains('\0'), "字段应以 NUL 分隔：{:?}", records[0]);
     }
 
     /// 暂存/还原单块：另一块必须原地不动，工作区与索引各自只受自己那一侧影响

@@ -358,7 +358,8 @@ pub async fn git_remotes(app: AppHandle, root: String) -> Result<GitRemotesRaw, 
         root_path,
         &[
             "for-each-ref",
-            "--format=%(refname)%00%(symref)%x1e",
+            // for-each-ref 用 `%XX` 转义；`%x1e` 会原样输出导致远程跟踪统计为 0
+            "--format=%(refname)%00%(symref)%1e",
             "refs/remotes",
         ],
         None,
