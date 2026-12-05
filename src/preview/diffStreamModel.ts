@@ -39,6 +39,8 @@ export interface DiffStreamBand {
    * 而不是一张贴上去的截图。null = 无裁剪区。
    */
   ptW: number | null;
+  /** 裁剪区在页内的水平起点（pt）：卡片按 `ptX × scale` 把裁图对齐到版面左缘 */
+  ptX: number | null;
 }
 
 export interface DiffStreamBlock {
@@ -138,6 +140,7 @@ function bandFor(
     page: rect?.page ?? null,
     hasLines: lines.length > 0,
     ptW: rect ? cropDisplayWidth(rect, pageW) : null,
+    ptX: rect ? Math.max(0, rect.x - SVG_CLIP_PAD) : null,
   };
 }
 
@@ -201,122 +204,76 @@ export function bandPageText(band: DiffStreamBand): string {
   return band.side === "before" ? "无对应位置" : "未定位";
 }
 
-/** 改动条带在「修改后」整页上的落点（pt，y 自页顶向下） */
-export interface InlinePlacement {
+// ── PDF 页切片 + 原位插卡 ────────────────────────────────────
+
+/** 一页上要挖掉的改动带，以及插进这个缺口里的改动卡 */
+export interface DiffCut {
   page: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  /** 页内坐标（pt，y 自页顶向下）；top === bottom 表示插在页首、不挖页 */
+  top: number;
+  bottom: number;
+  blocks: DiffStreamBlock[];
 }
 
+/** 改动带与 after 裁图使用同一个外扩量，挖掉的正是卡片里显示的那一段 */
+const CUT_PAD = SVG_CLIP_PAD;
+
 /**
- * 把任一来源的矩形（精算 region / 主 PDF Synctex 命中）统一成条带落点。
+ * 可见 hunk → 每页要挖掉的改动带。
  *
- * 卡片宽度恒等于纸宽（x=0、width=pageW）：修改框是长在纸面上的一整条，
- * 与纸张同宽、随缩放同步伸缩 —— 卡内裁图按 `ptW × scale` 显示，任何缩放
- * 档位下文字都与页面正文同字号，也不会再越过纸缘。
+ * 和 Papilot 的 paperPlan 同一个思路：after 页在改动带的 top..bottom 处切开，
+ * 卡片插进缺口 —— 页面正文不会被卡片盖住，卡片高度也不会压住后文。
+ * 只有 after 侧裁图确实存在时才挖页：裁图缺失（精算未命中/MuPDF 失败）时
+ * 卡片退到上一处改动之后或页首，页面保持完整，绝不出现「挖了页却没有内容」。
+ *
+ * 纯删除没有 after 矩形，按 Papilot 的规则挂到前一处改动之后；排在最前面的
+ * 改动挂到第 1 页页首（top === bottom，只插卡不挖页）。
  */
-export function placementFromRect(
-  rect: { page: number; x: number; y: number; width: number; height: number },
-  pageW: number,
-): InlinePlacement {
-  return {
-    page: rect.page,
-    x: 0,
-    y: rect.y,
-    width: Math.max(12, pageW),
-    height: Math.max(rect.height, 12),
-  };
-}
-
-/**
- * 优先用词级精算给出的 `region.after` 矩形；纯删除等没有 after 的情况退回
- * 精算的 Synctex 锚点；两者都没有（双侧精算未命中/未跑完）时用主 PDF 的
- * Synctex 正查结果 `fallback` —— 右侧显示的就是工作区当前 PDF，源码行号
- * 和它是一一对应的，不必等两侧快照编译完也能把红绿条带放回原位。
- */
-export function inlinePlacement(
+export function pageDiffCuts(
   session: ReviewSession,
-  hunkId: string,
   pageW: number,
-  fallback?: InlinePlacement | null,
-): InlinePlacement | null {
-  const region = session.regions.find((r) => r.hunkId === hunkId);
-  if (region?.after) return placementFromRect(region.after, pageW);
-  const anchor = session.anchors[`${hunkId}:after`];
-  if (anchor) {
-    return placementFromRect(
-      { page: anchor.page, x: anchor.x, y: anchor.y, width: anchor.w, height: anchor.h },
-      pageW,
-    );
-  }
-  return fallback ?? null;
-}
-
-// ── PDF 原位置内嵌 ──────────────────────────────────────────
-
-export interface InlineDiffItem {
-  block: DiffStreamBlock;
-  page: number;
-  x: number;
-  y: number;
-  width: number;
-  /** 估算高度（pt）：只用于把相邻改动并到同一张卡，真实高度由 DOM 决定 */
-  height: number;
-}
-
-export interface InlineDiffGroup {
-  page: number;
-  x: number;
-  y: number;
-  width: number;
-  items: InlineDiffItem[];
-}
-
-/**
- * 可见 hunk → 落在 PDF 页上的原位条目。优先用 after 侧精算矩形；纯删除没有 after 时
- * 退回 before 矩形（页码按该侧记）。没有 region 的 hunk 不硬塞框，左侧源码仍可操作。
- */
-export function inlineDiffItems(session: ReviewSession, pageW: number): InlineDiffItem[] {
-  const out: InlineDiffItem[] = [];
+  maxPage = Number.POSITIVE_INFINITY,
+): Map<number, DiffCut[]> {
+  const cuts: DiffCut[] = [];
+  let last: DiffCut | null = null;
+  const pending = (block: DiffStreamBlock) => {
+    if (last) last.blocks.push(block);
+    else {
+      last = { page: 1, top: 0, bottom: 0, blocks: [block] };
+      cuts.push(last);
+    }
+  };
   for (const block of buildDiffStream(session, pageW)) {
     const region = session.regions.find((r) => r.hunkId === block.hunk.id);
-    const rect = region?.after ?? region?.before;
-    if (!rect) continue;
-    const p = placementFromRect(rect, pageW);
-    out.push({ block, page: p.page, x: p.x, y: p.y, width: p.width, height: p.height });
-  }
-  return out;
-}
-
-/**
- * 同页相邻的改动并成一张卡，避免两张原位卡的绝对定位互相压盖。
- * 只按 y 排序与合并；x 统一铺到页边距，卡内仍是 before / after 上下堆叠。
- */
-export function groupInlineDiffs(items: readonly InlineDiffItem[], gap = 36): InlineDiffGroup[] {
-  const sorted = [...items].sort((a, b) => a.page - b.page || a.y - b.y);
-  const out: InlineDiffGroup[] = [];
-  for (const item of sorted) {
-    const cur = out[out.length - 1];
-    const curBottom = cur
-      ? cur.y + cur.items.reduce((h, i) => h + Math.max(i.height, 36), 0)
-      : -Infinity;
-    if (!cur || cur.page !== item.page || item.y > curBottom + gap) {
-      out.push({
-        page: item.page,
-        x: Math.min(...[cur?.x ?? item.x, item.x]),
-        y: item.y,
-        width: Math.max(...[cur?.width ?? item.width, item.width]),
-        items: [item],
-      });
-    } else {
-      cur.items.push(item);
-      cur.x = Math.min(cur.x, item.x);
-      cur.width = Math.max(cur.width, item.width);
+    const rect = region?.after ?? null;
+    if (!rect || rect.page < 1 || rect.page > maxPage || block.after.render !== "crop") {
+      pending(block);
+      continue;
     }
+    const cut: DiffCut = {
+      page: rect.page,
+      top: Math.max(0, rect.y - CUT_PAD),
+      bottom: rect.y + rect.height + CUT_PAD,
+      blocks: [block],
+    };
+    cuts.push(cut);
+    last = cut;
   }
-  return out;
+  // 同页重叠/挨着的改动带并成一个缺口，卡片按改动顺序排在一起
+  const byPage = new Map<number, DiffCut[]>();
+  for (const cut of cuts.sort((a, b) => a.page - b.page || a.top - b.top)) {
+    const list = byPage.get(cut.page) ?? [];
+    const prev = list[list.length - 1];
+    if (prev && cut.top <= prev.bottom + 2) {
+      prev.bottom = Math.max(prev.bottom, cut.bottom);
+      prev.top = Math.min(prev.top, cut.top);
+      prev.blocks.push(...cut.blocks);
+    } else {
+      list.push({ ...cut, blocks: [...cut.blocks] });
+    }
+    byPage.set(cut.page, list);
+  }
+  return byPage;
 }
 
 /**

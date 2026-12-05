@@ -27,7 +27,7 @@ import {
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
 import { anchorKey, isTexSource, matFile, mergeSyncHits, syncLines } from "./pdfStageModel";
-import { buildRegions, buildWordMarks, cropJobsForRegions, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
+import { buildRegions, buildWordMarks, cropJobsForRegions, refineRegions, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
 import { runWordDiff } from "./wordDiffRunner";
 import {
   alignPages,
@@ -543,22 +543,51 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       // 两侧分开索引：3→4 与 4→5 同时存在时，一张按页码索引的表会互相覆盖
       const beforeGroups = new Map<number, ChangeGroup[]>();
       const afterGroups = new Map<number, ChangeGroup[]>();
+      const beforeWords = new Map<number, readonly WordBox[]>();
+      const afterWords = new Map<number, readonly WordBox[]>();
       for (const c of changes) {
         beforeGroups.set(c.beforePage, c.groups);
         afterGroups.set(c.afterPage, c.groups);
       }
-      let regions = buildRegions(session.hunks, session.anchors, beforeGroups, afterGroups);
+      for (const pair of queue) {
+        beforeWords.set(pair.beforePage, pair.before);
+        afterWords.set(pair.afterPage, pair.after);
+      }
+      // 页尺寸缓存：裁剪区收敛、MuPDF 裁剪与词级标记共用
+      const sizeCache = new Map<string, { w: number; h: number }>();
+      const ensureSize = async (side: DiffSide, page: number) => {
+        const key = `${side}:${page}`;
+        let size = sizeCache.get(key);
+        if (!size) {
+          size = await pageSize(side === "before" ? docBefore : docAfter, page);
+          sizeCache.set(key, size);
+        }
+        return size;
+      };
+      for (const pair of queue) {
+        await Promise.all([ensureSize("before", pair.beforePage), ensureSize("after", pair.afterPage)]);
+      }
+      // 某一侧 Synctex 没命中时用页对齐 + 词级改动块补位
+      const pairPage = (side: DiffSide, page: number): number | null => {
+        const pair = pairForPage(align, side, page);
+        return (side === "before" ? pair?.afterPage : pair?.beforePage) ?? null;
+      };
+      let regions = buildRegions(session.hunks, session.anchors, beforeGroups, afterGroups, pairPage);
 
       // D5 像素兜底：纯公式/插图页几乎没有文字项，词级比对找不到变化 —— 用位图再试一次
       regions = await applyPixelFallback(docBefore, docAfter, regions, session, align);
+
+      // D6：裁剪区收敛到「整行 + 版心列宽」。锚点行盒/词盒并集只是粗定位，
+      // 直接裁会从行中间开始、只框住几个词；收敛后裁图与页面正文同版心。
+      regions = refineRegions(regions, { before: beforeWords, after: afterWords }, (side, page) =>
+        sizeCache.get(`${side}:${page}`) ?? null,
+      );
 
       // 裁剪：有 Synctex 锚点的两侧都出图（typeset=false 时退回锚点行盒），
       // 不再让「词级比对没找到变化」把卡片打回源码行。按 side:page 归组，同页只处理一次。
       const jobs = cropJobsForRegions(regions);
 
       const crops: Record<string, string> = {};
-      // 页尺寸缓存：MuPDF 裁剪与词级标记共用；声明在 try 外，标记不依赖矢量裁剪是否成功
-      const sizeCache = new Map<string, { w: number; h: number }>();
 
       // 矢量裁剪优先：MuPDF 按区域直接导 SVG（卡片仍是同一个 <img>，无需改渲染）。
       // WASM 加载/Worker/单张 SVG 超限任何一步失败都只回退到下面的 PNG，不能影响审阅。

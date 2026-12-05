@@ -37,30 +37,68 @@
 .pv-diff-note.ok { color: var(--pvd-add); }
 .pv-diff-note.err { color: var(--pvd-del); }
 
-/* ── PDF 页原位置覆盖层：只拦截卡片，页内其余文本/链接照常可用 ── */
-.dc-inline-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  pointer-events: none;
+/* ── PDF 页切片：改动带挖掉，卡片插进缺口（Papilot paperPlan 形态） ── */
+.pdf-page-cut {
+  background: #fff;
 }
-.dc-inline {
-  position: absolute;
-  box-sizing: border-box;
-  pointer-events: none;
+.pdf-slice {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
 }
-.dc-inline > div { pointer-events: auto; }
-.dc-inline .dc-card {
-  padding: 6px 10px;
-  font-size: 11px;
-  line-height: 1.6;
-  background: rgba(255, 255, 255, 0.96);
+.pdf-slice > .pdf-canvas {
+  display: block;
+}
+.pdf-cut-insert {
+  position: relative;
+  z-index: 2;
+  background: var(--paper);
+}
+.dc-cut {
+  display: block;
+}
+.dc-cut .dc-card {
+  padding: 6px 0;
+  background: var(--paper);
+  border-top: 1px solid var(--pvd-rule);
   border-bottom: 1px solid var(--pvd-rule);
 }
-.dc-inline .dc-meta { margin-bottom: 3px; }
-.dc-inline .dc-band { padding: 3px 8px; }
-.dc-inline .dc-crop-wrap { margin: 0; }
-.dc-inline + .dc-inline { margin-top: 2px; }
+.dc-cut .dc-meta {
+  padding: 0 10px;
+  margin-bottom: 3px;
+}
+.dc-cut .dc-band {
+  padding: 3px 0;
+  position: relative;
+}
+.dc-cut .dc-band-mark {
+  display: none;
+}
+.dc-cut .dc-note,
+.dc-cut .dc-comment {
+  margin-left: 10px;
+  margin-right: 10px;
+}
+.dc-cut .dc-actions {
+  padding-right: 8px;
+}
+.dc-cut .dc-crop-wrap {
+  margin: 0;
+}
+.dc-band {
+  position: relative;
+}
+.dc-band-label {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  pointer-events: none;
+  font: 11px/1 var(--font-ui);
+  color: var(--pvd-before-edge);
+}
+.dc-band.after .dc-band-label {
+  color: var(--pvd-after-edge);
+}
 
 /* ── 极简内嵌改动卡：block 级、占满父容器、无弹窗边框与阴影 ── */
 .dc-card {

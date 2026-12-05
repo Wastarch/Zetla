@@ -1,6 +1,6 @@
-// Preview 差异审阅：工具条 + 直接嵌在 PDF 页原位置的 before/after 对照卡。
-// 不再有独立的「差异流」视图，也不再有 PDF / 差异切换：差异会话可用时，卡片按
-// region.after/before 的 PDF pt 坐标挂到对应页上，像 Papilot 那样长在原文里。
+// Preview 差异审阅：工具条 + 插进 PDF 页缺口里的 before/after 对照卡。
+// 和 Papilot 的 stacked 视图同一形态：after 页在改动带处切成上下两段，
+// 卡片插进缺口（切片逻辑在 PdfPageView），页面正文不被卡片覆盖，卡片也不压后文。
 // 卡片共用 DiffCard；MuPDF SVG/PNG 裁图、词级数据与会话语义全部沿用。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jumpToFile } from "@/editor/jump";
@@ -8,12 +8,7 @@ import { Icon } from "@/ui/Icon";
 import { neighborHunkId } from "@/diff/hunkModel";
 import { sessionHunkActions, type HunkAction } from "@/diff/actionModel";
 import { commentKey, useReviewStore } from "@/diff/reviewStore";
-import {
-  groupInlineDiffs,
-  inlineDiffItems,
-  visibleHunks,
-  type DiffStreamBlock,
-} from "./diffStreamModel";
+import { visibleHunks, type DiffStreamBlock } from "./diffStreamModel";
 import DiffCard from "./DiffCard";
 import type { ReviewSession } from "@/types/diff";
 
@@ -111,25 +106,19 @@ export function PdfDiffToolbar({ session, zoom, onZoomBy }: PdfDiffToolbarProps)
   );
 }
 
-export interface InlineDiffOverlayProps {
+export interface DiffCutCardsProps {
   session: ReviewSession;
-  /** 当前页码（1-based），只渲染这一页的改动 */
-  pageNo: number;
-  /** 页面基准宽度（PDF pt，scale=1） */
-  pageW: number;
-  /** 当前缩放，和 PdfPageView 一致 */
+  /** 这个缺口里要显示的改动（通常一处，相邻改动合并时多张卡） */
+  blocks: DiffStreamBlock[];
   scale: number;
   dirty: number;
 }
 
-/** 挂在 PdfPageView 内部的原位覆盖层：只拦截卡片区域，页内其余文本/链接照常可用。 */
-export function InlineDiffOverlay({
-  session,
-  pageNo,
-  pageW,
-  scale,
-  dirty,
-}: InlineDiffOverlayProps) {
+/**
+ * 页面缺口里的改动卡。卡片在正常文档流里（不是绝对定位），
+ * 高度由裁图决定，因此上下页面切片会自然让位。
+ */
+export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProps) {
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
   const stageHunk = useReviewStore((s) => s.stageHunk);
@@ -141,18 +130,14 @@ export function InlineDiffOverlay({
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const blockRefs = useRef(new Map<string, HTMLElement>());
-  const groups = useMemo(
-    () => groupInlineDiffs(inlineDiffItems(session, pageW).filter((i) => i.page === pageNo)),
-    [session, pageW, pageNo],
-  );
   const actions = sessionHunkActions(session);
   const awaiting = dirty > 0 || refining || !session.compiled.before || !session.compiled.after;
 
-  // 工具条/左侧点选 → 把该处原位卡滚进视野
+  // 工具条/左侧点选 → 把该处卡片滚进视野
   useEffect(() => {
     if (!selectedHunkId) return;
     blockRefs.current.get(selectedHunkId)?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [selectedHunkId, groups.length, session.id]);
+  }, [selectedHunkId, blocks.length, session.id]);
 
   const toggleFold = useCallback((id: string) => {
     setFolded((prev) => {
@@ -163,53 +148,39 @@ export function InlineDiffOverlay({
     });
   }, []);
 
-  if (groups.length === 0) return null;
-
   return (
-    <div className="dc-inline-layer">
-      {groups.map((g, gi) => (
+    <div className="dc-cut">
+      {blocks.map((block) => (
         <div
-          className="dc-inline"
-          key={`${pageNo}:${g.y}:${gi}`}
-          style={{
-            left: g.x * scale,
-            top: g.y * scale,
-            width: g.width * scale,
+          key={block.hunk.id}
+          ref={(el) => {
+            if (el) blockRefs.current.set(block.hunk.id, el);
+            else blockRefs.current.delete(block.hunk.id);
           }}
         >
-          {g.items.map(({ block }) => (
-            <div
-              key={block.hunk.id}
-              ref={(el) => {
-                if (el) blockRefs.current.set(block.hunk.id, el);
-                else blockRefs.current.delete(block.hunk.id);
-              }}
-            >
-              <DiffCard
-                block={block}
-                selected={selectedHunkId === block.hunk.id}
-                folded={folded.has(block.hunk.id)}
-                actions={actions}
-                acting={acting}
-                comment={hunkComments[commentKey(session.id, block.hunk.id)] ?? ""}
-                awaitingTypeset={awaiting}
-                scale={scale}
-                onSelect={() => selectHunk(block.hunk.id)}
-                onJumpSource={() => {
-                  const line =
-                    block.hunk.newRange[1] > 0 ? block.hunk.newRange[0] : block.hunk.oldRange[0];
-                  if (line <= 0) return;
-                  jumpToFile(`${session.root.replace(/[\\/]+$/, "")}/${block.hunk.file.replace(/\\/g, "/")}`, line);
-                }}
-                onAction={(action) => {
-                  if (acting) return;
-                  void (action === "stage" ? stageHunk : restoreHunk)(session.id, block.hunk.id);
-                }}
-                onToggleFold={() => toggleFold(block.hunk.id)}
-                onComment={(text) => setHunkComment(session.id, block.hunk.id, text)}
-              />
-            </div>
-          ))}
+          <DiffCard
+            block={block}
+            selected={selectedHunkId === block.hunk.id}
+            folded={folded.has(block.hunk.id)}
+            actions={actions}
+            acting={acting}
+            comment={hunkComments[commentKey(session.id, block.hunk.id)] ?? ""}
+            awaitingTypeset={awaiting}
+            scale={scale}
+            onSelect={() => selectHunk(block.hunk.id)}
+            onJumpSource={() => {
+              const line =
+                block.hunk.newRange[1] > 0 ? block.hunk.newRange[0] : block.hunk.oldRange[0];
+              if (line <= 0) return;
+              jumpToFile(`${session.root.replace(/[\\/]+$/, "")}/${block.hunk.file.replace(/\\/g, "/")}`, line);
+            }}
+            onAction={(action) => {
+              if (acting) return;
+              void (action === "stage" ? stageHunk : restoreHunk)(session.id, block.hunk.id);
+            }}
+            onToggleFold={() => toggleFold(block.hunk.id)}
+            onComment={(text) => setHunkComment(session.id, block.hunk.id, text)}
+          />
         </div>
       ))}
     </div>

@@ -486,18 +486,33 @@ export function anchorRegionBox(anchor: PdfAnchor, near: readonly (Box | null)[]
  *
  * 两侧分组分开传（D5）：页对齐后 before 第 3 页对应 after 第 4 页是常态，
  * 一份「按页码索引」的表会让两侧互相覆盖（3→4 与 4→5 同时存在时 key=4 冲突）。
+ *
+ * 某一侧 Synctex 没命中（常见：新增行在 PDF 里没有独立行盒）时，用页对齐给出的
+ * 另一侧同页 + 词级改动块就近补一个矩形，不让卡片只剩半张对照。
  */
 export function buildRegions(
   hunks: readonly SourceHunk[],
   anchors: Record<string, PdfAnchor>,
   beforeGroups: ReadonlyMap<number, ChangeGroup[]>,
   afterGroups: ReadonlyMap<number, ChangeGroup[]>,
+  pairPage?: (side: DiffSide, page: number) => number | null,
 ): PdfRegion[] {
   const out: PdfRegion[] = [];
   for (const hunk of hunks) {
-    const aBefore = anchors[anchorKey(hunk.id, "before")] ?? null;
-    const aAfter = anchors[anchorKey(hunk.id, "after")] ?? null;
+    let aBefore = anchors[anchorKey(hunk.id, "before")] ?? null;
+    let aAfter = anchors[anchorKey(hunk.id, "after")] ?? null;
     if (!aBefore && !aAfter) continue;
+    if (pairPage) {
+      if (!aBefore && aAfter) {
+        const page = pairPage("after", aAfter.page);
+        const box = page === null ? null : pickNearBox(beforeGroups.get(page) ?? [], "before", aAfter, 6);
+        if (page !== null && box) aBefore = { page, ...box };
+      } else if (!aAfter && aBefore) {
+        const page = pairPage("before", aBefore.page);
+        const box = page === null ? null : pickNearBox(afterGroups.get(page) ?? [], "after", aBefore, 6);
+        if (page !== null && box) aAfter = { page, ...box };
+      }
+    }
 
     // 容差内的全部近邻改动组（不止最近一块）：它们的词盒并进区域，
     // 一段改动被 mergeBoxes 拆成多块时才不会只裁到其中一块。
@@ -527,6 +542,98 @@ export function buildRegions(
     });
   }
   return out;
+}
+
+/**
+ * 把 region 的近似矩形收敛到「整行 + 版心列宽」。
+ *
+ * buildRegions 的矩形是锚点行带 ∪ 容差内的词盒并集：y 可能从行中间开始，
+ * x 只框住改动的几个词 —— 裁出来是一截字，贴回页面会与正文版心对不齐。
+ * 这里用该页的词盒重建行盒：y 扩到覆盖改动行的整行（上下各留 ROW_PAD），
+ * x 扩到正文列宽（短于页宽 1/4 的页眉/页码行不参与列宽统计）。
+ *
+ * 词盒太少的页（纯公式/插图）保持原矩形：没有可靠的行结构就不猜，
+ * 宁可裁小也不把整页框进卡片。
+ */
+export interface RefineWords {
+  before: ReadonlyMap<number, readonly WordBox[]>;
+  after: ReadonlyMap<number, readonly WordBox[]>;
+}
+
+const ROW_PAD = 2;
+const COL_PAD = 3;
+
+function rowsFor(words: readonly WordBox[]): { text: string; box: Box }[] {
+  // wordsToLines 只与上一行合并，输入必须先按版面顺序排好
+  return wordsToLines([...words].sort((a, b) => a.y - b.y || a.x - b.x));
+}
+
+function columnBounds(
+  rows: readonly { box: Box }[],
+  pageW: number,
+): { left: number; right: number } | null {
+  const body = rows.filter((r) => r.box.w >= pageW * 0.25 && r.box.h > 0);
+  const use = body.length > 0 ? body : rows;
+  if (use.length === 0) return null;
+  let left = Infinity;
+  let right = -Infinity;
+  for (const row of use) {
+    left = Math.min(left, row.box.x);
+    right = Math.max(right, row.box.x + row.box.w);
+  }
+  return right > left ? { left, right } : null;
+}
+
+function snapRectToRows(rect: PdfRect, words: readonly WordBox[], size: { w: number; h: number }): PdfRect {
+  if (words.length < 2) return rect;
+  const rows = rowsFor(words);
+  if (rows.length === 0) return rect;
+  const top = rect.y;
+  const bottom = rect.y + rect.height;
+  let chosen = rows.filter((row) => row.box.y < bottom && row.box.y + row.box.h > top);
+  if (chosen.length === 0) {
+    const mid = (top + bottom) / 2;
+    let nearest = rows[0]!;
+    for (const row of rows) {
+      if (Math.abs(row.box.y + row.box.h / 2 - mid) < Math.abs(nearest.box.y + nearest.box.h / 2 - mid)) {
+        nearest = row;
+      }
+    }
+    chosen = [nearest];
+  }
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const row of chosen) {
+    y0 = Math.min(y0, row.box.y);
+    y1 = Math.max(y1, row.box.y + row.box.h);
+  }
+  y0 = Math.max(0, y0 - ROW_PAD);
+  y1 = Math.min(size.h, y1 + ROW_PAD);
+  if (y1 - y0 < 2) return rect;
+  const column = columnBounds(rows, size.w);
+  const x0 = Math.max(0, (column?.left ?? rect.x) - COL_PAD);
+  const x1 = Math.min(size.w, (column?.right ?? rect.x + rect.width) + COL_PAD);
+  if (x1 - x0 < 2) return rect;
+  return { page: rect.page, x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+export function refineRegions(
+  regions: readonly PdfRegion[],
+  words: RefineWords,
+  sizeOf: (side: DiffSide, page: number) => { w: number; h: number } | null,
+): PdfRegion[] {
+  const refineSide = (rect: PdfRect | null, side: DiffSide): PdfRect | null => {
+    if (!rect) return null;
+    const size = sizeOf(side, rect.page);
+    const pageWords = words[side].get(rect.page);
+    if (!size || !pageWords || pageWords.length === 0) return rect;
+    return snapRectToRows(rect, pageWords, size);
+  };
+  return regions.map((region) => ({
+    ...region,
+    before: refineSide(region.before, "before"),
+    after: refineSide(region.after, "after"),
+  }));
 }
 
 /** region 在该侧的矩形（供窗格画高亮 / 裁剪） */

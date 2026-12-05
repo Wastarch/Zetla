@@ -8,7 +8,12 @@ const WORKER_TIMEOUT_MS = 30000;
 
 let worker: Worker | null = null;
 let workerBroken = false;
+let failures = 0;
 let seq = 0;
+
+/** 单张超时/一次运行时错误不等于 WASM 永久不可用：重建 Worker 再试，
+ *  连续失败到上限才彻底禁用（此时 PNG 兜底继续出图，卡片不能整批缺图）。 */
+const MAX_FAILURES = 2;
 
 interface Pending {
   resolve: (crops: Record<string, string>) => void;
@@ -17,16 +22,21 @@ interface Pending {
 
 const pending = new Map<number, Pending>();
 
-function disableWorker(reason: string): void {
+function failWorker(reason: string): void {
   if (workerBroken) return;
-  workerBroken = true;
-  console.warn("[diff] MuPDF 裁剪 Worker 不可用，改用 PNG 裁剪：", reason);
+  failures += 1;
   worker?.terminate();
   worker = null;
   for (const [id, entry] of pending) {
     pending.delete(id);
     if (entry.timer) clearTimeout(entry.timer);
     entry.resolve({});
+  }
+  if (failures >= MAX_FAILURES) {
+    workerBroken = true;
+    console.warn("[diff] MuPDF 裁剪 Worker 连续失败，改用 PNG 裁剪：", reason);
+  } else {
+    console.warn(`[diff] MuPDF 裁剪 Worker 第 ${failures} 次失败，下一批重建：`, reason);
   }
 }
 
@@ -46,9 +56,10 @@ function ensureWorker(): Worker | null {
     if (!entry) return;
     pending.delete(id);
     if (entry.timer) clearTimeout(entry.timer);
+    if (!e.data?.error) failures = 0;
     entry.resolve(e.data?.error ? {} : (e.data?.crops ?? {}));
   };
-  worker.onerror = () => disableWorker("Worker 运行时错误");
+  worker.onerror = () => failWorker("Worker 运行时错误");
   return worker;
 }
 
@@ -65,7 +76,7 @@ export async function runMuPDFClips(jobs: MuPDFClipJob[]): Promise<Record<string
       const task = new Promise<Record<string, string>>((resolve) => {
         const timer = setTimeout(() => {
           pending.delete(id);
-          disableWorker(`超过 ${WORKER_TIMEOUT_MS}ms 没有回执`);
+          failWorker(`超过 ${WORKER_TIMEOUT_MS}ms 没有回执`);
           resolve({});
         }, WORKER_TIMEOUT_MS);
         pending.set(id, { resolve, timer });
@@ -74,7 +85,7 @@ export async function runMuPDFClips(jobs: MuPDFClipJob[]): Promise<Record<string
         // 转移字节所有权：precise() 发完就不再用这份 ArrayBuffer
         w.postMessage({ ...job, id }, [job.pdfBytes]);
       } catch (e) {
-        disableWorker(`postMessage 失败：${String(e)}`);
+        failWorker(`postMessage 失败：${String(e)}`);
       }
       Object.assign(out, await task);
     }),

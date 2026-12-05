@@ -1,18 +1,15 @@
-// Preview 内嵌差异流 · 纯逻辑单测：词级高亮 / 会话→对照块组装 / 裁剪图与页码
+// Preview 内嵌差异流 · 纯逻辑单测：词级高亮 / 会话→对照块组装 / 页切片与插卡
 // 运行：node --experimental-strip-types scripts/diff-stream.test.ts
 import {
   buildDiffStream,
   wordDiffLines,
   bandPageText,
   sessionMatchesPreview,
-  inlinePlacement,
-  placementFromRect,
-  inlineDiffItems,
-  groupInlineDiffs,
+  pageDiffCuts,
   isPreambleHunk,
   visibleHunks,
 } from "../src/preview/diffStreamModel.ts";
-import type { ReviewSession, SourceHunk, DiffLine } from "../src/types/diff.ts";
+import type { ReviewSession, SourceHunk, DiffLine, PdfRegion } from "../src/types/diff.ts";
 
 let failures = 0;
 let total = 0;
@@ -196,31 +193,91 @@ console.log("=== 预览会话匹配（防误显示）===");
   );
 }
 
-console.log("=== 整页原位条带落点 ===");
+console.log("=== 页切片 + 原位插卡 ===");
+function region(hunkId: string, before: PdfRegion["before"], after: PdfRegion["after"]): PdfRegion {
+  return {
+    id: hunkId,
+    hunkId,
+    kind: before && after ? "modified" : after ? "added" : "removed",
+    before,
+    after,
+    typeset: true,
+    sourceHint: null,
+  };
+}
 {
-  const h = hunk("h-inline", [line("added", 10, 10, null, "新增行")]);
-  const s = session([h]);
+  const h1 = hunk("h1", [line("removed", 22, null, "旧", null), line("added", null, 22, null, "新")]);
+  const h2 = hunk("h2", [line("added", null, 40, null, "又一处")]);
+  const h3 = hunk("h3", [line("removed", 60, null, "删掉", null)]);
+  const s = session([h1, h2, h3]);
   s.regions = [
-    {
-      id: "r1",
-      hunkId: h.id,
-      kind: "modified",
-      before: null,
-      after: { page: 2, x: 72, y: 240, width: 80, height: 14 },
-      typeset: true,
-      sourceHint: null,
-    },
+    region(h1.id, { page: 1, x: 60, y: 100, width: 220, height: 12 }, { page: 1, x: 60, y: 100, width: 220, height: 12 }),
+    region(h2.id, null, { page: 1, x: 60, y: 200, width: 220, height: 12 }),
+    region(h3.id, { page: 2, x: 60, y: 300, width: 200, height: 12 }, null),
   ];
-  const p = inlinePlacement(s, h.id, 612);
-  check(!!p && p.page === 2 && p.y === 240, "优先用 region.after 的页码与 y");
-  check(!!p && p.x === 0 && p.width === 612, "卡片与纸张同宽：x=0、width=pageW");
-  check(!!p && p.height >= 14, "最小高度保留改动矩形高度");
-
-  const s2 = session([h]);
-  s2.anchors[`${h.id}:after`] = { page: 1, x: 60, y: 100, w: 30, h: 8 };
-  const p2 = inlinePlacement(s2, h.id, 612);
-  check(!!p2 && p2.page === 1 && p2.y === 100, "无 region.after 时退回 Synctex 锚点");
-  check(inlinePlacement(s2, "missing", 612) === null, "无 region / 锚点 → 不硬塞框");
+  s.crops[`${h1.id}:after`] = "svg:h1";
+  s.crops[`${h2.id}:after`] = "svg:h2";
+  const cuts = pageDiffCuts(s, 595, 10);
+  const page1 = cuts.get(1)!;
+  check(page1.length === 2, "两处不相邻的 after 改动 → 两个缺口");
+  check(page1[0]!.top === 97 && page1[0]!.bottom === 115,
+    "缺口 = after 矩形上下各外扩裁剪 pad（100−3 .. 100+12+3）");
+  check(page1[0]!.blocks[0]!.hunk.id === "h1", "缺口里是第一处改动");
+  check(page1[1]!.blocks.map((b) => b.hunk.id).join(",") === "h2,h3",
+    "纯删除没有 after 矩形 → 挂到前一处缺口，不单独挖页");
+  check(page1[1]!.top === 197 && page1[1]!.bottom === 215, "第二处缺口用 h2 的 after 矩形");
+  check(cuts.get(2) === undefined, "没有 after 的删除不会在自己那页挖缺口");
+}
+{
+  const h1 = hunk("h1", [line("added", null, 20, null, "一")]);
+  const h2 = hunk("h2", [line("added", null, 30, null, "二")]);
+  const s = session([h1, h2]);
+  s.regions = [
+    region(h1.id, null, { page: 1, x: 60, y: 100, width: 100, height: 12 }),
+    region(h2.id, null, { page: 1, x: 60, y: 200, width: 100, height: 12 }),
+  ];
+  // 只有 h1 的裁图就绪：h2 不能挖页，否则挖掉的内容没人补
+  s.crops[`${h1.id}:after`] = "svg:h1";
+  const cuts = pageDiffCuts(s, 595, 10);
+  const page1 = cuts.get(1)!;
+  check(page1.length === 1 && page1[0]!.blocks.map((b) => b.hunk.id).join(",") === "h1,h2",
+    "after 裁图缺失的改动退到前一处缺口，页面保持完整");
+}
+{
+  const h1 = hunk("h1", [line("added", null, 20, null, "一")]);
+  const h2 = hunk("h2", [line("added", null, 30, null, "二")]);
+  const s = session([h1, h2]);
+  s.regions = [
+    region(h1.id, null, { page: 1, x: 60, y: 100, width: 100, height: 12 }),
+    region(h2.id, null, { page: 1, x: 60, y: 110, width: 100, height: 12 }),
+  ];
+  s.crops[`${h1.id}:after`] = "svg:h1";
+  s.crops[`${h2.id}:after`] = "svg:h2";
+  const cuts = pageDiffCuts(s, 595, 10);
+  const page1 = cuts.get(1)!;
+  check(page1.length === 1, "同页重叠/相邻的缺口并成一个");
+  check(page1[0]!.top === 97 && page1[0]!.bottom === 125, "合并后的缺口覆盖两处矩形");
+  check(page1[0]!.blocks.length === 2, "合并缺口里保留两处改动，决策互不粘连");
+}
+{
+  const h1 = hunk("h1", [line("added", null, 20, null, "一")]);
+  const s = session([h1]);
+  s.regions = [region(h1.id, null, { page: 3, x: 60, y: 100, width: 100, height: 12 })];
+  s.crops[`${h1.id}:after`] = "svg:h1";
+  const cuts = pageDiffCuts(s, 595, 2);
+  check(cuts.get(1)!.length === 1 && cuts.get(1)![0]!.top === 0 && cuts.get(1)![0]!.bottom === 0,
+    "after 页超出实际页数 → 退到第 1 页页首，只插卡不挖页");
+  check(cuts.get(3) === undefined, "不会给不存在的页造缺口");
+}
+{
+  const h = hunk("body", [line("added", null, 22, null, "正文")]);
+  const s = session([h]);
+  s.regions = [region(h.id, null, { page: 1, x: 60, y: 100, width: 220, height: 12 })];
+  s.crops[`${h.id}:after`] = "svg";
+  const band = buildDiffStream(s, 595)[0]!;
+  check(band.after.ptX === 57, "band 带 ptX（region x − 裁剪 pad），卡片据此对齐版心");
+  s.regions = [region(h.id, null, { page: 1, x: 2, y: 100, width: 220, height: 12 })];
+  check(buildDiffStream(s, 595)[0]!.after.ptX === 0, "靠页缘时 ptX 夹到 0");
 }
 
 console.log("=== 导言区过滤 ===");
@@ -267,38 +324,6 @@ console.log("=== 正文只渲染排版图 ===");
   const withCrop = buildDiffStream(s)[0]!;
   check(withCrop.after.render === "crop" && withCrop.before.render === "pending",
     "哪侧有排版图哪侧进裁图分支，另一侧仍是占位");
-}
-
-console.log("=== PDF 原位内嵌 ===");
-{
-  const h1 = hunk("h1", [line("removed", 22, null, "旧", null), line("added", null, 22, null, "新")]);
-  const h2 = hunk("h2", [line("added", null, 40, null, "又一处")]);
-  const h3 = hunk("h3", [line("removed", 60, null, "删掉", null)]);
-  const s = session([h1, h2, h3]);
-  s.regions = [
-    { id: h1.id, hunkId: h1.id, kind: "modified", before: { page: 1, x: 60, y: 100, width: 200, height: 12 }, after: { page: 1, x: 60, y: 100, width: 220, height: 12 }, typeset: true, sourceHint: null },
-    { id: h2.id, hunkId: h2.id, kind: "added", before: null, after: { page: 1, x: 60, y: 116, width: 220, height: 12 }, typeset: false, sourceHint: null },
-    { id: h3.id, hunkId: h3.id, kind: "removed", before: { page: 2, x: 60, y: 200, width: 200, height: 12 }, after: null, typeset: true, sourceHint: null },
-  ];
-  const items = inlineDiffItems(s, 595);
-  check(items.length === 3, "三处 hunk 都落到原位条目");
-  check(items[0]!.page === 1 && items[0]!.y === 100, "优先用 after 侧矩形");
-  check(items[2]!.page === 2, "纯删除没有 after 时退回 before 页码");
-
-  const groups = groupInlineDiffs(items.filter((i) => i.page === 1));
-  check(groups.length === 1 && groups[0]!.items.length === 2, "同页相邻改动并成一张卡，避免压叠");
-  check(groups[0]!.y === 100 && groups[0]!.x === 0 && groups[0]!.width === 595,
-    "合并组从最上方改动开始、铺满纸宽");
-  check(groupInlineDiffs(items).length === 2, "跨页改动不合并");
-  check(groupInlineDiffs([]).length === 0, "空输入安全");
-
-  // 全纸宽定位：任何缩放档位下卡片右缘 = 纸右缘，不会越界，也不会比纸窄
-  const edge = placementFromRect({ page: 1, x: 520, y: 100, width: 80, height: 12 }, 595);
-  check(edge.x === 0 && edge.width === 595, "靠右锚点同样铺满纸宽（x=0）");
-  check(placementFromRect({ page: 1, x: -30, y: 100, width: 80, height: 12 }, 595).x === 0,
-    "越界左锚点夹到页首");
-  check(placementFromRect({ page: 1, x: 100, y: 100, width: 10, height: 2 }, 595).height >= 12,
-    "极薄锚点给最小可见高度");
 }
 
 console.log("=== band 携带词级标记 ===");

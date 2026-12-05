@@ -14,6 +14,7 @@ import {
   hasCrop,
   mergeBoxes,
   pickNearBox,
+  refineRegions,
   regionRect,
   tokenKey,
   wordsToLines,
@@ -501,6 +502,81 @@ console.log("=== 词级标记（Papilot 式） ===");
   }];
   const delMarks = buildWordMarks([delRegion], { "h:before": anchor }, new Map([[1, delGroups]]), new Map(), sizeOf);
   check(Object.keys(delMarks).join(",") === "h:before", "纯删除只产出 before 标记键");
+}
+
+console.log("=== 裁剪区收敛到版心与整行（D6）===");
+{
+  const page = { w: 595, h: 842 };
+  const rows: WordBox[] = [
+    { text: "这是正文第一行的文字内容", x: 60, y: 100, w: 340, h: 10 },
+    { text: "这是正文第二行的文字内容", x: 60, y: 118, w: 340, h: 10 },
+    { text: "这是正文第三行的文字内容", x: 60, y: 136, w: 340, h: 10 },
+    { text: "42", x: 280, y: 60, w: 8, h: 8 },
+  ];
+  const mk = (before: PdfRegion["before"], after: PdfRegion["after"]): PdfRegion => ({
+    id: "h", hunkId: "h", kind: "modified", before, after, typeset: true, sourceHint: null,
+  });
+
+  const one = refineRegions(
+    [mk({ page: 1, x: 100, y: 99, width: 50, height: 12 }, null)],
+    { before: new Map([[1, rows]]), after: new Map() },
+    () => page,
+  )[0]!.before!;
+  check(near(one.x, 57) && near(one.width, 346), "x 扩到版心列宽（首尾各 3pt），页码短行不参与");
+  check(near(one.y, 98) && near(one.height, 14), "y 收敛到整行（上下各 2pt），不再从行中间裁");
+
+  const two = refineRegions(
+    [mk(null, { page: 1, x: 100, y: 99, width: 50, height: 30 })],
+    { before: new Map(), after: new Map([[1, rows]]) },
+    () => page,
+  )[0]!.after!;
+  check(near(two.y, 98) && near(two.height, 32), "跨两行的改动裁到两整行（100..128 上下各 2pt）");
+
+  const thin = refineRegions(
+    [mk({ page: 1, x: 100, y: 99, width: 50, height: 12 }, null)],
+    { before: new Map([[1, [{ text: "孤立词", x: 100, y: 99, w: 30, h: 10 }]]]), after: new Map() },
+    () => page,
+  )[0]!.before!;
+  check(thin.x === 100 && thin.y === 99, "词盒太少（纯公式/插图）→ 保持原矩形，不猜版心");
+
+  const noSize = refineRegions(
+    [mk({ page: 1, x: 100, y: 99, width: 50, height: 12 }, null)],
+    { before: new Map([[1, rows]]), after: new Map() },
+    () => null,
+  )[0]!.before!;
+  check(noSize.x === 100 && noSize.y === 99, "拿不到页尺寸 → 保持原矩形");
+}
+
+{
+  // 某一侧 Synctex 没命中：用页对齐 + 词级改动块补位
+  const h = hunk({ id: "pair", oldRange: [10, 1], newRange: [10, 1] });
+  const anchors = { "pair:before": { page: 1, x: 60, y: 100, w: 200, h: 12 } };
+  const groups: ChangeGroup[] = [{
+    kind: "modified",
+    before: { x: 60, y: 100, w: 200, h: 12 },
+    after: { x: 60, y: 104, w: 200, h: 12 },
+    beforeWords: [],
+    afterWords: [],
+  }];
+  const regions = buildRegions(
+    [h],
+    anchors,
+    new Map([[2, groups]]),
+    new Map([[2, groups]]),
+    (side, page) => (side === "before" && page === 1 ? 2 : null),
+  );
+  check(regions[0]!.after?.page === 2, "after 锚点缺失 → 用页对齐补到对应页");
+  check(near(regions[0]!.after!.y, 104) && near(regions[0]!.after!.height, 12),
+    "补位矩形取词级改动块，不让卡片只剩半张对照");
+
+  const none = buildRegions(
+    [h],
+    anchors,
+    new Map(),
+    new Map([[2, []]]),
+    () => 2,
+  );
+  check(none[0]!.after === null, "对页没有可归因的改动块 → 不硬造另一侧矩形");
 }
 
 console.log(`\nD4 ${total} 项：${total - failures} 通过 / ${failures} 失败`);

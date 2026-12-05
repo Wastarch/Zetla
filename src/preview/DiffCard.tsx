@@ -210,7 +210,10 @@ function BandView({
       <span className="dc-band-mark" aria-hidden="true">{mark}</span>
       <div className="dc-band-body">
         {band.render === "crop" && band.crop ? (
-          <div className="dc-crop-wrap">
+          <div
+            className="dc-crop-wrap"
+            style={band.ptX ? { marginLeft: band.ptX * scale } : undefined}
+          >
             <img
               className="dc-crop"
               src={band.crop}
@@ -234,12 +237,13 @@ function BandView({
           <span className="dc-pending">
             {awaiting
               ? "排版对照中…"
-              : !band.hasLines
+              : !band.hasLines || band.page === null
                 ? `${label}没有对应的排版位置`
                 : `${label}的排版图暂不可用`}
           </span>
         )}
       </div>
+      <span className="dc-band-label" aria-hidden="true">{label}</span>
     </div>
   );
 }
