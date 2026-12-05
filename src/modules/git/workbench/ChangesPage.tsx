@@ -179,7 +179,6 @@ export default function ChangesPage() {
     <GitFileRow
       key={`${kind}-${entry.path}-${entry.oldPath ?? ""}`}
       entry={entry}
-      compact={false}
       stat={formatNumstat(numstatFor(numstatSlot.data, entry, kind === "staged"))}
       actions={changeRowActions(actions, entry, kind)}
       onOpen={() => actions.openDiff(entry, kind === "staged")}

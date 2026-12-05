@@ -1,9 +1,10 @@
 // Git 工作台 · U1：侧栏 / 总览页共用的变更文件行。
 // 状态码沿用 repoSummary.statusCode；hover mini 动作只传回调，不在行内做 git 语义判断。
+// 排版：文件名在前（主信息）、目录路径在后（弱化），状态码固定最右；hover 动作插在状态码左侧。
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "@/ui/Icon";
 import { statusCode } from "./repoSummary";
-import { classifyFile, middleEllipsis, renameLabel } from "./changesModel.ts";
+import { classifyFile, renameLabel } from "./changesModel.ts";
 import type { RowAction } from "./rowActions.ts";
 import type { GitStatusEntry } from "@/types/git";
 
@@ -17,8 +18,6 @@ export interface GitFileRowProps {
   stat?: string;
   /** hover 出现的快捷动作（最多 4 个） */
   actions?: RowAction[];
-  /** 窄侧栏中间省略；总览页传 false 显示完整路径 */
-  compact?: boolean;
 }
 
 const KIND_ICON: Record<ReturnType<typeof classifyFile>, string> = {
@@ -41,17 +40,22 @@ function codeTone(entry: GitStatusEntry, code: string): string {
   return "";
 }
 
+function pathParts(path: string): { name: string; dir: string } {
+  const at = path.lastIndexOf("/");
+  return at < 0 ? { name: path, dir: "" } : { name: path.slice(at + 1), dir: path.slice(0, at) };
+}
+
 export default function GitFileRow({
   entry,
   onOpen,
   onContextMenu,
   stat,
   actions,
-  compact = true,
 }: GitFileRowProps) {
   const label = renameLabel(entry);
   const code = statusCode(entry);
   const tone = codeTone(entry, code);
+  const { name, dir } = pathParts(entry.path);
   return (
     <div
       className={`git-row${entry.conflict ? " conflict" : ""}`}
@@ -63,9 +67,9 @@ export default function GitFileRow({
       }}
     >
       <Icon name={KIND_ICON[classifyFile(entry.path)]} />
-      <span className="git-path">{compact ? middleEllipsis(label, 40) : label}</span>
+      <span className="git-name">{name}</span>
+      {dir && <span className="git-dir">{dir}</span>}
       {stat && <span className="git-stat">{stat}</span>}
-      <span className={`git-code${tone ? ` code-${tone}` : ""}`}>{code}</span>
       {actions && actions.length > 0 && (
         <span className="git-row-acts">
           {actions.map((act) => (
@@ -85,6 +89,7 @@ export default function GitFileRow({
           ))}
         </span>
       )}
+      <span className={`git-code${tone ? ` code-${tone}` : ""}`}>{code}</span>
     </div>
   );
 }
