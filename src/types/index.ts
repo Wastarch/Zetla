@@ -2,6 +2,7 @@
 export * from "./template";
 export * from "./compile";
 export * from "./git";
+export * from "./hosting";
 export * from "./diff";
 export * from "./project";
 export * from "./symbols";

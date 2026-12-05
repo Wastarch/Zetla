@@ -24,6 +24,15 @@ import type {
   GitStashListRaw,
   GitStatusRaw,
   GitSyncPreview,
+  HostingAccount,
+  HostingCreateResult,
+  HostingCredentialsView,
+  HostingLoginPoll,
+  HostingLoginStart,
+  HostingOwners,
+  HostingProviderId,
+  HostingProviderInfo,
+  CreateRepoInput,
   ImportImageResult,
   ProjectConfig,
   ProjectEntry,
@@ -596,6 +605,39 @@ export const gitApi = {
     call<GitFileAtRaw>("git_show_file_at", { root, path, oid }),
   restorePathAt: (root: string, path: string, oid: string) =>
     call<GitMutation>("git_restore_path_at", { root, path, oid }),
+};
+
+// ── H：平台账号登录与远程建仓（token 只在系统钥匙串，不经前端）──────
+export const hostingApi = {
+  providers: () => call<HostingProviderInfo[]>("git_hosting_providers"),
+  credentials: (provider: HostingProviderId) =>
+    call<HostingCredentialsView>("git_hosting_credentials", { provider }),
+  setCredentials: (provider: HostingProviderId, clientId: string, clientSecret: string | null) =>
+    call<void>("git_hosting_set_credentials", { provider, clientId, clientSecret }),
+  cancelLogin: () => call<void>("git_hosting_cancel_login"),
+  openUrl: (url: string) => call<void>("git_hosting_open_url", { url }),
+  loginBegin: (
+    provider: HostingProviderId,
+    host: string | null,
+    clientId: string | null,
+    clientSecret: string | null,
+  ) =>
+    call<HostingLoginStart>("git_hosting_login_begin", {
+      provider,
+      host,
+      clientId,
+      clientSecret,
+    }),
+  loginPoll: (provider: HostingProviderId) =>
+    call<HostingLoginPoll>("git_hosting_login_poll", { provider }),
+  account: (provider: HostingProviderId) =>
+    call<HostingAccount | null>("git_hosting_account", { provider }),
+  logout: (provider: HostingProviderId) =>
+    call<void>("git_hosting_logout", { provider }),
+  listOwners: (provider: HostingProviderId) =>
+    call<HostingOwners>("git_hosting_list_owners", { provider }),
+  createRepo: (input: CreateRepoInput) =>
+    call<HostingCreateResult>("git_hosting_create_repo", { input }),
 };
 
 // ── Diff 审阅（D0：结构化 hunk；D2 起精算命令陆续补齐）────────────

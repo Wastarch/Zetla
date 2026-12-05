@@ -49,6 +49,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # 日志面板内置终端：跨平台 PTY（Windows ConPTY / Unix pty）+ 事件负载 base64
 portable-pty = "0.9"
 base64 = "0.22"
+# H：平台账号登录 · PKCE verifier / state 的密码学随机数
+getrandom = "0.3"
 
 # M0-15a：读注册表里的用户/系统 PATH（检测合并用，只读不改）—— 仅 Windows
 [target.'cfg(windows)'.dependencies]
@@ -77,6 +79,16 @@ windows = { version = "0.62", features = [
 ] }
 # COM 实现宏（#[implement]）展开后按 `windows_core::` 路径引用，需显式可见
 windows-core = "0.62"
+# H：平台账号登录 · token 存 Windows 凭据管理器（不落应用配置文件）
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# H：token 存 macOS Keychain
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# H：token 存 Linux Secret Service（libsecret）
+keyring = { version = "3", features = ["sync-secret-service"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

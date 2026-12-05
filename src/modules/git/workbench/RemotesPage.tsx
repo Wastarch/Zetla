@@ -2,6 +2,7 @@
 // 网络操作全部经 RemoteSyncCard / remoteActions；这里只负责列表与远程配置。
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useProjectStore } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import GitSection from "./GitSection";
@@ -24,8 +25,18 @@ import {
   updateRemoteUrl,
 } from "./remoteActions.ts";
 import { openTerminal } from "./branchActions.ts";
+import HostingLoginModal from "./HostingLoginModal";
+import CreateRepoModal from "./CreateRepoModal";
+import { initHostingBridge, preferredProvider, useHostingStore } from "./hostingStore";
+import { HOSTING_PROVIDERS, providerLabel } from "../hostingModel";
+import HostingMark from "./HostingMark";
+import type { HostingAccount, HostingCreateResult, HostingProviderId } from "@/types/hosting";
 
 type Dialog = { kind: "add" } | { kind: "edit"; row: GitRemoteRow } | null;
+type HostingDialog =
+  | { kind: "login"; provider: HostingProviderId }
+  | { kind: "create"; provider: HostingProviderId; account: HostingAccount }
+  | null;
 
 interface CtxState {
   x: number;
@@ -39,8 +50,10 @@ export default function RemotesPage() {
   const remotesSlot = useGitRepoStore((s) => s.remotes);
   const snapshot = useGitRepoStore((s) => s.status.data);
   const selection = useGitWorkbenchStore((s) => s.selection);
+  const accounts = useHostingStore((s) => s.accounts);
   const [ctx, setCtx] = useState<CtxState | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [hostingDialog, setHostingDialog] = useState<HostingDialog>(null);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -48,6 +61,7 @@ export default function RemotesPage() {
 
   useEffect(() => {
     initGitRepoBridge();
+    initHostingBridge();
     void useGitRepoStore.getState().runDetect();
   }, []);
 
@@ -92,6 +106,32 @@ export default function RemotesPage() {
     useGitWorkbenchStore.getState().setTab("details", true);
   };
 
+  const startHosting = (provider: HostingProviderId) => {
+    const account = useHostingStore.getState().accounts[provider];
+    setHostingDialog(account ? { kind: "create", provider, account } : { kind: "login", provider });
+  };
+
+  const onLoginDone = (account: HostingAccount) => {
+    setHostingDialog({ kind: "create", provider: account.provider, account });
+  };
+
+  const onCreated = (result: HostingCreateResult) => {
+    notify(
+      result.linked
+        ? `已创建 ${result.repo.fullName}，并添加为 ${result.remoteName}`
+        : `已创建 ${result.repo.fullName}（远程未关联）`,
+    );
+    const st = useGitRepoStore.getState();
+    void st.reload("remotes");
+    void st.reload("refs");
+    void st.reload("branchList");
+  };
+
+  const logoutHosting = async (provider: HostingProviderId) => {
+    await useHostingStore.getState().logout(provider);
+    notify(`已退出 ${providerLabel(provider)}`);
+  };
+
   const ctxActions = (row: GitRemoteRow): CtxAction[] => [
     {
       label: "Fetch 此远程",
@@ -119,12 +159,44 @@ export default function RemotesPage() {
           {remotes.length} 个远程
           {snapshot?.upstream ? ` · upstream ${snapshot.upstream}` : " · 当前分支未设置上游"}
         </span>
-        <button type="button" className="btn mini-btn" onClick={() => openDialog({ kind: "add" })}>
-          ＋ 添加远程
-        </button>
+        <span className="git-head-actions">
+          <button
+            type="button"
+            className="btn mini-btn primary"
+            onClick={() => startHosting(preferredProvider(accounts))}
+          >
+            ＋ 新建仓库
+          </button>
+          <button type="button" className="btn mini-btn" onClick={() => openDialog({ kind: "add" })}>
+            添加已有
+          </button>
+        </span>
       </div>
 
       <div className="git-page-body">
+        {Object.keys(accounts).length > 0 && (
+          <div className="git-hosting-accounts">
+            {HOSTING_PROVIDERS.map((id) => {
+              const acc = accounts[id];
+              if (!acc) return null;
+              return (
+                <div key={id} className="git-hosting-account">
+                  <span className="git-hosting-avatar">{acc.login.slice(0, 1).toUpperCase()}</span>
+                  <span className="git-hosting-account-name">{acc.login}</span>
+                  <span className="git-hosting-hint">{providerLabel(id)}</span>
+                  <button
+                    type="button"
+                    className="btn mini-btn"
+                    onClick={() => void logoutHosting(id)}
+                  >
+                    登出
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {snapshot && <RemoteSyncCard root={root} snapshot={snapshot} onAddRemote={() => openDialog({ kind: "add" })} />}
 
         {remotesSlot.error ? (
@@ -133,10 +205,38 @@ export default function RemotesPage() {
           <div className="side-loading">正在读取远程…</div>
         ) : remotes.length === 0 ? (
           <div className="git-page-empty">
-            <div>当前仓库还没有远程。</div>
-            <button type="button" className="btn mini-btn" onClick={() => openDialog({ kind: "add" })}>
-              添加第一个远程
-            </button>
+            <div>当前仓库还没有远程</div>
+            <div className="git-hosting-hint">选一种方式开始</div>
+            <div className="git-hosting-entry-cards">
+              <div className="git-hosting-entry primary">
+                <div className="git-hosting-entry-title">新建远程仓库</div>
+                <div className="git-hosting-hint">登录平台，建好后自动设为 origin</div>
+                <div className="git-hosting-platforms">
+                  {HOSTING_PROVIDERS.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className="btn mini-btn"
+                      onClick={() => startHosting(id)}
+                    >
+                      <HostingMark provider={id} />
+                      {providerLabel(id)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="git-hosting-entry">
+                <div className="git-hosting-entry-title">关联已有远程</div>
+                <div className="git-hosting-hint">已有仓库地址，直接填写 URL</div>
+                <button
+                  type="button"
+                  className="btn mini-btn"
+                  onClick={() => openDialog({ kind: "add" })}
+                >
+                  填写远程 URL
+                </button>
+              </div>
+            </div>
           </div>
         ) : (
           <GitSection title="远程列表" hint="URL 中的认证段默认打码；复制原始 URL 需二次确认" count={remotes.length}>
@@ -268,6 +368,24 @@ export default function RemotesPage() {
           </label>
           {err && <div className="git-modal-error">{err}</div>}
         </GitModal>
+      )}
+
+      {hostingDialog?.kind === "login" && (
+        <HostingLoginModal
+          provider={hostingDialog.provider}
+          onClose={() => setHostingDialog(null)}
+          onDone={onLoginDone}
+        />
+      )}
+      {hostingDialog?.kind === "create" && (
+        <CreateRepoModal
+          provider={hostingDialog.provider}
+          account={hostingDialog.account}
+          root={root}
+          existingRemotes={remotes.map((r) => r.name)}
+          onClose={() => setHostingDialog(null)}
+          onCreated={onCreated}
+        />
       )}
     </div>
   );

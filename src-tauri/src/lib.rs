@@ -244,6 +244,18 @@ pub fn run() {
             commands::git_history::git_blame_file,
             commands::git_history::git_show_file_at,
             commands::git_history::git_restore_path_at,
+            // H：平台账号登录（GitHub Device Flow / GitLab PKCE / Gitee 授权码）与远程建仓
+            commands::git_hosting::git_hosting_providers,
+            commands::git_hosting::git_hosting_credentials,
+            commands::git_hosting::git_hosting_set_credentials,
+            commands::git_hosting::git_hosting_cancel_login,
+            commands::git_hosting::git_hosting_open_url,
+            commands::git_hosting::git_hosting_login_begin,
+            commands::git_hosting::git_hosting_login_poll,
+            commands::git_hosting::git_hosting_account,
+            commands::git_hosting::git_hosting_logout,
+            commands::git_hosting::git_hosting_list_owners,
+            commands::git_hosting::git_hosting_create_repo,
             // G4：Graph 按任意引用（本地/远程/标签）过滤
             commands::git::git_refs,
             // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）

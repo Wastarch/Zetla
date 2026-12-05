@@ -21,6 +21,8 @@ pub mod git_sync;
 pub mod git_stash;
 // U4：文件历史 / Blame / 历史版本读取与恢复
 pub mod git_history;
+// H：平台账号登录（OAuth + 系统钥匙串）与远程建仓
+pub mod git_hosting;
 pub mod image;
 // M2 · 图片插入 TikZ · P2：暂存图 manifest / 转正 / 安静清理
 pub mod image_staging;
