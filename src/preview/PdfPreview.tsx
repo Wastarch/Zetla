@@ -868,6 +868,7 @@ export function PdfPreview({
                               session={diffSession}
                               blocks={cut.blocks}
                               scale={scale}
+                              pageW={baseSize.w}
                               dirty={dirty}
                             />
                           ),

@@ -5,6 +5,7 @@ import {
   cardLines,
   cardPlacement,
   clampPage,
+  contextLines,
   fitScale,
   isTexSource,
   locatedCount,
@@ -86,6 +87,26 @@ const pureDel = hunk({ oldRange: [3, 2], newRange: [3, 0], kind: "removed" });
 check(syncLine(pureDel, "after") === 3, "纯删除：after 用删除点前一行");
 const atStart = hunk({ oldRange: [0, 0], newRange: [1, 2], kind: "added" });
 check(syncLine(atStart, "before") === null, "文件开头插入：before 没有对应位置（不查 0 行）");
+
+// ── 上下文行兜底（新增行没有 Synctex 行盒时用它找回排版位置） ──
+const withContext = hunk({
+  oldRange: [4, 1],
+  newRange: [5, 2],
+  kind: "added",
+  lines: [
+    { kind: "context", oldNo: 4, newNo: 4, oldText: "前文", newText: "前文" },
+    { kind: "added", oldNo: null, newNo: 5, oldText: null, newText: "新甲" },
+    { kind: "added", oldNo: null, newNo: 6, oldText: null, newText: "新乙" },
+    { kind: "context", oldNo: 5, newNo: 7, oldText: "后文", newText: "后文" },
+  ],
+});
+check(contextLines(withContext, "after").join(",") === "4,7", "after 上下文取改动前后最近的行");
+check(contextLines(withContext, "before").join(",") === "4,5", "before 用旧侧行号取上下文");
+check(contextLines(withContext, "after", 1).length === 1, "上下文行数受上限约束");
+check(contextLines(hunk({ lines: [
+  { kind: "removed", oldNo: 2, newNo: null, oldText: "旧", newText: null },
+  { kind: "added", oldNo: null, newNo: 2, oldText: null, newText: "新" },
+]}), "after").length === 0, "没有上下文的 hunk 不硬造行号");
 
 // ── matFile ───────────────────────────────────────────────────
 check(

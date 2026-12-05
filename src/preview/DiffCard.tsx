@@ -22,6 +22,8 @@ export interface DiffCardProps {
    * 原位覆盖层必须传；非 PDF 纸面语境不传时按 1（pt=px）显示。
    */
   scale?: number;
+  /** 卡片左缘在页内的 pt 坐标（版心左缘）；裁图按相对卡片左缘定位 */
+  cardLeft?: number;
   onSelect: () => void;
   onJumpSource: () => void;
   onAction: (action: HunkAction) => void;
@@ -37,6 +39,7 @@ export default function DiffCard({
   acting,
   awaitingTypeset,
   scale = 1,
+  cardLeft = 0,
   onSelect,
   onJumpSource,
   onAction,
@@ -62,8 +65,9 @@ export default function DiffCard({
       data-state={selected ? "sel" : "idle"}
       onClick={onSelect}
     >
-      {/* 元数据：一行灰度小字，悬浮在卡片顶部 */}
+      {/* 卡头：改动序号 + 文件行号 + 操作（Papilot 的一行工具条） */}
       <header className="dc-meta">
+        <span className="dc-no">修改 {block.index}</span>
         <button
           type="button"
           className="dc-where"
@@ -79,6 +83,32 @@ export default function DiffCard({
         <span className="dc-spacer" />
         <button
           type="button"
+          className="dc-head-act ok"
+          title={actions.stage ? "接受（暂存此块）" : actions.reason ?? ""}
+          disabled={!actions.stage || acting}
+          onClick={(e) => stop(e, () => onAction("stage"))}
+        >
+          <Icon name="check" size={14} />
+        </button>
+        <button
+          type="button"
+          className="dc-head-act bad"
+          title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
+          disabled={!actions.restore || acting}
+          onClick={(e) => stop(e, () => onAction("restore"))}
+        >
+          <Icon name="x" size={14} />
+        </button>
+        <button
+          type="button"
+          className="dc-head-act"
+          title="在源码中查看这一处"
+          onClick={(e) => stop(e, onJumpSource)}
+        >
+          <Icon name="tex" size={14} />
+        </button>
+        <button
+          type="button"
           className="dc-fold"
           title={folded ? "展开这一处" : "折叠这一处"}
           onClick={(e) => stop(e, onToggleFold)}
@@ -89,32 +119,14 @@ export default function DiffCard({
 
       {!folded ? (
         <div className="dc-body">
-          {pureAdd ? null : <BandView band={before} awaiting={awaitingTypeset} scale={scale} />}
-          {pureDelete ? null : <BandView band={after} awaiting={awaitingTypeset} scale={scale} />}
+          {pureAdd ? null : (
+            <BandView band={before} awaiting={awaitingTypeset} scale={scale} cardLeft={cardLeft} />
+          )}
+          {pureDelete ? null : (
+            <BandView band={after} awaiting={awaitingTypeset} scale={scale} cardLeft={cardLeft} />
+          )}
         </div>
       ) : null}
-
-      {/* 紧凑操作条：Accept / Reject，Hover 或选中时显现 */}
-      <div className="dc-actions">
-        <button
-          type="button"
-          className="dc-act ok"
-          title={actions.stage ? "接受（暂存此块）" : actions.reason ?? ""}
-          disabled={!actions.stage || acting}
-          onClick={(e) => stop(e, () => onAction("stage"))}
-        >
-          <Icon name="check" size={13} />
-        </button>
-        <button
-          type="button"
-          className="dc-act bad"
-          title={actions.restore ? actions.restoreHint : actions.reason ?? ""}
-          disabled={!actions.restore || acting}
-          onClick={(e) => stop(e, () => onAction("restore"))}
-        >
-          <Icon name="x" size={13} />
-        </button>
-      </div>
     </section>
   );
 }
@@ -130,13 +142,16 @@ function BandView({
   band,
   awaiting,
   scale,
+  cardLeft,
 }: {
   band: DiffStreamBand;
   awaiting: boolean;
   scale: number;
+  cardLeft: number;
 }) {
   const mark = band.side === "before" ? "−" : "+";
   const label = band.side === "before" ? "修改前" : "修改后";
+  const offset = band.ptX != null ? Math.max(0, band.ptX - cardLeft) : 0;
   return (
     <div className={`dc-band ${band.side}`}>
       <span className="dc-band-mark" aria-hidden="true">{mark}</span>
@@ -144,7 +159,7 @@ function BandView({
         {band.render === "crop" && band.crop ? (
           <div
             className="dc-crop-wrap"
-            style={band.ptX ? { marginLeft: band.ptX * scale } : undefined}
+            style={offset ? { marginLeft: offset * scale } : undefined}
           >
             <img
               className="dc-crop"

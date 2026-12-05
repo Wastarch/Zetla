@@ -26,7 +26,7 @@ import {
 } from "./commitDiffModel";
 import { addedFileHunks, buildHunks, parseHunkRanges, splitTextLines } from "./hunkModel";
 import { applyCompileResult, emptySideText, markSideEmpty } from "./refineModel";
-import { anchorKey, isTexSource, matFile, mergeSyncHits, syncLines } from "./pdfStageModel";
+import { anchorKey, contextLines, isTexSource, matFile, mergeSyncHits, syncLines } from "./pdfStageModel";
 import { buildRegions, buildWordMarks, cropJobsForRegions, refineRegions, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
 import { runWordDiff } from "./wordDiffRunner";
 import {
@@ -79,6 +79,9 @@ const LOCATE_LIMIT = 60;
 
 /** 单侧一次 Synctex 批量查询的行数上限（整段改动按行查，防止长文把 batch 撑爆） */
 const SYNC_LINE_BUDGET = 400;
+
+/** 第二轮「上下文行兜底锚定」的总行数上限：新增行没有行盒时用邻近上下文找回位置 */
+const CONTEXT_SYNC_LINE_BUDGET = 160;
 
 /** 词级比对最多处理多少页（一处审阅的改动通常落在几页内；超出的页不做裁剪） */
 const PRECISE_PAGE_LIMIT = 24;
@@ -425,38 +428,58 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     const file = matFile(dir, session.path);
     if (!file) return;
 
-    // 只查还没锚定的 hunk，且把整处改动的每一行都查一遍：裁图要覆盖整段正文，
-    // 不能只框住首行。一次 IPC 发完（后端索引只载入一次），总行数设上限防长文卡死。
-    const queue: { hunk: SourceHunk; lines: number[] }[] = [];
+    const query = async (
+      items: { hunk: SourceHunk; lines: number[] }[],
+    ): Promise<Record<string, PdfAnchor>> => {
+      const found: Record<string, PdfAnchor> = {};
+      if (items.length === 0) return found;
+      const hits = await synctexApi.batchView(
+        pdf,
+        items.flatMap((item) => item.lines.map((line) => ({ file, line }))),
+      );
+      let cursor = 0;
+      for (const item of items) {
+        const merged = mergeSyncHits(hits.slice(cursor, cursor + item.lines.length));
+        cursor += item.lines.length;
+        if (merged) found[anchorKey(item.hunk.id, side)] = merged;
+      }
+      return found;
+    };
+
+    // 第一轮：改动行（覆盖整段改动，不只首行）
+    const primary: { hunk: SourceHunk; lines: number[] }[] = [];
     let budget = SYNC_LINE_BUDGET;
     for (const hunk of session.hunks.slice(0, LOCATE_LIMIT)) {
       if (session.anchors[anchorKey(hunk.id, side)]) continue;
       const lines = syncLines(hunk, side).slice(0, budget);
       if (lines.length === 0) continue;
       budget -= lines.length;
-      queue.push({ hunk, lines });
+      primary.push({ hunk, lines });
       if (budget <= 0) break;
-    }
-    if (queue.length === 0) {
-      void get().ensurePrecise(id);
-      return;
     }
 
     const found: Record<string, PdfAnchor> = {};
     try {
-      const hits = await synctexApi.batchView(
-        pdf,
-        queue.flatMap((q) => q.lines.map((line) => ({ file, line }))),
-      );
-      let cursor = 0;
-      for (const q of queue) {
-        const merged = mergeSyncHits(hits.slice(cursor, cursor + q.lines.length));
-        cursor += q.lines.length;
-        if (merged) found[anchorKey(q.hunk.id, side)] = merged;
+      Object.assign(found, await query(primary));
+
+      // 第二轮：改动行没几何（新增行常是零尺寸 glue）时，用最近的上下文行找回同一段排版。
+      // 位置由上下文行盒给出，新增/删除的文字再由词级改动块并进 region。
+      const secondary: { hunk: SourceHunk; lines: number[] }[] = [];
+      let contextBudget = CONTEXT_SYNC_LINE_BUDGET;
+      for (const hunk of session.hunks.slice(0, LOCATE_LIMIT)) {
+        const key = anchorKey(hunk.id, side);
+        if (found[key] || session.anchors[key]) continue;
+        const lines = contextLines(hunk, side).slice(0, contextBudget);
+        if (lines.length === 0) continue;
+        contextBudget -= lines.length;
+        secondary.push({ hunk, lines });
+        if (contextBudget <= 0) break;
       }
+      if (secondary.length > 0) Object.assign(found, await query(secondary));
     } catch {
-      // 没有 .synctex.gz（自定义流程关掉了 synctex）或 IPC 失败：整侧放弃，
-      // 窗格退化为「未定位」提示；下次 PDF 就绪事件会再试
+      // 没有 .synctex.gz（自定义流程关掉了 synctex）或 IPC 失败：整侧放弃锚点，
+      // 但仍推进 precise，让视图明确降级（卡片退到页首/源码），不卡在「对照中」。
+      void get().ensurePrecise(id);
       return;
     }
 

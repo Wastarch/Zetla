@@ -43,6 +43,39 @@ export function syncLines(hunk: SourceHunk, side: DiffSide, max = 12): number[] 
   return out;
 }
 
+/**
+ * 该 hunk 在该侧的上下文行（1-based、去重、限量）。
+ *
+ * 新增行在 Synctex 里常常只有零尺寸的 glue 记录，真正的行盒挂在段落最后一个
+ * 源码行上；按「新增行」正查会落空。这时用改动前后最近的上下文行找回同一段
+ * 排版的位置，再由词级改动块把新增内容并进裁剪区。
+ */
+export function contextLines(hunk: SourceHunk, side: DiffSide, max = 4): number[] {
+  const changedAt = hunk.lines.findIndex((line) => line.kind !== "context");
+  if (changedAt < 0) return [];
+  const lineNo = (line: DiffLine) => (side === "before" ? line.oldNo : line.newNo);
+  const pick = (lines: readonly DiffLine[], take: number): number[] =>
+    lines
+      .filter((line) => line.kind === "context")
+      .map((line) => lineNo(line))
+      .filter((no): no is number => no !== null && no > 0)
+      .slice(0, take);
+  const before = pick(
+    hunk.lines.slice(0, changedAt).reverse(),
+    Math.ceil(max / 2),
+  ).reverse();
+  const after = pick(
+    hunk.lines.slice(changedAt),
+    Math.max(1, Math.floor(max / 2)),
+  );
+  const out: number[] = [];
+  for (const no of [...before, ...after]) {
+    if (!out.includes(no)) out.push(no);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /** Synctex 命中的几何部分（与 IPC 返回结构兼容，便于纯逻辑测试） */
 export type SyncHitGeometry = {
   page: number;

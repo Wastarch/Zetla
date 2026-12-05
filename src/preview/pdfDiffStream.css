@@ -56,16 +56,21 @@
 }
 .dc-cut {
   display: block;
+  box-sizing: border-box;
 }
 .dc-cut .dc-card {
-  padding: 6px 0;
+  padding: 0 0 6px;
   background: var(--paper);
   border-top: 1px solid var(--pvd-rule);
   border-bottom: 1px solid var(--pvd-rule);
 }
 .dc-cut .dc-meta {
-  padding: 0 10px;
-  margin-bottom: 3px;
+  min-height: 30px;
+  margin-bottom: 0;
+  padding: 0 8px 0 10px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--pvd-rule);
+  font-size: 11px;
 }
 .dc-cut .dc-band {
   padding: 3px 0;
@@ -74,12 +79,41 @@
 .dc-cut .dc-band-mark {
   display: none;
 }
-.dc-cut .dc-actions {
-  padding-right: 8px;
-}
 .dc-cut .dc-crop-wrap {
   margin: 0;
 }
+.dc-no {
+  font-weight: 600;
+  color: var(--txt);
+  white-space: nowrap;
+}
+.dc-cut .dc-where {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-cut .dc-head-act,
+.dc-cut .dc-fold {
+  flex: none;
+}
+.dc-head-act {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: #6b7280;
+  cursor: pointer;
+}
+.dc-head-act:hover:not(:disabled) { background: rgba(34, 36, 42, 0.07); }
+.dc-head-act.ok:hover:not(:disabled) { color: #15803d; }
+.dc-head-act.bad:hover:not(:disabled) { color: #b91c1c; }
+.dc-head-act:disabled { opacity: 0.3; cursor: default; }
 .dc-band {
   position: relative;
 }
@@ -245,35 +279,7 @@
 }
 .dc-empty { font-style: italic; opacity: 0.7; }
 
-/* 操作条：右下角 ghost 按钮，Hover / 选中 / 键盘聚焦才显现 */
-.dc-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 2px;
-  margin-top: 4px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-micro) var(--motion-ease);
-}
-.dc-card:hover .dc-actions,
-.dc-card.sel .dc-actions,
-.dc-actions:focus-within { opacity: 1; pointer-events: auto; }
-.dc-act {
-  width: 24px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: #6b7280;
-  cursor: pointer;
-}
-.dc-act:hover:not(:disabled) { background: rgba(34, 36, 42, 0.06); border-color: var(--pvd-rule); }
-.dc-act.ok:hover:not(:disabled) { color: #15803d; }
-.dc-act.bad:hover:not(:disabled) { color: #b91c1c; }
-.dc-act:disabled { opacity: 0.3; cursor: default; }
+/* 窄面板的保护：卡头放不下时允许文件行省略，操作按钮不被挤掉 */
 .pv-diff-paper {
   margin: 0 auto;
   max-width: 680px;

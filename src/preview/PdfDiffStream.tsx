@@ -111,6 +111,8 @@ export interface DiffCutCardsProps {
   /** 这个缺口里要显示的改动（通常一处，相邻改动合并时多张卡） */
   blocks: DiffStreamBlock[];
   scale: number;
+  /** 页面基准宽度（pt）：卡片按版心列宽收进正文，而不是铺满整纸 */
+  pageW: number;
   dirty: number;
 }
 
@@ -118,7 +120,7 @@ export interface DiffCutCardsProps {
  * 页面缺口里的改动卡。卡片在正常文档流里（不是绝对定位），
  * 高度由裁图决定，因此上下页面切片会自然让位。
  */
-export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProps) {
+export function DiffCutCards({ session, blocks, scale, pageW, dirty }: DiffCutCardsProps) {
   const selectedHunkId = useReviewStore((s) => s.selectedHunkId);
   const selectHunk = useReviewStore((s) => s.selectHunk);
   const stageHunk = useReviewStore((s) => s.stageHunk);
@@ -146,8 +148,21 @@ export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProp
     });
   }, []);
 
+  // 卡片收进正文版心：优先用 after 侧的裁剪矩形（缺 after 的纯删除用 before）
+  const geo = blocks.flatMap((b) => [b.after, b.before]).find((b) => b.ptW != null);
+  const cardLeft = Math.max(0, geo?.ptX ?? 0);
+  const cardWidth = geo?.ptW ?? null;
+  const padRight =
+    cardWidth != null && pageW > cardLeft + cardWidth ? pageW - cardLeft - cardWidth : 0;
+
   return (
-    <div className="dc-cut">
+    <div
+      className="dc-cut"
+      style={{
+        paddingLeft: cardLeft * scale,
+        paddingRight: padRight * scale,
+      }}
+    >
       {blocks.map((block) => (
         <div
           key={block.hunk.id}
@@ -164,6 +179,7 @@ export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProp
             acting={acting}
             awaitingTypeset={awaiting}
             scale={scale}
+            cardLeft={cardLeft}
             onSelect={() => selectHunk(block.hunk.id)}
             onJumpSource={() => {
               const line =
