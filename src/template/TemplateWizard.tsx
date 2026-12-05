@@ -8,6 +8,7 @@ import { Icon } from "@/ui/Icon";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { base, notify, useProjectStore } from "@/project/useProject";
 import type { TemplateManifest, TemplateVar } from "@/types";
+import { Button, DialogShell } from "@/ui/kit";
 
 /** 变量默认值（按类型 + manifest default 初始化） */
 function defaultValue(v: TemplateVar): unknown {
@@ -168,39 +169,43 @@ export function TemplateWizard() {
   };
 
   return (
-    <div className="modal-layer" onMouseDown={closeWizard}>
-      <div
-        className="modal wizard"
-        onMouseDown={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-label="从模板新建"
-      >
-        <div className="modal-head">
-          <button
+    <DialogShell
+      className="modal wizard"
+      headClassName="modal-head"
+      bodyClassName="modal-body"
+      footerClassName="modal-foot"
+      label="从模板新建"
+      onBackdropDown={closeWizard}
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
+          <Button
             type="button"
-            className="ibtn wiz-back"
+            variant="icon"
+            className="wiz-back"
             title="返回模板库"
             aria-label="返回模板库"
             onClick={backToLibrary}
           >
             <Icon name="chev" />
-          </button>
+          </Button>
           <h2>从模板新建</h2>
           <span className="wiz-tpl" title="当前选择的模板">
             <Icon name="book" size={13} />
             {manifest?.name ?? (selected ? "加载中…" : "未选择模板")}
           </span>
-          <button
+          <Button
             type="button"
-            className="ibtn x"
+            variant="icon"
+            className="x"
             title="关闭"
             onClick={closeWizard}
           >
             <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body">
+          </Button>
+        </>
+      }
+    >
           {err && <p className="error">{err}</p>}
 
           <div className="wiz-form">
@@ -317,35 +322,34 @@ export function TemplateWizard() {
                   spellCheck={false}
                   onChange={(e) => setTarget(e.target.value)}
                 />
-                <button type="button" className="btn" onClick={() => void pickDir()}>
+                <Button type="button" variant="default" onClick={() => void pickDir()}>
                   选择…
-                </button>
+                </Button>
               </div>
               <p className="entry-hint">
                 将生成主文件与配套结构，并自动打开项目、把主文件开到编辑器
               </p>
             </div>
           </div>
-        </div>
-
-        <div className="modal-foot">
-          <button type="button" className="btn wiz-foot-back" onClick={backToLibrary}>
+      footer={
+        <>
+          <Button type="button" variant="default" className="wiz-foot-back" onClick={backToLibrary}>
             返回模板库
-          </button>
-          <button type="button" className="btn" onClick={closeWizard}>
+          </Button>
+          <Button type="button" variant="default" onClick={closeWizard}>
             取消
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="btn primary"
+            variant="primary"
             disabled={busy || !selected || !target.trim()}
             onClick={() => void submit()}
           >
             {busy ? "创建中…" : "创建并打开"}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    </DialogShell>
   );
 }
 

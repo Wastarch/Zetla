@@ -1,0 +1,318 @@
+/* 预览面板 · PDF 原位置内嵌审阅。
+   chrome（工具条/按钮）走语义 token；纸面与红绿 band 是恒定内容表面，
+   用纸张相对色（同 UI_INVENTORY I-9/I-10 的 --diff-* 例外，见 I-11）。 */
+
+/* 红绿语义色也供工具条的暂存/还原按钮使用，故定义在面板外壳上 */
+.preview {
+  --pvd-ink: var(--paper-ink);
+  --pvd-dim: rgba(34, 36, 42, 0.6);
+  --pvd-rule: rgba(34, 36, 42, 0.13);
+  --pvd-sel: rgba(43, 98, 207, 0.13);
+  --pvd-accent: #2b62cf;
+  --pvd-add: #218a5c;
+  --pvd-del: #c2382f;
+  --pvd-before-bg: #fdede9;                     /* Papilot 浅红 · 修改前 */
+  --pvd-before-edge: #b91c1c;                   /* red-700 · 2px 左高亮 */
+  --pvd-before-hl: rgba(185, 28, 28, 0.16);     /* 删除字：淡红底 + 删除线 */
+  --pvd-after-bg: #e6f6ec;                      /* Papilot 浅绿 · 修改后 */
+  --pvd-after-edge: #15803d;                    /* green-700 */
+  --pvd-after-hl: rgba(21, 128, 61, 0.16);      /* 新增字：淡绿底 */
+  --pvd-before-ink: #7f1d1d;
+  --pvd-after-ink: #14532d;
+}
+
+.pv-diff-pos { min-width: 64px; text-align: center; font-weight: 600; color: var(--txt); white-space: nowrap; }
+.pv-diff-zoom { min-width: 38px; text-align: center; color: var(--txt-2); font-variant-numeric: tabular-nums; }
+.pv-diff-acting { color: var(--accent); font-size: 10px; }
+.pv-tools .diff-stage-accept { color: var(--pvd-add); }
+.pv-tools .diff-stage-restore { color: var(--pvd-del); }
+.pv-tools .spacer { flex: 1 1 auto; }
+
+.pv-diff-note {
+  padding: 1px 6px;
+  border-radius: 2px;
+  font-size: 10px;
+  color: var(--txt-3);
+}
+.pv-diff-note.ok { color: var(--pvd-add); }
+.pv-diff-note.err { color: var(--pvd-del); }
+
+/* ── PDF 页切片：改动带挖掉，卡片插进缺口（Papilot paperPlan 形态） ── */
+.pdf-page-cut {
+  background: #fff;
+}
+.pdf-slice {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+}
+.pdf-slice > .pdf-canvas {
+  display: block;
+}
+.pdf-cut-insert {
+  position: relative;
+  z-index: 2;
+  background: var(--paper);
+}
+.dc-cut {
+  display: block;
+  box-sizing: border-box;
+}
+.dc-cut .dc-card {
+  padding: 0 0 6px;
+  background: var(--paper);
+  border-top: 1px solid var(--pvd-rule);
+  border-bottom: 1px solid var(--pvd-rule);
+}
+.dc-cut .dc-meta {
+  min-height: 30px;
+  margin-bottom: 0;
+  padding: 0 8px 0 10px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--pvd-rule);
+  font-size: 11px;
+}
+.dc-cut .dc-band {
+  padding: 3px 0;
+  position: relative;
+}
+.dc-cut .dc-band-mark {
+  display: none;
+}
+.dc-cut .dc-crop-wrap {
+  margin: 0;
+}
+.dc-no {
+  font-weight: 600;
+  color: var(--txt);
+  white-space: nowrap;
+}
+.dc-cut .dc-where {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-cut .dc-head-act,
+.dc-cut .dc-fold {
+  flex: none;
+}
+.dc-head-act {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: #6b7280;
+  cursor: pointer;
+}
+.dc-head-act:hover:not(:disabled) { background: rgba(34, 36, 42, 0.07); }
+.dc-head-act.ok:hover:not(:disabled) { color: #15803d; }
+.dc-head-act.bad:hover:not(:disabled) { color: #b91c1c; }
+.dc-head-act:disabled { opacity: 0.3; cursor: default; }
+.dc-band {
+  position: relative;
+}
+.dc-band-label {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  pointer-events: none;
+  font: 11px/1 var(--font-ui);
+  color: var(--pvd-before-edge);
+}
+.dc-band.after .dc-band-label {
+  color: var(--pvd-after-edge);
+}
+
+/* ── 极简内嵌改动卡：block 级、占满父容器、无弹窗边框与阴影 ── */
+.dc-card {
+  --dc-serif: 'Source Serif 4', Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
+  position: relative;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 16px;              /* py-3 px-4 */
+  background: var(--paper);
+  color: var(--pvd-ink);
+  font: 12.5px/1.75 var(--dc-serif);  /* leading-relaxed */
+  border: 0;
+  border-bottom: 1px solid var(--pvd-rule);
+  border-radius: 0;
+  box-shadow: none;
+  cursor: text;
+}
+.dc-card.folded { padding-bottom: 6px; }
+
+/* 元数据：一行灰度小字，极简 */
+.dc-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 16px;
+  margin-bottom: 6px;
+  font: 10px/1.5 var(--font-ui);
+  color: #6b7280;                   /* gray-500 */
+}
+.dc-card.sel .dc-meta { color: var(--pvd-accent); }
+.dc-where {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  color: inherit;
+  cursor: pointer;
+}
+.dc-where:hover { text-decoration: underline; }
+.dc-kind {
+  padding: 0 4px;
+  border-radius: 2px;
+  background: rgba(34, 36, 42, 0.06);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.dc-kind.add { color: #15803d; background: rgba(21, 128, 61, 0.1); }
+.dc-kind.del { color: #b91c1c; background: rgba(185, 28, 28, 0.1); }
+.dc-page { font-variant-numeric: tabular-nums; }
+.dc-spacer { flex: 1 1 auto; }
+.dc-fold {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: inherit;
+  font: 12px/1 var(--font-ui);
+  cursor: pointer;
+  opacity: 0.7;
+}
+.dc-fold:hover { opacity: 1; background: rgba(34, 36, 42, 0.07); }
+
+.dc-body { display: flex; flex-direction: column; }
+
+/* 浅红 / 浅绿对照带：2px 左高亮边、Serif 正文、长文本自动换行 */
+.dc-band {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-left: 2px solid;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+}
+.dc-band.before {
+  background: var(--pvd-before-bg);
+  border-left-color: var(--pvd-before-edge);
+  color: var(--pvd-before-ink);
+}
+.dc-band.after {
+  background: var(--pvd-after-bg);
+  border-left-color: var(--pvd-after-edge);
+  color: var(--pvd-after-ink);
+}
+.dc-band-mark {
+  flex: none;
+  width: 10px;
+  font-weight: 600;
+  opacity: 0.7;
+  user-select: none;
+}
+.dc-band-body { flex: 1 1 auto; min-width: 0; }
+/* 裁图还没就绪时的占位；绝不把 .tex 源码行塞回阅读器 */
+.dc-pending { font-style: italic; opacity: 0.72; }
+/* 裁图容器：收紧到 img 实际渲染尺寸，词级标记的百分比定位才精确；
+   margin 放在容器上（原 .dc-crop 的 margin 移除），窄图不会撑满整行 */
+.dc-crop-wrap {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+}
+/* 裁图按「区域 pt 宽 × 页面缩放」显示（DiffCard 内联设定），文字与原页面同字号；
+   底色透明（MuPDF SVG / PNG 都不铺白底），文字直接排在 band 背景色上 ——
+   没有白底接缝与圆角，才像在 PDF 里渲染了一个修改框，而不是贴了一张截图 */
+.dc-crop {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+/* Papilot 式词级标记：绝对定位在裁图上（百分比），不拦截卡片交互 */
+.dc-word-mark {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 1px;
+  mix-blend-mode: multiply; /* 融进白底裁图，不遮矢量字色 */
+}
+.dc-word-mark.before {
+  background: var(--pvd-before-hl);
+}
+.dc-word-mark.before::after {
+  /* 删除线：span 是空的，text-decoration 无效，用伪元素画横线；左右出血更像手画 */
+  content: "";
+  position: absolute;
+  left: -3%;
+  right: -3%;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+  background: var(--pvd-before-edge);
+  opacity: 0.8;
+}
+.dc-word-mark.after {
+  background: var(--pvd-after-hl);
+}
+/* D6：整段搬迁的词 — 淡蓝底、不画删除线（两边都能读到它去了哪） */
+.dc-word-mark.moved {
+  background: rgba(37, 99, 201, 0.16);
+  mix-blend-mode: normal;
+}
+.dc-word-mark.before.moved::after {
+  content: none;
+}
+.dc-empty { font-style: italic; opacity: 0.7; }
+
+/* 窄面板的保护：卡头放不下时允许文件行省略，操作按钮不被挤掉 */
+.pv-diff-paper {
+  margin: 0 auto;
+  max-width: 680px;
+  min-height: 900px;
+  padding: 46px 54px 64px;
+  background: var(--paper);
+  color: var(--pvd-ink);
+  box-shadow: 0 1px 4px rgba(30, 35, 50, 0.12), 0 0 0 1px rgba(30, 35, 50, 0.06);
+  transform: scale(var(--pv-diff-zoom, 1));
+  transform-origin: top center;
+}
+.pv-diff-doc-title {
+  text-align: center;
+  font: 600 18px/1.5 var(--serif, Georgia, serif);
+  margin: 0 0 6px;
+}
+.pv-diff-doc-sub {
+  text-align: center;
+  font: 10px/1.5 var(--sans);
+  color: var(--pvd-dim);
+  margin-bottom: 30px;
+  word-break: break-all;
+}
+
+.pv-diff-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--txt-2);
+  background: var(--bg-2);
+}
+.pv-diff-empty .hint { max-width: 80%; text-align: center; color: var(--txt-3); }

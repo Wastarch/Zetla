@@ -92,7 +92,7 @@
     filter: drop-shadow(0 4px 10px rgba(20, 28, 40, 0.18));
 }
 
-[data-theme='dark'] .welcome-mark {
+[data-mode='dark'] .welcome-mark {
     filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.55));
 }
 

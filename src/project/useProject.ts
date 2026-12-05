@@ -17,6 +17,7 @@ import {
   uniqueCopyName,
   type TreeDropMode,
 } from "./treeDrop";
+import { compiledPdfName, findNamedPdf, pickArtifactPdf } from "./pdfPreload";
 import type { ClipboardFiles, EntryKind, ProjectNode, ProjectTree } from "@/types";
 
 /** 统一 toast 反馈（写入编辑域 notice） */
@@ -230,6 +231,9 @@ function validateName(name: string): string | null {
 /** 树扫描序号：并发扫描只认最后一次（见 refresh 注释） */
 let scanSeq = 0;
 
+/** 已编译 PDF 预载序号：并发打开项目时只认最后一次（产物列表是异步 IPC） */
+let pdfPreloadSeq = 0;
+
 /**
  * 应用自己刚改了磁盘（导入/粘贴/拖拽/拖出）之后的收尾（调用方已 await 过一次 refresh）：
  *   1) 260ms 后再补扫一次 —— Rust 目录监听的 500ms 防抖刷新可能与本函数交错，
@@ -420,6 +424,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   openProject: async (root) => {
+    // M0-10b 补强：产物发现是异步的，连续切项目时旧项目的迟到结果不得覆盖新项目
+    const pdfSeq = ++pdfPreloadSeq;
     try {
       const tree = await projectApi.scanProject(root, treeShowHidden());
       // M0-12：切换项目时关掉上一个项目打开的文件（非强制：脏文件弹关闭确认，取消则该文件保留）
@@ -470,18 +476,60 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (defaultMain) {
         await useBuffersStore.getState().openFiles([defaultMain.path]);
       }
-      // M0-10b：已有编译产物时直接加载，不必先编译（不强制展开预览栏）
-      // M1-15f：产物按输出目录定位（outputDir 相对项目根；缺省 = 主文件同目录）
+      // M0-10b 补强（2026-12-05 用户指令）：打开项目即检查已有编译 PDF 并直接展开预览。
+      // 查找顺序：配置输出目录同名 → 主文件同目录同名 → 输出目录任一 PDF（最新优先）
+      // → 主文件同目录任一 PDF → 项目树内任意深度的同名 PDF（历史产物/树过滤兜底）。
+      // 产物目录可能是被树过滤的 build/out（M1-38），故不能只靠 findFileByPath。
       if (tree.mainFile) {
-        const existing = findFileByPath(
-          tree.nodes,
-          expectedPdfPath(tree.mainFile, tree.outputDir, root),
-        );
-        if (existing) {
-          useAppStore.setState((s) => ({
-            previewPdf: existing.path,
-            previewRev: s.previewRev + 1,
-          }));
+        const pdfName = compiledPdfName(tree.mainFile);
+        let pdfPath: string | null =
+          findFileByPath(
+            tree.nodes,
+            expectedPdfPath(tree.mainFile, tree.outputDir, root),
+          )?.path ?? null;
+        if (!pdfPath) {
+          // 空 extensions = 只列 PDF（Rust 侧强制补 .pdf）
+          let outArtifacts: Awaited<ReturnType<typeof projectApi.listBuildArtifacts>> = [];
+          try {
+            outArtifacts = await projectApi.listBuildArtifacts(
+              root,
+              tree.mainFile,
+              tree.outputDir ?? null,
+              [],
+            );
+          } catch (e) {
+            // 非法 outputDir / 权限问题不阻断主文件目录兜底
+            console.warn("[open_pdf_preload:output]", e);
+          }
+          if (pdfSeq !== pdfPreloadSeq || get().root !== root) return;
+          pdfPath = pickArtifactPdf(outArtifacts, pdfName, true);
+          let mainArtifacts: Awaited<ReturnType<typeof projectApi.listBuildArtifacts>> | null =
+            null;
+          if (!pdfPath && tree.outputDir) {
+            // outputDir 是相对新配置；旧版 PDF 仍可能在主文件同目录
+            try {
+              mainArtifacts = await projectApi.listBuildArtifacts(
+                root,
+                tree.mainFile,
+                null,
+                [],
+              );
+            } catch (e) {
+              console.warn("[open_pdf_preload:main]", e);
+            }
+            if (pdfSeq !== pdfPreloadSeq || get().root !== root) return;
+            pdfPath = pickArtifactPdf(mainArtifacts ?? [], pdfName, true);
+          }
+          if (!pdfPath) {
+            pdfPath = pickArtifactPdf(outArtifacts, pdfName);
+            if (!pdfPath && mainArtifacts) {
+              pdfPath = pickArtifactPdf(mainArtifacts, pdfName);
+            }
+          }
+        }
+        if (!pdfPath) pdfPath = findNamedPdf(tree.nodes, pdfName);
+        if (pdfPath && pdfSeq === pdfPreloadSeq && get().root === root) {
+          useAppStore.getState().showPdf(pdfPath);
         }
       }
       // M0-9a：监听项目目录（失败不阻断打开项目，手动「刷新」仍可用）

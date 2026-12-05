@@ -244,7 +244,7 @@
   box-sizing: border-box;
 }
 
-[data-theme='dark'] .fig-thumb-pdf {
+[data-mode='dark'] .fig-thumb-pdf {
   background: rgba(139, 92, 246, 0.18);
   color: #b79cff;
 }

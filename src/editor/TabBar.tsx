@@ -13,6 +13,7 @@ import { cancelCompile, effectiveEngine, startCompile } from "@/compile/useCompi
 import { RecipeMenu } from "@/compile/RecipeMenu";
 import { useCurrentRecipe } from "@/compile/recipePicker";
 import { useBuffersStore } from "./useBuffers";
+import { gitPageIcon } from "@/modules/git/workbench/pageModel";
 import { insertionIndex, type TabSpan } from "./bufferOrder";
 import { createDragGhost, type DragGhost } from "@/ui/dragGhost";
 import { TabCtxMenu, type TabCtxState } from "./TabCtxMenu";
@@ -152,13 +153,21 @@ export function TabBar({ onFind }: TabBarProps) {
                 : b.kind === "figure" ? "image"
                   : b.kind === "diagram" ? "draw"
                     : b.kind === "settings" ? "sliders"
-                      : "tex";
+                      : b.kind === "diff" ? "branch"
+                        : b.kind === "git-workbench" ? gitPageIcon(b.page ?? "changes")
+                            : "tex";
           const title =
             b.kind === "diagram"
               ? "绘图工作台（TikZ）"
-              : b.kind === "settings"
-                ? "偏好设置（可在设置页头切回弹窗）"
-                : b.path;
+                : b.kind === "settings"
+                  ? "偏好设置（可在设置页头切回弹窗）"
+                  : b.kind === "diff"
+                    ? b.diff?.commit
+                      ? `差异审阅：${b.diff.path}（提交 ${b.diff.commit.slice(0, 7)}）`
+                      : `差异审阅：${b.diff?.path ?? ""}（${b.diff?.staged ? "已暂存" : "未暂存"}）`
+                    : b.kind === "git-workbench"
+                      ? "Git 工作台（更改 / 图谱 / 分支 / 远程 / 储藏 / 历史）"
+                      : b.path;
           const cls = [
             "tab",
             active ? "active" : "",
@@ -200,7 +209,8 @@ export function TabBar({ onFind }: TabBarProps) {
                       b.kind === "text" ||
                       b.kind === "figure" ||
                       b.kind === "diagram" ||
-                      b.kind === "settings"
+                      b.kind === "settings" ||
+                      b.kind === "git-workbench"
                         ? "var(--accent)"
                         : "var(--txt-3)",
                     opacity: 0.75,

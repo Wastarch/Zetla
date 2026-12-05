@@ -25,6 +25,8 @@ import { useLangOverride } from "@/editor/langOverride";
 import { startZoteroRuntime, useZoteroStore } from "@/modules/zotero/useZoteroStore";
 import { startZoteroSyncRuntime } from "@/modules/zotero/zoteroRuntime";
 import { formatCheckedAt, stateTone, statusLabel } from "@/modules/zotero/zoteroDiagnostics";
+// Git 客户端集成 · G3：分支 chip 独立组件（仅 git 模块启用 + 有仓库时渲染）
+import GitBranchChip from "@/modules/git/GitBranchChip";
 
 const DOT_CLASS: Record<string, string> = {
   running: "run",
@@ -185,6 +187,9 @@ export function StatusBar() {
         <Icon name="terminal" />
         日志
       </button>
+
+      {/* Git 客户端集成 · G3：分支 chip（模块启用 + git 可用 + 有仓库时才渲染） */}
+      <GitBranchChip />
 
       {/* Zotero 联动 · P0 连接灯：仅在启用时占位，点击直达设置页 */}
       {zoteroEnabled && zoteroLabel && (

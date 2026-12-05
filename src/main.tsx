@@ -18,8 +18,15 @@ if (import.meta.env.PROD) {
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+// N7 · DEV only 主题画廊：仅开发构建 + ?gallery 时挂载；生产构建常量折叠后不含该 chunk。
+if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("gallery")) {
+  void import("./dev/ThemeGallery").then(({ mountThemeGallery }) => {
+    mountThemeGallery(document.getElementById("root") as HTMLElement);
+  });
+} else {
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+}

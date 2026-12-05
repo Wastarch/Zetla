@@ -24,6 +24,10 @@ import { findPanelBridge } from "./findStore";
 // M2·F1-1：绘图工作台挂在 diagram://editor 伪 buffer 上。
 // 懒加载：F1-3 起 Tab 内会引入 vendored tikz-editor 引擎，避免打进主 bundle。
 const DiagramTab = lazy(() => import("@/modules/diagram/DiagramTab"));
+// Git 客户端集成 · G1：差异标签页懒加载（git 模块未启用时不进主 bundle）
+const DiffTab = lazy(() => import("@/diff/DiffTab"));
+// Git 工作台 · V0：图谱与各管理页合并为单一工作台 Tab（懒加载）
+const GitWorkbenchTab = lazy(() => import("@/modules/git/workbench/GitWorkbenchTab"));
 
 export function EditorWorkspace() {
   const buffers = useBuffersStore((s) => s.buffers);
@@ -127,6 +131,15 @@ export function EditorWorkspace() {
     if (!findOpen) clearAllSearchQueries();
   }, [findOpen]);
 
+  // 切到非文本缓冲（diff / Graph / 图片 / PDF）时，隐藏上一个编辑器残留的浮层。
+  // CM6 的补全/悬浮提示渲染在 body 上，不随 buffer-pane 的 hidden 一起消失，
+  // 会浮在 diff 正文上遮挡代码；拖拽影像同理。
+  useEffect(() => {
+    const floating = activeKind !== "text";
+    document.body.classList.toggle("pane-float-suppressed", floating);
+    return () => document.body.classList.remove("pane-float-suppressed");
+  }, [activeKind]);
+
   // 切到非文本缓冲（图片 / PDF）时关闭查找面板
   useEffect(() => {
     if (findOpen && activeKind !== "text") useFindStore.getState().closeFind();
@@ -213,6 +226,14 @@ export function EditorWorkspace() {
                   </Suspense>
                 ) : b.kind === "settings" ? (
                   <SettingsTab pane={b.pane} />
+                ) : b.kind === "diff" ? (
+                  <Suspense fallback={<div className="side-loading">加载差异…</div>}>
+                    <DiffTab />
+                  </Suspense>
+                ) : b.kind === "git-workbench" ? (
+                  <Suspense fallback={<div className="side-loading">加载 Git 工作台…</div>}>
+                    <GitWorkbenchTab page={b.page ?? "changes"} />
+                  </Suspense>
                 ) : (
                   <LaTeXEditor
                     ref={setHandle(b.path)}

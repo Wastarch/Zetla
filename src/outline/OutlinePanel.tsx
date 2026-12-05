@@ -16,6 +16,7 @@ import { Chevron } from "@/ui/Chevron";
 import { OUTLINE_H_DEFAULT, OUTLINE_HEAD_H, clampOutlineHeight } from "./outlineLayout";
 import { useOutlineStore, base, type OutlineItem } from "./useOutline";
 import { jumpToError } from "@/editor/jump";
+import { TreeRow } from "@/ui/kit";
 
 export function OutlinePanel() {
   const root = useProjectStore((s) => s.root);
@@ -191,10 +192,11 @@ export function OutlinePanel() {
           ) : (
             <div className="outline-list">
               {items.map((it, i) => (
-                <div
+                <TreeRow
                   key={`${it.file}#${it.line}#${i}`}
                   className="outline-item"
                   style={{ paddingLeft: 8 + it.depth * 12 }}
+                  depth={it.depth}
                   title={`${base(it.file)} : ${it.line}`}
                   onClick={() => onJump(it)}
                 >
@@ -203,7 +205,7 @@ export function OutlinePanel() {
                   {it.file !== mainFile && (
                     <span className="outline-file">{base(it.file)}</span>
                   )}
-                </div>
+                </TreeRow>
               ))}
             </div>
           )}

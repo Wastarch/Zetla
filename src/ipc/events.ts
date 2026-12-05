@@ -9,6 +9,10 @@ export const RustEvents = {
   compileFinished: "compile_finished",
   /** 当前 Recipe 步骤（M2：状态栏「XeLaTeX（1/4）」） */
   compileStep: "compile_step",
+  /** D2：diff 精算进度（payload = DiffCompileProgress，带 sessionId/side，不串台） */
+  diffCompileProgress: "diff_compile_progress",
+  /** D2：diff 精算完成（payload = DiffCompileFinished） */
+  diffCompileFinished: "diff_compile_finished",
   /** 项目目录文件增减（M0-9a，防抖后推送） */
   projectChanged: "project_changed",
   /** 文件被外部改动（notify） */
@@ -29,6 +33,10 @@ export const RustEvents = {
   zoteroStatus: "zotero:status",
   /** Zotero 联动 · P1：受管 .bib 变更（payload = ZoteroBibChanged，见 types/zotero.ts） */
   zoteroBibChanged: "zotero:bib-changed",
+  /** U3：网络命令逐行日志（payload = NetLogPayload，见 types/git.ts） */
+  gitNetLog: "git:net-log",
+  /** E2：Git 安装器逐行日志（payload = NetLogPayload，见 types/git.ts） */
+  gitInstallLog: "git:install-log",
 } as const;
 
 /** 前端内部总线事件名（bus.emit/on，见 core/bus.ts） */
@@ -41,6 +49,8 @@ export const BusEvents = {
   moduleEnabled: "module:enabled",
   moduleDisabled: "module:disabled",
   editorGotoLine: "editor:goto-line",
+  /** Git 改盘/暂存动作完成（payload = GitMutatedPayload，见 types/git.ts） */
+  gitMutated: "git:mutated",
 } as const;
 
 /**

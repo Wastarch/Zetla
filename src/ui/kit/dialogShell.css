@@ -1,0 +1,33 @@
+/* N2 · kit：DialogShell 结构与通用视觉仍由 zetla.css 提供，此处承接原设置弹窗的
+   内联布局宽度（原设置弹窗以内联样式写 width: min(820px, 92vw)）。
+   宽度属于布局变体，不是主题视觉令牌；此处不写颜色/圆角/高度/时长。 */
+.modal.settings {
+  width: min(820px, 92vw);
+}
+
+/* 语法高亮弹窗原以内联样式指定宽度；迁移到 DialogShell 后同口径落为布局规则。 */
+.modal.syntax-hl {
+  width: min(620px, 92vw);
+}
+
+/* N6 · 弹窗阴影改由主题令牌选择：zetla 下解析为原 --shadow，视觉零变化。
+   embedded 形态不渲染 .modal，故不会继承阴影。 */
+.modal {
+  box-shadow: var(--shadow-panel);
+}
+
+/* N7 · 入场：只有 transform/opacity，不触发重排；embedded 形态不加动画避免 Tab 切换闪动。 */
+@keyframes zetla-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-enter-offset)) scale(var(--motion-enter-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+div.modal {
+  animation: zetla-dialog-enter var(--motion-enter) var(--motion-ease) both;
+}

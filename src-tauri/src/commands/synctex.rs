@@ -179,6 +179,48 @@ fn unique_file_by_name(index: &[SyncTexNode], want: &str) -> Option<String> {
     hit.map(|s| s.to_string())
 }
 
+/// `want` 与候选路径末尾连续相同的组件数（`a/before/x/main.tex` 与 `b/before/x/main.tex` = 3）
+fn common_tail_components(want: &str, other: &str) -> usize {
+    let parts = |p: &str| -> Vec<String> {
+        normalize_tex_path(p)
+            .split(['\\', '/'])
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(|s| s.to_lowercase())
+            .collect()
+    };
+    let (a, b) = (parts(want), parts(other));
+    a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count()
+}
+
+/// 同名文件**不唯一**时的兜底：按末尾组件最长匹配，要求唯一且至少 2 段相同。
+///
+/// 为什么需要：diff 精算的产物缓存按内容寻址，同一份内容可能由另一个会话先编译，
+/// 索引里记的绝对路径就属于那个会话的物化目录（`…/review/<sha>/<side>/<rel>`）；
+/// 本会话目录名不同，只能靠 `<side>/<rel>` 这些尾段对上。项目里出现两个同名源文件
+/// （如 `chap1/main.tex` 与 `chap2/main.tex`）时，单看文件名会放弃匹配，看尾段就能区分。
+fn unique_file_by_tail(index: &[SyncTexNode], want: &str) -> Option<String> {
+    let mut best = 0usize;
+    let mut hit: Option<&str> = None;
+    let mut tie = false;
+    for n in index {
+        let score = common_tail_components(want, &n.file);
+        if score < 2 {
+            continue; // 只对上文件名（1 段）不算证据
+        }
+        if score > best {
+            best = score;
+            hit = Some(&n.file);
+            tie = false;
+        } else if score == best && hit.map(|h| !same_file(h, &n.file)).unwrap_or(false) {
+            tie = true;
+        }
+    }
+    if tie {
+        return None; // 尾段打平：真的分不清，宁可没有锚点也不标错位置
+    }
+    hit.map(|s| s.to_string())
+}
+
 /// 索引内出现过的源文件（去重，最多 `max` 个；仅用于诊断输出）
 fn sample_files(index: &[SyncTexNode], max: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -416,38 +458,50 @@ fn decode_text(raw: &[u8]) -> String {
 // 查询
 // ─────────────────────────────────────────────────────────────
 
-/// 正向：源码 (file, line, column) → PDF 位置。
-/// 选样口径：同行优先 → 行盒类几何优先 → 宽者优先（列距离仅作次要次序）。
-/// 目标行无记录时回退为全文件最近行（编译后增删行的常见场景）；
-/// 文件路径对不上时（编码差异/项目搬迁/相对路径）回退为「同名文件唯一」匹配。
-pub fn forward(
-    index: &[SyncTexNode],
-    file: &str,
-    line: u32,
-    column: u32,
-) -> Option<SyncTexHit> {
-    let want = normalize_tex_path(file);
-    let mut cands: Vec<&SyncTexNode> = index.iter().filter(|n| same_file(&n.file, &want)).collect();
-    if cands.is_empty() {
-        match unique_file_by_name(index, &want) {
-            Some(resolved) => {
-                eprintln!("[synctex] 正向：路径未直接匹配，按同名文件兜底 {want} → {resolved}");
-                cands = index
-                    .iter()
-                    .filter(|n| same_file(&n.file, &resolved))
-                    .collect();
-            }
-            None => {
-                eprintln!(
-                    "[synctex] 正向未命中文件：want={want}；索引内文件示例={:?}",
-                    sample_files(index, 4)
-                );
-                return None;
-            }
-        }
+/// 把请求路径解析成索引里的候选节点：
+/// 直接匹配 → 「同名文件唯一」兜底 → 「路径尾段唯一」兜底。
+/// `verbose=false` 时不打印兜底/未命中诊断 —— 批量查询里每个文件只该打印一次，
+/// 否则 60 个 hunk 会把终端刷成一片（D3 真机日志就是这么来的）。
+fn resolve_candidates<'a>(
+    index: &'a [SyncTexNode],
+    want: &str,
+    verbose: bool,
+) -> Option<Vec<&'a SyncTexNode>> {
+    let direct: Vec<&SyncTexNode> = index.iter().filter(|n| same_file(&n.file, want)).collect();
+    if !direct.is_empty() {
+        return Some(direct);
     }
+    if let Some(resolved) = unique_file_by_name(index, want) {
+        if verbose {
+            eprintln!("[synctex] 正向：路径未直接匹配，按同名文件兜底 {want} → {resolved}");
+        }
+        return Some(
+            index
+                .iter()
+                .filter(|n| same_file(&n.file, &resolved))
+                .collect(),
+        );
+    }
+    if let Some(resolved) = unique_file_by_tail(index, want) {
+        if verbose {
+            eprintln!("[synctex] 正向：同名文件不唯一，按路径末尾兜底 {want} → {resolved}");
+        }
+        return Some(
+            index
+                .iter()
+                .filter(|n| same_file(&n.file, &resolved))
+                .collect(),
+        );
+    }
+    None
+}
+
+/// 在候选节点里挑最合适的一个。
+/// 选样口径：同行优先 → 行盒类几何优先 → 宽者优先（列距离仅作次要次序）。
+/// 目标行无记录时回退为全文件最近行（编译后增删行的常见场景）。
+fn pick_hit(cands: &[&SyncTexNode], line: u32, column: u32) -> SyncTexHit {
     let on_line: Vec<&SyncTexNode> = cands.iter().copied().filter(|n| n.line == line).collect();
-    let pool: &[&SyncTexNode] = if on_line.is_empty() { &cands } else { &on_line };
+    let pool: &[&SyncTexNode] = if on_line.is_empty() { cands } else { &on_line };
 
     let mut best: &SyncTexNode = pool[0];
     for n in &pool[1..] {
@@ -467,7 +521,65 @@ pub fn forward(
             best = n;
         }
     }
-    Some(hit_of(best))
+    hit_of(best)
+}
+
+/// 正向：源码 (file, line, column) → PDF 位置。
+pub fn forward(
+    index: &[SyncTexNode],
+    file: &str,
+    line: u32,
+    column: u32,
+) -> Option<SyncTexHit> {
+    let want = normalize_tex_path(file);
+    let cands = match resolve_candidates(index, &want, true) {
+        Some(c) => c,
+        None => {
+            eprintln!(
+                "[synctex] 正向未命中文件：want={want}；索引内文件示例={:?}",
+                sample_files(index, 4)
+            );
+            return None;
+        }
+    };
+    Some(pick_hit(&cands, line, column))
+}
+
+/// 批量正查的单条请求（file 为调用方视角的路径，可能与索引里记录的目录不同）
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchViewRequest {
+    pub file: String,
+    pub line: u32,
+    #[serde(default)]
+    pub column: u32,
+}
+
+/// 批量正查的纯逻辑：每个不同的文件只解析一次候选节点，逐条请求挑命中。
+/// 返回数组与 `requests` 一一对应（未命中为 None，不中断其余请求）。
+pub fn batch_view(index: &[SyncTexNode], requests: &[BatchViewRequest]) -> Vec<Option<SyncTexHit>> {
+    let mut resolved: HashMap<String, Option<Vec<&SyncTexNode>>> = HashMap::new();
+    let mut out: Vec<Option<SyncTexHit>> = Vec::with_capacity(requests.len());
+    for req in requests {
+        let want = normalize_tex_path(&req.file);
+        if !resolved.contains_key(&want) {
+            let cands = resolve_candidates(index, &want, false);
+            if cands.is_none() {
+                // 每个文件只报一次：批量里同一文件常有几十条请求
+                eprintln!(
+                    "[synctex] 批量：该文件不在索引中 {want}；索引内文件示例={:?}",
+                    sample_files(index, 4)
+                );
+            }
+            resolved.insert(want.clone(), cands);
+        }
+        let hit = resolved
+            .get(&want)
+            .and_then(|c| c.as_ref())
+            .map(|cands| pick_hit(cands, req.line, req.column));
+        out.push(hit);
+    }
+    out
 }
 
 /// 反向：PDF (page, x, y) → 源码位置。
@@ -667,6 +779,25 @@ pub fn synctex_view(
     Ok(forward(&index, &input_file, line, column))
 }
 
+/// 批量正查（D4）：一次查完一个文件的所有 hunk 候选页。
+/// 与 `synctex_view` 同解析口径与命中口径，差别只在「索引只载入一次、每个文件只解析一次」——
+/// 逐 hunk 调 `synctex_view` 会让 60 个 hunk 各自重扫一遍索引。
+#[tauri::command]
+pub fn synctex_batch_view(
+    pdf: String,
+    requests: Vec<BatchViewRequest>,
+    state: tauri::State<'_, std::sync::Arc<SyncTexState>>,
+) -> Result<Vec<Option<SyncTexHit>>, String> {
+    // 一次审阅的改动处数有限：上限只是防前端 bug 把 IPC 打成风暴
+    if requests.len() > 512 {
+        return Err(format!("批量正查一次最多 512 条（收到 {}）", requests.len()));
+    }
+    let index = load_index(state.inner(), &pdf).ok_or_else(|| {
+        "未找到 SyncTeX 数据（.synctex.gz），请先编译生成".to_string()
+    })?;
+    Ok(batch_view(&index, &requests))
+}
+
 /// 反向跳转查询（PDF 中 Ctrl+点击；x/y 为 pt，距页顶向下）。
 /// `root` 为项目根：命中路径在磁盘上不存在时（项目搬迁/路径编码差异）用于重锚。
 #[tauri::command]
@@ -844,6 +975,124 @@ mod tests {
         assert_eq!(hit.page, 1);
         // 文件名对不上 → None
         assert!(forward(&nodes, r"Z:\副本\other.tex", 3, 1).is_none());
+    }
+
+    fn node(file: &str, line: u32, y: f64) -> SyncTexNode {
+        SyncTexNode {
+            file: file.to_string(),
+            line,
+            column: 0,
+            page: 1,
+            x: 100.0,
+            y,
+            width: 200.0,
+            height: 14.0,
+            depth: 4.0,
+        }
+    }
+
+    /// 同名不唯一：靠 `<side>/<rel>` 尾段区分（跨会话共享缓存时的真实形态）
+    #[test]
+    fn forward_falls_back_to_tail_when_basename_ambiguous() {
+        let nodes = vec![
+            node(r"E:\p\.git\zetla\review\aaaaaaaaaaaaaaaa\before\main.tex", 3, 100.0),
+            node(r"E:\p\.git\zetla\review\bbbbbbbbbbbbbbbb\after\main.tex", 3, 300.0),
+        ];
+        // 本会话目录名不同，但 before 尾段能对上 → 命中 before 那份（y=100）
+        let hit = forward(
+            &nodes,
+            r"E:\p\.git\zetla\review\cccccccccccccccc\before\main.tex",
+            3,
+            0,
+        )
+        .expect("按尾段兜底应命中");
+        assert!((hit.y - 100.0).abs() < 0.5, "必须落到 before 那份，y={}", hit.y);
+
+        // 尾段打平（真有两个同名文件）→ 不猜
+        let twins = vec![
+            node(r"E:\p\chap1\main.tex", 3, 100.0),
+            node(r"E:\p\chap2\main.tex", 3, 300.0),
+        ];
+        assert!(
+            forward(&twins, r"E:\q\main.tex", 3, 0).is_none(),
+            "只有文件名相同（1 段）不足以判定"
+        );
+
+        // 两段相同但两者都满足 → 依然放弃
+        let tie = vec![
+            node(r"E:\p\a\chap\main.tex", 3, 100.0),
+            node(r"E:\q\b\chap\main.tex", 3, 300.0),
+        ];
+        assert!(forward(&tie, r"E:\r\x\chap\main.tex", 3, 0).is_none(), "尾段打平不猜");
+    }
+
+    #[test]
+    fn batch_view_agrees_with_forward() {
+        let nodes = parse_synctex_text(&fixture_text("two-page.synctex"));
+        let main = r"C:\proj\two\main.tex";
+        let reqs: Vec<BatchViewRequest> = vec![
+            (main, 3u32, 1u32),
+            (main, 10, 1),
+            (main, 99, 1), // 行不存在 → 回退最近行（与 forward 同口径）
+            (main, 6, 1),
+            // 同名兜底路径也走同一套解析
+            (r"Z:\副本\main.tex", 3, 1),
+            (r"Z:\副本\nope.tex", 3, 1), // 文件不在索引 → None，不影响其它条目
+            (main, 3, 1),
+        ]
+        .into_iter()
+        .map(|(file, line, column)| BatchViewRequest {
+            file: file.to_string(),
+            line,
+            column,
+        })
+        .collect();
+
+        let out = batch_view(&nodes, &reqs);
+        assert_eq!(out.len(), reqs.len(), "回执必须与请求一一对应");
+        for (i, req) in reqs.iter().enumerate() {
+            let expect = forward(&nodes, &req.file, req.line, req.column);
+            match (&out[i], &expect) {
+                (None, None) => {}
+                (Some(a), Some(b)) => {
+                    assert_eq!((a.page, a.line), (b.page, b.line), "第 {i} 条与 forward 不一致");
+                    assert!((a.y - b.y).abs() < 0.01, "第 {i} 条 y 不一致");
+                }
+                _ => panic!("第 {i} 条命中状态与 forward 不一致"),
+            }
+        }
+        assert!(out[5].is_none(), "未知文件必须返回 None");
+        assert!(out[6].is_some(), "None 之后的条目不能被带偏");
+    }
+
+    #[test]
+    fn batch_view_isolates_files() {
+        // 两个文件交错请求：每个文件各自解析一次，结果互不串
+        let nodes = vec![
+            node(r"E:\p\a\one.tex", 3, 100.0),
+            node(r"E:\p\b\two.tex", 7, 500.0),
+        ];
+        let reqs = vec![
+            BatchViewRequest { file: r"E:\p\a\one.tex".into(), line: 3, column: 0 },
+            BatchViewRequest { file: r"E:\p\b\two.tex".into(), line: 7, column: 0 },
+            BatchViewRequest { file: r"E:\p\a\one.tex".into(), line: 3, column: 0 },
+        ];
+        let out = batch_view(&nodes, &reqs);
+        assert!((out[0].as_ref().unwrap().y - 100.0).abs() < 0.5);
+        assert!((out[1].as_ref().unwrap().y - 500.0).abs() < 0.5);
+        assert!((out[2].as_ref().unwrap().y - 100.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn batch_view_request_defaults_column() {
+        // 前端只传 file/line 时 column 必须有默认值（否则整个批量命令参数校验失败）
+        let req: BatchViewRequest =
+            serde_json::from_str(r#"{"file":"main.tex","line":12}"#).expect("应能反序列化");
+        assert_eq!(req.line, 12);
+        assert_eq!(req.column, 0);
+        let req: BatchViewRequest =
+            serde_json::from_str(r#"{"file":"main.tex","line":12,"column":5}"#).expect("应能反序列化");
+        assert_eq!(req.column, 5);
     }
 
     #[test]

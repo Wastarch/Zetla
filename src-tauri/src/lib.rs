@@ -35,6 +35,10 @@ pub fn run() {
         ))
         // M1-41：手动清理构建产物的预览快照表（token → 待删清单）
         .manage(std::sync::Arc::new(commands::fsdoc::CleanState::default()))
+        // D2：diff 精算编译状态（每 session/side 一条独立任务位 + 全局串行队列）
+        .manage(std::sync::Arc::new(
+            commands::git_diff::DiffCompileState::default(),
+        ))
     // M-macos-menu：macOS 原生菜单栏（中文菜单镜像自绘菜单，事件桥到前端 menuActions）
     .setup(|_app| {
         // 语句级 #[cfg]（稳定）；非 macOS 平台此语句整体不编译，
@@ -50,6 +54,10 @@ pub fn run() {
             commands::config::load_app_config,
             commands::config::save_app_config,
             commands::config::get_app_config_path,
+            // N4 · 主题包导入通道（用户主题扫描 / 导入 / 移除）
+            commands::theme::list_user_themes,
+            commands::theme::import_theme,
+            commands::theme::remove_theme,
             // 持久层（M0-2）
             commands::fsdoc::read_file,
             commands::fsdoc::write_file,
@@ -85,6 +93,7 @@ pub fn run() {
             // SyncTeX 双向跳转（M1-4）
             commands::synctex::synctex_view,
             commands::synctex::synctex_edit,
+            commands::synctex::synctex_batch_view,
             // 模板引擎（M0-7）
             commands::template::list_templates,
             commands::template::get_template,
@@ -178,6 +187,88 @@ pub fn run() {
             commands::updater::apply_update_and_exit,
             // U4：deb/rpm 引导 —— 交给系统安装器打开已下载的包（不提权、不退出）
             commands::updater::open_downloaded_package,
+            // Git 客户端集成 · G0：能力探测 / porcelain v2 状态 / 暂存 / 丢弃 / 提交
+            commands::git::git_detect,
+            commands::git::git_status,
+            commands::git::git_numstat,
+            commands::git::git_gitignore_append,
+            commands::git::git_stage,
+            commands::git::git_unstage,
+            commands::git::git_discard,
+            commands::git::git_commit,
+            // E1：初始化仓库（仅创建 .git，不改工作区、不建提交）
+            commands::git::git_init,
+            // E2：按平台拉起 Git 安装器（日志走 git:install-log）
+            commands::git_bootstrap::git_install,
+            // G1：单文件 diff / 提交身份探测 / 中止合并
+            commands::git::git_diff_file,
+            commands::git::git_identity,
+            commands::git::git_abort_merge,
+            // G2：Git Graph 提交历史 / 详情 / 提交视角 diff
+            commands::git::git_log_page,
+            commands::git::git_show_commit,
+            commands::git::git_diff_commit,
+            // Git 客户端集成 · G3：分支列表 / checkout / 新建分支
+            commands::git::git_branches,
+            commands::git::git_checkout_ref,
+            commands::git::git_branch_create,
+            // U2：从指定提交建分支（不切换）/ Revert（冲突结构化回执）
+            commands::git::git_branch_create_at,
+            commands::git::git_revert,
+            // U3：分支富列表 / 重命名 / 删除 / 合并 / 变基 / 中止操作
+            commands::git::git_branch_list,
+            commands::git::git_branch_rename,
+            commands::git::git_branch_delete,
+            commands::git::git_branch_merge,
+            commands::git::git_branch_rebase,
+            commands::git::git_abort_operation,
+            // U3：远程管理与网络命令（exec_net；只允许 --force-with-lease）
+            commands::git_sync::git_remotes,
+            commands::git_sync::git_remote_add,
+            commands::git_sync::git_remote_set_url,
+            commands::git_sync::git_remote_remove,
+            commands::git_sync::git_fetch,
+            commands::git_sync::git_pull,
+            commands::git_sync::git_push,
+            commands::git_sync::git_sync_preview,
+            // U3：储藏
+            commands::git_stash::git_stash_list,
+            commands::git_stash::git_stash_push,
+            commands::git_stash::git_stash_apply,
+            commands::git_stash::git_stash_pop,
+            commands::git_stash::git_stash_drop,
+            commands::git_stash::git_stash_branch,
+            commands::git_stash::git_stash_show,
+            // U4：文件历史 / Blame / 历史版本
+            commands::git_history::git_log_file,
+            commands::git_history::git_blame_file,
+            commands::git_history::git_show_file_at,
+            commands::git_history::git_restore_path_at,
+            // H：平台账号登录（GitHub Device Flow / GitLab PKCE / Gitee 授权码）与远程建仓
+            commands::git_hosting::git_hosting_providers,
+            commands::git_hosting::git_hosting_credentials,
+            commands::git_hosting::git_hosting_set_credentials,
+            commands::git_hosting::git_hosting_cancel_login,
+            commands::git_hosting::git_hosting_open_url,
+            commands::git_hosting::git_hosting_login_begin,
+            commands::git_hosting::git_hosting_login_poll,
+            commands::git_hosting::git_hosting_account,
+            commands::git_hosting::git_hosting_logout,
+            commands::git_hosting::git_hosting_list_owners,
+            commands::git_hosting::git_hosting_create_repo,
+            // G4：Graph 按任意引用（本地/远程/标签）过滤
+            commands::git::git_refs,
+            // D0：Diff 审阅 · 结构化 hunk（@@ 头 + 两侧全文，行号组装在前端）
+            commands::git::git_diff_hunks,
+            // D5：hunk 级暂存 / 还原 + AI 落盘协议占位（恒拒）
+            commands::git::git_stage_hunk,
+            commands::git::git_restore_hunk,
+            commands::git::review_action,
+            // D2：diff 精算内容层（两侧物化 / 独立编译通道 / 会话清理）
+            commands::git_diff::git_materialize,
+            commands::git_diff::diff_compile,
+            commands::git_diff::cancel_diff_compile,
+            commands::git_diff::diff_review_cleanup,
             // 日志面板内置终端（feat/terminal）
             commands::terminal::terminal_create,
             commands::terminal::terminal_write,

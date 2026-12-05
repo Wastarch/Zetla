@@ -14,7 +14,14 @@ import {
 import { useAppStore } from "@/core/store";
 import { useSettingsStore } from "@/core/settings";
 import { base as fileBase } from "@/project/useProject";
+import { useBuffersStore } from "@/editor/useBuffers";
 import { Icon } from "@/ui/Icon";
+import { MenuItem } from "@/ui/kit";
+import { initReviewBridge, useReviewStore } from "@/diff/reviewStore";
+import type { DiffEndpoint } from "@/types/diff";
+import { sessionMatchesPreview, pageDiffCuts, type DiffCut } from "./diffStreamModel";
+import { DiffCutCards, PdfDiffToolbar } from "./PdfDiffStream";
+import "./pdfDiffStream.css";
 import { usePdfDoc } from "./usePdfDoc";
 import { usePdfFind } from "./pdfFind";
 import { openExternal, resolveDestPage, type PageLink } from "./pdfNav";
@@ -60,11 +67,50 @@ export function PdfPreview({
   const pdfSync = useAppStore((s) => s.pdfSync);
   // M1-18c：实时预览重编译后的静默锚定目标（只滚动、不闪高亮）
   const pdfAnchor = useAppStore((s) => s.pdfAnchor);
+  const [layout, setLayout] = useState<Layout>("single");
+  const [paged, setPaged] = useState(false);
 
+  // 差异模式：左侧打开「差异审阅」buffer 且会话属于当前文件时，右侧预览显示排版差异流。
+  // 会话由 DiffTab 建立（startSession / 精算事件桥），这里只读同一份，不重复拉 hunk / 编译。
+  const diffBuffer = useBuffersStore((s) =>
+    s.buffers.find((b) => b.path === s.activePath && b.kind === "diff") ?? null,
+  );
+  // 按 path + endpoint（U2b 再加 sessionId）校验 activeId，避免把上一次的会话或
+  // v1 提交源码 diff 误显示成排版差异流。提交对照端点必须直接读载荷，不能从 staged 猜。
+  const diffEndpoint: DiffEndpoint =
+    diffBuffer?.diff?.endpoint ??
+    (diffBuffer?.diff?.staged ? "index-vs-head" : "worktree-vs-head");
+  const diffMatch = diffBuffer?.diff
+    ? {
+        path: diffBuffer.diff.path,
+        endpoint: diffEndpoint,
+        commit: diffBuffer.diff.commit,
+        sessionId: diffBuffer.diff.sessionId,
+      }
+    : null;
+  const diffSession = useReviewStore((s) => {
+    const session = s.activeId ? s.sessions[s.activeId] ?? null : null;
+    return sessionMatchesPreview(session, diffMatch) ? session : null;
+  });
+  const dirty = useBuffersStore((s) => s.dirtyCount());
+  // 只有翻页模式需要外壳跟着改动跳页；连续模式下卡片自己滚，避免整页树随选中态重渲染
+  const selectedDiffHunk = useReviewStore((s) => (paged ? s.selectedHunkId : null));
+  // 单一视图：差异会话可用时，after 页在改动带处切开、卡片插进缺口；没有会话就是普通 PDF。
+  // 不再有 PDF / 差异切换，也不需要为差异单独保存滚动位置和缩放。
+  useEffect(() => {
+    // 预览可能先于 DiffTab 挂载，补齐事件桥（幂等）
+    initReviewBridge();
+  }, []);
   // 标签页模式（path 指定）与右侧预览（store 驱动）解耦；interactive 决定是否支持 synctex 反向跳转
   const interactive = path == null;
-  const pdfPath = path ?? storePdfPath;
-  const effectiveRev = path != null ? (rev ?? 0) : storeRev;
+  const diffAvailable = interactive && !!diffBuffer && !!diffSession;
+  const basePdfPath = path ?? storePdfPath;
+  // 合成排版流的页面与 region/crop 必须来自同一份 after 快照。暂存区/提交对照若继续
+  // 渲染工作区 PDF，即使锚点完全正确也会套到另一份页面上；worktree 端点也统一走快照，
+  // 避免审阅期间外部重编译把页面与已算好的切片坐标拆开。
+  const pdfPath =
+    diffAvailable && diffSession?.pdfFiles.after ? diffSession.pdfFiles.after : basePdfPath;
+  const effectiveRev = pdfPath === basePdfPath ? (path != null ? (rev ?? 0) : storeRev) : 0;
 
   const { doc, err, loading, reload } = usePdfDoc(pdfPath, effectiveRev);
   const find = usePdfFind(doc);
@@ -74,8 +120,6 @@ export function PdfPreview({
     const d = useSettingsStore.getState().settings.pdf.defaultZoom;
     return d === "fit-width" ? { kind: "fit-width" } : { kind: "custom", scale: Number(d) / 100 };
   });
-  const [layout, setLayout] = useState<Layout>("single");
-  const [paged, setPaged] = useState(false);
   const [page, setPage] = useState(1);
   const [side, setSide] = useState<SideTab | "none">("none");
   const [menu, setMenu] = useState<null | "fit" | "view">(null);
@@ -85,6 +129,7 @@ export function PdfPreview({
   });
   const [pageInput, setPageInput] = useState("1");
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+
   const [viewSize, setViewSize] = useState({ w: 432, h: 640 });
   const [baseSize, setBaseSize] = useState<{ w: number; h: number } | null>(null);
   const [renderTick, setRenderTick] = useState(0);
@@ -428,6 +473,44 @@ export function PdfPreview({
     return out;
   }, [doc, paged, layout, page]);
 
+  // 差异会话 → 每页的改动缺口。页宽用第 1 页基准（与 PdfPageView 的 scale 口径一致）；
+  // 只有 after 裁图确实存在的改动才挖页，缺图时卡片退到上一处/页首，不破坏页面。
+  // 精算完成前不插卡：否则所有 hunk 会先堆到第 1 页页首再跳回原位。
+  // 非 TeX / 两侧 PDF 缺失时只保留源码差异，不宣称「排版对照中」。
+  const diffPdf = !!diffSession?.pdfFiles.before && !!diffSession?.pdfFiles.after;
+  const diffBusy = useReviewStore((s) =>
+    diffSession ? !!(s.refining[diffSession.id] || s.preciseBusy[diffSession.id]) : false,
+  );
+  const diffReady =
+    diffPdf &&
+    !diffBusy &&
+    !!diffSession &&
+    (diffSession.meta.stage === "precise" || diffSession.preciseError !== null);
+  const diffLabel = diffReady
+    ? "原位审阅"
+    : !diffPdf
+      ? "仅源码差异"
+      : diffBusy
+        ? "排版对照中…"
+        : "排版对照不可用";
+  const cutsByPage = useMemo(() => {
+    if (!diffAvailable || !diffSession || !doc || !diffReady) return new Map<number, DiffCut[]>();
+    return pageDiffCuts(diffSession, baseSize?.w ?? 0, doc.numPages);
+  }, [diffAvailable, diffSession, baseSize?.w, doc, diffReady]);
+
+  // 翻页模式：工具条/左侧点选切到改动所在页；连续模式由卡片自己 scrollIntoView
+  useEffect(() => {
+    if (!paged || !diffAvailable || !selectedDiffHunk) return;
+    let target = 0;
+    for (const [n, cuts] of cutsByPage) {
+      if (cuts.some((cut) => cut.blocks.some((block) => block.hunk.id === selectedDiffHunk))) {
+        target = n;
+        break;
+      }
+    }
+    if (target > 0) jumpTo(target);
+  }, [paged, diffAvailable, selectedDiffHunk, cutsByPage, jumpTo]);
+
   function zoomBy(dir: 1 | -1) {
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number((scale + dir * 0.1).toFixed(2))));
     setZoom({ kind: "custom", scale: next });
@@ -487,9 +570,9 @@ export function PdfPreview({
 
   const step = paged && layout === "double" ? 2 : 1;
   const sideW = Math.min(SIDE_MAX, Math.max(SIDE_MIN, pvSideWidth));
-  const title = pdfPath ? `PDF 预览 · ${fileBase(pdfPath)}` : "PDF 预览";
-  // stale 仅对右侧预览（store 驱动）有意义；标签页内嵌 PDF 不显示「未更新」
-  const stale = interactive && compileStatus === "error" && !!doc;
+  const title = basePdfPath ? `PDF 预览 · ${fileBase(basePdfPath)}` : "PDF 预览";
+  // stale 仅对普通右侧预览有意义；差异审阅显示的是独立 after 快照，不受主编译状态影响
+  const stale = interactive && !diffAvailable && compileStatus === "error" && !!doc;
 
   return (
     <aside
@@ -506,7 +589,23 @@ export function PdfPreview({
     >
       <div className="pv-head">
         <Icon name="pdf" style={{ color: "var(--txt-3)" }} />
-        <h2 title={pdfPath ?? undefined}>{title}</h2>
+        <h2 title={basePdfPath ?? undefined}>{title}</h2>
+        {diffAvailable && (
+          <span
+            className="pv-stale"
+            title={
+              diffReady
+                ? "差异卡直接嵌在 PDF 页的改动位置上"
+                : diffBusy
+                  ? "两侧编译与词级比对进行中"
+                  : diffPdf
+                    ? "精算没有完成，请查看左侧源码差异"
+                    : "该文件没有可对照的排版，请查看左侧源码差异"
+            }
+          >
+            {diffLabel}
+          </span>
+        )}
         {stale && (
           <span className="pv-stale" title="本次编译失败，显示的是上一次成功的结果">
             未更新
@@ -520,6 +619,13 @@ export function PdfPreview({
       </div>
 
       <div className="pv-tools">
+        {diffAvailable && diffSession ? (
+          <>
+            <PdfDiffToolbar session={diffSession} />
+            <div className="sep" />
+          </>
+        ) : null}
+        <>
         <button
           type="button"
           className={`ibtn${side !== "none" ? " on" : ""}`}
@@ -586,39 +692,34 @@ export function PdfPreview({
           </button>
           {menu === "fit" && (
             <div className="pv-menu">
-              <button
-                type="button"
-                className="mi"
-                onClick={() => {
+              <MenuItem
+                onSelect={() => {
                   setZoom({ kind: "fit-width" });
                   setMenu(null);
                 }}
               >
                 适合宽度
-              </button>
-              <button
-                type="button"
-                className="mi"
-                onClick={() => {
+              </MenuItem>
+              <MenuItem
+                onSelect={() => {
                   setZoom({ kind: "fit-page" });
                   setMenu(null);
                 }}
               >
                 适合页面
-              </button>
+              </MenuItem>
               <div className="pv-menu-sep" />
               {ZOOM_PRESETS.map((z) => (
-                <button
+                <MenuItem
                   key={z}
-                  type="button"
-                  className={`mi${zoom.kind === "custom" && Math.abs(zoom.scale - z) < 0.005 ? " on" : ""}`}
-                  onClick={() => {
+                  active={zoom.kind === "custom" && Math.abs(zoom.scale - z) < 0.005}
+                  onSelect={() => {
                     setZoom({ kind: "custom", scale: z });
                     setMenu(null);
                   }}
                 >
                   {Math.round(z * 100)}%
-                </button>
+                </MenuItem>
               ))}
               <div className="pv-menu-sep" />
               <form
@@ -671,14 +772,9 @@ export function PdfPreview({
                   ["翻页 · 双页", true, "double"],
                 ] as const
               ).map(([label, p, l]) => (
-                <button
-                  key={label}
-                  type="button"
-                  className={`mi${paged === p && layout === l ? " on" : ""}`}
-                  onClick={() => setView(p, l)}
-                >
+                <MenuItem key={label} active={paged === p && layout === l} onSelect={() => setView(p, l)}>
                   {label}
-                </button>
+                </MenuItem>
               ))}
             </div>
           )}
@@ -692,6 +788,7 @@ export function PdfPreview({
         >
           <Icon name="search" />
         </button>
+        </>
       </div>
 
       {find.open && (
@@ -765,7 +862,32 @@ export function PdfPreview({
                   onLink={handleLink}
                   onTextRendered={onTextRendered}
                   highlight={syncMark && syncMark.page === n ? syncMark : null}
-                  onSyncClick={interactive ? (p, x, y) => void jumpToSourceFromPdf(p, x, y) : undefined}
+                  onSyncClick={
+                    interactive
+                      ? (p, x, y) =>
+                          void jumpToSourceFromPdf(p, x, y, {
+                            pdf: pdfPath,
+                            snapshotDir: diffAvailable ? diffSession?.matDirs.after ?? null : null,
+                            projectRoot: diffAvailable ? diffSession?.root ?? null : null,
+                          })
+                      : undefined
+                  }
+                  cuts={
+                    diffAvailable && diffSession && interactive
+                      ? cutsByPage.get(n)?.map((cut) => ({
+                          top: cut.top,
+                          bottom: cut.bottom,
+                          content: (
+                            <DiffCutCards
+                              session={diffSession}
+                              blocks={cut.blocks}
+                              scale={scale}
+                              dirty={dirty}
+                            />
+                          ),
+                        }))
+                      : undefined
+                  }
                 />
               ))}
             </div>

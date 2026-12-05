@@ -7,6 +7,32 @@ import type {
   EntryKind,
   BuildArtifact,
   FileDoc,
+  GitBranchesRaw,
+  GitBranchListRaw,
+  GitBlameRaw,
+  GitDetect,
+  GitFileAtRaw,
+  GitIdentity,
+  GitInstallResult,
+  GitLogRaw,
+  GitMutation,
+  GitNumstatRaw,
+  GitRefsRaw,
+  GitRemotesRaw,
+  GitShowRaw,
+  GitStashFilesRaw,
+  GitStashListRaw,
+  GitStatusRaw,
+  GitSyncPreview,
+  HostingAccount,
+  HostingCreateResult,
+  HostingCredentialsView,
+  HostingLoginPoll,
+  HostingLoginStart,
+  HostingOwners,
+  HostingProviderId,
+  HostingProviderInfo,
+  CreateRepoInput,
   ImportImageResult,
   ProjectConfig,
   ProjectEntry,
@@ -32,6 +58,14 @@ import type {
   TikzImageAsset,
   TikzSourceCandidate,
 } from "@/types/diagram";
+import type { ThemeDescriptor } from "@/types/theme";
+import type {
+  DiffCompileAck,
+  DiffEndpoint,
+  DiffHunksRaw,
+  DiffMaterialize,
+  DiffSide,
+} from "@/types/diff";
 import type {
   ZoteroBinding,
   ZoteroHealth,
@@ -97,6 +131,10 @@ export const synctexApi = {
    *  root 为项目根：命中路径在磁盘上不存在时（项目搬迁）由后端重锚 */
   edit: (pdf: string, page: number, x: number, y: number, root: string | null) =>
     call<SyncTexHit | null>("synctex_edit", { pdf, page, x, y, root }),
+  /** D4：批量正查。一次审阅的几十个 hunk 只发一次 IPC（索引只载入一次），
+   *  回执与请求一一对应，未命中为 null（原顺序不变） */
+  batchView: (pdf: string, requests: { file: string; line: number; column?: number }[]) =>
+    call<(SyncTexHit | null)[]>("synctex_batch_view", { pdf, requests }),
 };
 
 // ── 模板 ──────────────────────────────────────────────────
@@ -237,6 +275,20 @@ export const configApi = {
     call<ProjectEntry[]>("pin_project", { path, pinned }),
   archiveProject: (path: string, archived: boolean) =>
     call<ProjectEntry[]>("archive_project", { path, archived }),
+};
+
+// ── 主题包导入通道（N4）───────────────────────────────────────
+// 用户包在 config_dir/Zetla/themes/，与内置包返回同一 ThemeDescriptor 形状。
+// builtinIds 由前端注册表传入，让 Rust 端也能复核内置 id 冲突（防绕过 UI）。
+export const themeApi = {
+  /** 扫描用户主题目录；损坏或缺文件的包自动跳过 */
+  listUserThemes: () => call<ThemeDescriptor[]>("list_user_themes"),
+  /** 导入 .zetla-theme / .zip；失败返回含具体校验原因的 Err */
+  importTheme: (path: string, builtinIds: string[]) =>
+    call<ThemeDescriptor>("import_theme", { path, builtinIds }),
+  /** 移除用户主题；内置主题由 UI 与 Rust 双重拒绝 */
+  removeTheme: (id: string, builtinIds: string[]) =>
+    call<void>("remove_theme", { id, builtinIds }),
 };
 
 // ── Zotero 联动（P0：只读连接地基）────────────────────────────
@@ -412,6 +464,245 @@ export const terminalApi = {
     call<void>("terminal_resize", { id, rows, cols }),
   /** 显式关闭会话（杀子进程） */
   killTerminal: (id: number) => call<void>("terminal_kill", { id }),
+};
+
+// ── Git 客户端集成（G0：命令签名与 Rust 一一对应）─────────────
+export const gitApi = {
+  /** 能力探测；未安装 git 返回 available=false（不抛异常） */
+  detect: () => call<GitDetect>("git_detect"),
+  /** porcelain v2 -z 原文（解析交给 statusModel.ts 纯函数） */
+  status: (root: string) => call<GitStatusRaw>("git_status", { root }),
+  /** E1：在项目根初始化仓库（仅创建 .git，不改工作区、不建提交） */
+  init: (root: string) => call<GitMutation>("git_init", { root }),
+  /** E2：按平台拉起安装器；opId 来自 netStore.begin()，用于过滤 git:install-log */
+  install: (platform: string, opId: string) =>
+    call<GitInstallResult>("git_install", { platform, opId }),
+  stage: (root: string, paths: string[]) =>
+    call<GitMutation>("git_stage", { root, paths }),
+  unstage: (root: string, paths: string[]) =>
+    call<GitMutation>("git_unstage", { root, paths }),
+  /** untracked=true 走 git clean -f -d；其余走 git restore --worktree */
+  discard: (root: string, paths: string[], untracked: boolean) =>
+    call<GitMutation>("git_discard", { root, paths, untracked }),
+  commit: (root: string, message: string, amend: boolean) =>
+    call<GitMutation>("git_commit", { root, message, amend }),
+  /** 单文件统一 diff；staged=true 看暂存区 */
+  diffFile: (root: string, path: string, staged: boolean) =>
+    call<string>("git_diff_file", { root, path, staged }),
+  /** user.name / user.email 探测（未配置返回 null，不抛错） */
+  identity: (root: string) => call<GitIdentity>("git_identity", { root }),
+  /** 中止合并（冲突横幅） */
+  abortMerge: (root: string) => call<GitMutation>("git_abort_merge", { root }),
+  /** G2/G4：分页提交历史；scope="head" 仅当前 HEAD ancestry，"all" 全部分支/标签；
+   *  refr 非空时按该引用（完整 ref）过滤，后端先解析成 oid 再作为范围 */
+  logPage: (
+    root: string,
+    skip: number,
+    limit: number,
+    scope: "head" | "all",
+    includeRemote: boolean,
+    refr?: string,
+  ) =>
+    call<GitLogRaw>("git_log_page", {
+      root,
+      skip,
+      limit,
+      scope,
+      includeRemote,
+      refr: refr ?? null,
+    }),
+  /** G2：commit 详情原文（多行消息 + numstat，解析在 logModel.ts） */
+  showCommit: (root: string, oid: string) =>
+    call<GitShowRaw>("git_show_commit", { root, oid }),
+  /** G2：单文件提交视角 diff（第一父 → 该提交），正文已按文件编码解码 */
+  diffCommit: (root: string, oid: string, path: string) =>
+    call<string>("git_diff_commit", { root, oid, path }),
+  /** G3：本地分支列表原文（解析在 branchModel.ts） */
+  branches: (root: string) => call<GitBranchesRaw>("git_branches", { root }),
+  /** G4：本地/远程分支与标签的完整 ref 原文（解析在 refModel.ts） */
+  refs: (root: string) => call<GitRefsRaw>("git_refs", { root }),
+  /** G3：切换分支或 detached 到提交哈希（ref 经后端白名单校验） */
+  checkoutRef: (root: string, refr: string) =>
+    call<GitMutation>("git_checkout_ref", { root, refr }),
+  /** G3：新建分支并切换（名称经 git check-ref-format 校验） */
+  branchCreate: (root: string, name: string) =>
+    call<GitMutation>("git_branch_create", { root, name }),
+  /** U2：从指定提交新建分支，不切换（分支名与 oid 后端双重校验） */
+  branchCreateAt: (root: string, name: string, oid: string) =>
+    call<GitMutation>("git_branch_create_at", { root, name, oid }),
+  /** U2：撤销指定提交；冲突时回执 conflicts[]，工作区不干净时直接拒绝 */
+  revert: (root: string, oid: string) =>
+    call<GitMutation>("git_revert", { root, oid }),
+  /** U1：增删统计原文；staged=true 读暂存区，false 读工作区（二进制为 -/-） */
+  numstat: (root: string, staged: boolean) =>
+    call<GitNumstatRaw>("git_numstat", { root, staged }),
+  /** U1：把构建产物建议行追加到项目根 .gitignore；后端白名单校验 + 去重，绝不自动调用 */
+  gitignoreAppend: (root: string, lines: string[]) =>
+    call<GitMutation>("git_gitignore_append", { root, lines }),
+
+  // ── U3：分支 / 远程 / 储藏 ──────────────────────────────────
+  /** 本地 + 远程分支富列表原文（tip/upstream/↑↓/时间/摘要） */
+  branchList: (root: string) => call<GitBranchListRaw>("git_branch_list", { root }),
+  branchRename: (root: string, oldName: string, newName: string) =>
+    call<GitMutation>("git_branch_rename", { root, old: oldName, new: newName }),
+  /** force=true 才走 -D；前端必须二次确认（未合并分支会丢提交） */
+  branchDelete: (root: string, name: string, force: boolean) =>
+    call<GitMutation>("git_branch_delete", { root, name, force }),
+  branchMerge: (root: string, name: string) =>
+    call<GitMutation>("git_branch_merge", { root, name }),
+  branchRebase: (root: string, name: string) =>
+    call<GitMutation>("git_branch_rebase", { root, name }),
+  /** 按 git 状态文件中止 merge/rebase/cherry-pick/revert，不信任前端传操作名 */
+  abortOperation: (root: string) => call<GitMutation>("git_abort_operation", { root }),
+  remotes: (root: string) => call<GitRemotesRaw>("git_remotes", { root }),
+  remoteAdd: (root: string, name: string, url: string) =>
+    call<GitMutation>("git_remote_add", { root, name, url }),
+  remoteSetUrl: (root: string, name: string, url: string) =>
+    call<GitMutation>("git_remote_set_url", { root, name, url }),
+  remoteRemove: (root: string, name: string) =>
+    call<GitMutation>("git_remote_remove", { root, name }),
+  /** 网络命令统一带 opId（与 git:net-log 行流对齐）；remote 为空表示 fetch --all */
+  fetch: (root: string, opId: string, remote: string | null, prune: boolean) =>
+    call<GitMutation>("git_fetch", { root, opId, remote, prune }),
+  pull: (root: string, opId: string, mode: "merge" | "rebase") =>
+    call<GitMutation>("git_pull", { root, opId, mode }),
+  push: (
+    root: string,
+    opId: string,
+    remote: string,
+    branch: string,
+    setUpstream: boolean,
+    forceWithLease: boolean,
+  ) =>
+    call<GitMutation>("git_push", {
+      root,
+      opId,
+      remote,
+      branch,
+      setUpstream,
+      forceWithLease,
+    }),
+  syncPreview: (root: string) => call<GitSyncPreview>("git_sync_preview", { root }),
+  stashList: (root: string) => call<GitStashListRaw>("git_stash_list", { root }),
+  stashPush: (root: string, message: string | null, includeUntracked: boolean) =>
+    call<GitMutation>("git_stash_push", { root, message, includeUntracked }),
+  stashApply: (root: string, index: number) =>
+    call<GitMutation>("git_stash_apply", { root, index }),
+  stashPop: (root: string, index: number) =>
+    call<GitMutation>("git_stash_pop", { root, index }),
+  stashDrop: (root: string, index: number) =>
+    call<GitMutation>("git_stash_drop", { root, index }),
+  stashBranch: (root: string, name: string, index: number) =>
+    call<GitMutation>("git_stash_branch", { root, name, index }),
+  stashShow: (root: string, index: number) =>
+    call<GitStashFilesRaw>("git_stash_show", { root, index }),
+  // U4：文件历史（--follow 分页）/ Blame / 历史版本读写
+  logFile: (root: string, path: string, skip: number, limit: number) =>
+    call<GitLogRaw>("git_log_file", { root, path, skip, limit }),
+  blameFile: (root: string, path: string, force: boolean) =>
+    call<GitBlameRaw>("git_blame_file", { root, path, force }),
+  showFileAt: (root: string, path: string, oid: string) =>
+    call<GitFileAtRaw>("git_show_file_at", { root, path, oid }),
+  restorePathAt: (root: string, path: string, oid: string) =>
+    call<GitMutation>("git_restore_path_at", { root, path, oid }),
+};
+
+// ── H：平台账号登录与远程建仓（token 只在系统钥匙串，不经前端）──────
+export const hostingApi = {
+  providers: () => call<HostingProviderInfo[]>("git_hosting_providers"),
+  credentials: (provider: HostingProviderId) =>
+    call<HostingCredentialsView>("git_hosting_credentials", { provider }),
+  setCredentials: (provider: HostingProviderId, clientId: string, clientSecret: string | null) =>
+    call<void>("git_hosting_set_credentials", { provider, clientId, clientSecret }),
+  cancelLogin: () => call<void>("git_hosting_cancel_login"),
+  openUrl: (url: string) => call<void>("git_hosting_open_url", { url }),
+  loginBegin: (
+    provider: HostingProviderId,
+    host: string | null,
+    clientId: string | null,
+    clientSecret: string | null,
+  ) =>
+    call<HostingLoginStart>("git_hosting_login_begin", {
+      provider,
+      host,
+      clientId,
+      clientSecret,
+    }),
+  loginPoll: (provider: HostingProviderId) =>
+    call<HostingLoginPoll>("git_hosting_login_poll", { provider }),
+  account: (provider: HostingProviderId) =>
+    call<HostingAccount | null>("git_hosting_account", { provider }),
+  logout: (provider: HostingProviderId) =>
+    call<void>("git_hosting_logout", { provider }),
+  listOwners: (provider: HostingProviderId) =>
+    call<HostingOwners>("git_hosting_list_owners", { provider }),
+  createRepo: (input: CreateRepoInput) =>
+    call<HostingCreateResult>("git_hosting_create_repo", { input }),
+};
+
+// ── Diff 审阅（D0：结构化 hunk；D2 起精算命令陆续补齐）────────────
+export const diffApi = {
+  /** 结构化 hunk 原始回执：Rust 只挑 `@@` 头行 + 按侧探测编码回读两侧全文，
+   *  行号/类型/id 由 `src/diff/hunkModel.ts` 组装（纯逻辑走 Node 单测） */
+  hunks: (
+    root: string,
+    path: string,
+    endpoint: DiffEndpoint,
+    baseOid?: string | null,
+    targetOid?: string | null,
+  ) =>
+    call<DiffHunksRaw>("git_diff_hunks", {
+      root,
+      path,
+      endpoint,
+      baseOid: baseOid ?? null,
+      targetOid: targetOid ?? null,
+    }),
+  /** D2：物化一侧内容（before = 暂存区/HEAD/父提交，after = 工作区/目标提交）到 <git-dir>/zetla/review */
+  materialize: (
+    root: string,
+    sessionId: string,
+    side: DiffSide,
+    endpoint: DiffEndpoint,
+    baseOid?: string | null,
+    targetOid?: string | null,
+  ) =>
+    call<DiffMaterialize>("git_materialize", {
+      root,
+      sessionId,
+      side,
+      endpoint,
+      baseOid: baseOid ?? null,
+      targetOid: targetOid ?? null,
+    }),
+  /** D2：编译一侧内容。命中缓存时回执直接带 result；否则结果走 diff_compile_finished */
+  compile: (args: {
+    root: string;
+    sessionId: string;
+    side: DiffSide;
+    mainFile: string;
+    engine: string;
+    recipe: string | null;
+    /** U2b：提交端点与 oid 参与缓存 key，避免串台 */
+    endpoint?: DiffEndpoint;
+    baseOid?: string | null;
+    targetOid?: string | null;
+  }) => call<DiffCompileAck>("diff_compile", args),
+  /** D2：取消某一侧精算（不影响另一侧，也不影响主编译） */
+  cancelCompile: (sessionId: string, side: DiffSide) =>
+    call<void>("cancel_diff_compile", { sessionId, side }),
+  /** D2：关标签页时清掉物化目录（失败静默：用户占用文件很常见） */
+  cleanup: (root: string, sessionId: string) =>
+    call<void>("diff_review_cleanup", { root, sessionId }),
+  /** D5：只暂存这一块改动（按 hunk 头行号定位，补丁在 Rust 侧从 git diff 原始字节里切） */
+  stageHunk: (root: string, path: string, oldStart: number, newStart: number) =>
+    call<GitMutation>("git_stage_hunk", { root, path, oldStart, newStart }),
+  /** D5：只还原这一块改动（staged=false 丢弃工作区这一块；true 取消暂存这一块） */
+  restoreHunk: (root: string, path: string, oldStart: number, newStart: number, staged: boolean) =>
+    call<GitMutation>("git_restore_hunk", { root, path, oldStart, newStart, staged }),
+  /** D5：AI 会话的接受/拒绝落盘（当前后端恒返回 not supported） */
+  reviewAction: (sessionId: string, action: string) =>
+    call<void>("review_action", { sessionId, action }),
 };
 
 // ── 基础设施（M0-1 验收用） ───────────────────────────────

@@ -52,6 +52,12 @@ fn encoding_label(enc: &'static Encoding) -> String {
     enc.name().to_lowercase()
 }
 
+/// 供 git diff 复用：按与 read_file 相同的策略探测原始字节的编码
+/// （BOM → 严格 UTF-8 → chardetng → 兜底），避免对 GBK 正文做 from_utf8_lossy。
+pub(crate) fn detect_encoding(bytes: &[u8]) -> &'static Encoding {
+    detect(bytes).0
+}
+
 fn encoding_from_label(label: &str) -> &'static Encoding {
     match label.to_lowercase().as_str() {
         "utf-8" | "utf8" => UTF_8,

@@ -14,6 +14,7 @@
     "package:inno": "node scripts/package-inno.mjs",
     "release:manifest": "node scripts/update-manifest.mjs",
     "release:sha": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sha256.ps1",
+    "check:tokens": "node scripts/check-theme-tokens.mjs",
     "postinstall": "patch-package"
   },
   "dependencies": {
@@ -34,6 +35,7 @@
     "fabric": "^7.4.0",
     "katex": "^0.19.1",
     "mathjax": "^3.2.2",
+    "mupdf": "^1.28.6",
     "pdfjs-dist": "^6.4.299",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

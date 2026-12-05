@@ -1,0 +1,21 @@
+/* N2 · kit：Panel 外壳视觉由业务侧既有类（如 .logpanel）与 zetla.css 提供。
+   N6 起只在凹槽类面板上叠加主题令牌；zetla 下为 none，视觉零变化。 */
+.logpanel {
+  box-shadow: var(--shadow-inset);
+}
+
+/* N7 · 入场：与弹窗共用主题时长/缓动，只动 transform/opacity。 */
+@keyframes zetla-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-enter-offset));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+div.logpanel {
+  animation: zetla-panel-enter var(--motion-enter) var(--motion-ease) both;
+}

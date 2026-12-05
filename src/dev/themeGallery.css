@@ -1,0 +1,102 @@
+/* N7 · DEV only 主题画廊：仅 ?gallery 挂载，生产构建不含入口。 */
+
+.gallery {
+  min-height: 100vh;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--txt);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  overflow: auto;
+}
+
+.gallery h1 {
+  margin: 0 0 2px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.gallery h2 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--txt-3);
+}
+
+.gallery .sub {
+  color: var(--txt-2);
+  font-size: 12px;
+}
+
+.gallery section {
+  margin: 16px 0;
+  padding: 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-panel);
+}
+
+.gallery .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.gallery .cols {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) 1fr;
+  gap: 14px;
+}
+
+.gallery .combo {
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-3);
+  color: var(--txt);
+  font: inherit;
+  cursor: pointer;
+}
+
+.gallery .combo.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.gallery .combo .mode {
+  margin-left: 6px;
+  color: var(--txt-3);
+  font-size: 11px;
+}
+
+.gallery .rail-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 180px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.gallery .tree-sample {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.gallery .sample-panel {
+  position: relative;
+  height: 84px;
+  padding: 12px;
+  box-sizing: border-box;
+  background: var(--bg-3);
+}
+
+.gallery .hint {
+  margin-top: 8px;
+  color: var(--txt-3);
+  font-size: 11px;
+}

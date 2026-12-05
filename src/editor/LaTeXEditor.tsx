@@ -1,8 +1,8 @@
 // M0-4/M0-5 · CM6 编辑器核心封装（见 docs/开发计划.md M0-4、M0-5）
 // 职责：LaTeX 语法高亮 / 行号 / 括号配对 / 查找替换 / Ctrl+S 保存 / gotoLine 跳行 / 光标上报
-// M1-2：语法高亮配色与主题联动（亮/暗双份，随 data-theme 切换）
+// M1-2：语法高亮配色与主题联动（亮/暗双份，随 data-mode 切换；N1 起默认色读主题变量）
 // 「单文档受控组件」：多标签脏状态与实例驻留策略（方案 A）由 EditorWorkspace 上层接管。
-import { forwardRef, useImperativeHandle, useCallback, useEffect, useMemo, useRef } from "react";
+import { forwardRef, useImperativeHandle, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror, {
   EditorView,
   keymap,
@@ -15,6 +15,7 @@ import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { hoverTooltip } from "@codemirror/view";
 import { linter, lintGutter } from "@codemirror/lint";
 import { useSettingsStore } from "@/core/settings";
+import { onThemeChange } from "@/core/theme";
 import type { EffectiveTheme, HighlightGroup } from "@/types/settings";
 import { mathSlotsExtension } from "./mathSlots";
 import { envMarkExtension } from "./envMark";
@@ -298,6 +299,9 @@ export const LaTeXEditor = forwardRef<LaTeXEditorHandle, LaTeXEditorProps>(
     const theme = useSettingsStore((s) => s.effectiveTheme);
     // M1-17：LaTeX 语法高亮配色（数据驱动；设置页「外观与保存 → 语法高亮」编辑，即时预览）
     const latexGroups = useSettingsStore((s) => s.settings.highlight.latex);
+    // N1：主题 CSS 变量变化时重建高亮（同一 mode 下换风格也要重算；不改 JSX 结构）
+    const [themeRevision, setThemeRevision] = useState(0);
+    useEffect(() => onThemeChange(() => setThemeRevision((n) => n + 1)), []);
     // Ctrl+滚轮缩放字号（M0-14a 用户追加）
     const wrapRef = useRef<HTMLDivElement | null>(null);
     const wheelAccRef = useRef(0);
@@ -492,7 +496,7 @@ export const LaTeXEditor = forwardRef<LaTeXEditorHandle, LaTeXEditorProps>(
               }),
             ]),
       ],
-      [lineWrapping, theme, lang, minimapOn, foldOn, latexGroups, bare, SEARCH_EXT, SEARCH_MATCH_HL],
+      [lineWrapping, theme, lang, minimapOn, foldOn, latexGroups, bare, themeRevision, SEARCH_EXT, SEARCH_MATCH_HL],
     );
 
     // 字号/字体/换行开关变化后重新测量，避免放大后仍按旧字宽计算换行位置

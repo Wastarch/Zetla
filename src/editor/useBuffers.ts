@@ -11,9 +11,14 @@ import { sameTextIgnoringEol } from "./externalReload";
 import { reorderByDrop } from "./bufferOrder";
 import type { SettingsPane } from "@/core/store";
 import type { FileDoc } from "@/types";
+import type { DiffPayload } from "@/types/diff";
+import type { GitPage } from "@/types/git";
 
 /** 正在写盘的缓冲路径（防止手动保存与自动保存并发互踩） */
 const savingPaths = new Set<string>();
+
+/** Git 工作台上次停留的页面（模块级；关闭标签后重开沿用） */
+let lastGitPage: GitPage = "changes";
 
 /**
  * 保存时自动编译：手动保存（Ctrl+S / 保存菜单 / 保存按钮，silent=false）成功后，
@@ -55,10 +60,27 @@ function scheduleLivePreview(path: string): void {
 
 /** 偏好设置伪 buffer 路径（单例；设置页可「作为标签页显示」常驻编辑区） */
 export const SETTINGS_BUFFER_PATH = "settings://preferences";
+/** Diff 审阅伪 buffer 路径（单例；点击别的变更文件复用同一标签并替换载荷） */
+export const DIFF_BUFFER_PATH = "diff://view";
+/**
+ * Git 工作台伪 buffer 路径（单例；图谱与各管理页共用一个 Tab，页面记在 buffer.page 上）。
+ * 固定路径而不是 `git-workbench://<page>`：换页若改 path 会连带影响 activePath / 拖拽排序 / 会话记忆。
+ */
+export const GIT_WORKBENCH_BUFFER_PATH = "git-workbench://view";
+/** V0 前遗留的双伪 buffer 路径：会话恢复 / 外部调用传入时统一折算到工作台 */
+const LEGACY_GIT_VIEW_PATHS = new Set(["git-graph://view", "git-page://view"]);
 
 /** 缓冲类型：`text`=普通文本文档（LaTeX 等，可编辑/可保存）；`image`/`pdf`=只读查看器，不持有文本；
- *  `figure`/`diagram`/`settings`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
-export type BufferKind = "text" | "image" | "pdf" | "figure" | "diagram" | "settings";
+ *  `figure`/`diagram`/`settings`/`diff`/`git-workbench`=单例伪 buffer（content/savedContent 恒为 ""，不脏、不落盘） */
+export type BufferKind =
+  | "text"
+  | "image"
+  | "pdf"
+  | "figure"
+  | "diagram"
+  | "settings"
+  | "diff"
+  | "git-workbench";
 
 /** 一个打开的文档（标签页） */
 export interface EditorBuffer {
@@ -80,6 +102,10 @@ export interface EditorBuffer {
   kind: BufferKind;
   /** 仅 settings 伪 buffer 使用：该 Tab 停留的设置页签（与弹窗位置互不干扰） */
   pane?: SettingsPane;
+  /** 仅 diff 伪 buffer 使用：当前展示的文件差异载荷 */
+  diff?: DiffPayload;
+  /** 仅 git-workbench 伪 buffer 使用：当前停留的页面 */
+  page?: GitPage;
 }
 
 /** 轻量反馈（toast） */
@@ -136,6 +162,11 @@ export interface BuffersState {
   openFigure: () => void;
   /** 打开绘图工作台 Tab（单例伪 buffer `diagram://editor`；永不脏、不落盘）；M2·F1-1 */
   openDiagram: () => void;
+  /** 打开/刷新差异 Tab（单例伪 buffer `diff://view`；永不脏、不落盘） */
+  openDiff: (payload: DiffPayload) => void;
+  /** 打开 / 切换 Git 工作台（单例伪 buffer `git-workbench://view`；永不脏、不落盘）。
+   *  已存在则激活并换页，不新建标签；省略 page 时沿用上次页面。 */
+  openGitWorkbench: (page?: GitPage) => void;
   /** 打开偏好设置 Tab（单例伪 buffer `settings://preferences`；永不脏、不落盘）。
    *  可指定进入的页签；已存在则仅激活（并更新停留页签）。 */
   openSettingsTab: (pane?: SettingsPane) => void;
@@ -174,7 +205,13 @@ export const useBuffersStore = create<BuffersState>((set, get) => ({
   cursor: { line: 1, col: 1 },
 
   openFiles: async (paths) => {
-    const unique = [...new Set(paths.filter((p) => p && p.trim() !== ""))];
+    // V0：旧会话里的 git-graph://view / git-page://view 统一折算为工作台，不再当文本读盘
+    if (paths.some((p) => LEGACY_GIT_VIEW_PATHS.has(p))) {
+      get().openGitWorkbench();
+    }
+    const unique = [
+      ...new Set(paths.filter((p) => p && p.trim() !== "" && !LEGACY_GIT_VIEW_PATHS.has(p))),
+    ];
     if (unique.length === 0) return;
 
     const fresh: EditorBuffer[] = [];
@@ -285,6 +322,61 @@ export const useBuffersStore = create<BuffersState>((set, get) => ({
       kind: "diagram",
     };
     set((s) => ({ buffers: [...s.buffers, buf], activePath: path }));
+  },
+
+  // 差异 Tab：单例；再次打开别的文件只替换载荷并激活（不新建标签）。
+  openDiff: (payload) => {
+    const existing = get().buffers.find((b) => b.kind === "diff");
+    if (existing) {
+      set((s) => ({
+        activePath: existing.path,
+        buffers: s.buffers.map((b) =>
+          b.kind === "diff" ? { ...b, diff: payload } : b,
+        ),
+      }));
+      return;
+    }
+    const buf: EditorBuffer = {
+      path: DIFF_BUFFER_PATH,
+      name: "差异审阅",
+      content: "",
+      savedContent: "",
+      encoding: "utf-8",
+      eol: "lf",
+      mounted: false,
+      kind: "diff",
+      diff: payload,
+    };
+    set((s) => ({ buffers: [...s.buffers, buf], activePath: buf.path }));
+  },
+
+  // Git 工作台：单例；换页只改 page 并激活，绝不新建第二个标签。
+  // 关闭后重开沿用上次页面（模块级变量，不进 AppSettings —— 属会话内瞬时状态）。
+  openGitWorkbench: (page) => {
+    const target = page ?? lastGitPage;
+    lastGitPage = target;
+    const existing = get().buffers.find((b) => b.kind === "git-workbench");
+    if (existing) {
+      set((s) => ({
+        activePath: existing.path,
+        buffers: s.buffers.map((b) =>
+          b.kind === "git-workbench" ? { ...b, page: target } : b,
+        ),
+      }));
+      return;
+    }
+    const buf: EditorBuffer = {
+      path: GIT_WORKBENCH_BUFFER_PATH,
+      name: "Git 工作台",
+      content: "",
+      savedContent: "",
+      encoding: "utf-8",
+      eol: "lf",
+      mounted: false,
+      kind: "git-workbench",
+      page: target,
+    };
+    set((s) => ({ buffers: [...s.buffers, buf], activePath: buf.path }));
   },
 
   // 偏好设置 Tab：与 openDiagram 同构的单例伪 buffer。

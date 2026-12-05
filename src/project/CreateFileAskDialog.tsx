@@ -4,6 +4,7 @@
 // 建完开标签、树中选中）；取消零副作用。
 import { useEffect } from "react";
 import { Icon } from "@/ui/Icon";
+import { Button, DialogShell } from "@/ui/kit";
 import { useProjectStore } from "./useProject";
 
 export function CreateFileAskDialog() {
@@ -29,38 +30,39 @@ export function CreateFileAskDialog() {
   };
 
   return (
-    <div className="modal-layer" onMouseDown={close}>
-      <div
-        className="modal sm"
-        role="dialog"
-        aria-label="创建文件"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
+    <DialogShell
+      className="modal sm"
+      headClassName="modal-head"
+      bodyClassName="modal-body entry-body"
+      footerClassName="modal-foot"
+      label="创建文件"
+      onBackdropDown={close}
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <h2>创建文件</h2>
-          <button type="button" className="ibtn x" title="关闭" onClick={close}>
+          <Button variant="icon" className="x" title="关闭" onClick={close}>
             <Icon name="x" />
-          </button>
-        </div>
-        <div className="modal-body entry-body">
-          <p className="entry-hint" style={{ marginTop: 4 }}>
-            Ctrl+点击的目标不存在。要新建文件「<b>{ask.name}</b>」吗？
-          </p>
-          <p className="entry-hint">位置：{ask.displayPath}</p>
-          {ask.withParentHint && (
-            <p className="entry-hint">缺失的父目录会一并创建。</p>
-          )}
-        </div>
-        <div className="modal-foot">
-          <button type="button" className="btn" onClick={close}>
-            取消
-          </button>
-          <button type="button" className="btn primary" onClick={submit}>
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <Button onClick={close}>取消</Button>
+          <Button variant="primary" onClick={submit}>
             创建
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <p className="entry-hint" style={{ marginTop: 4 }}>
+        Ctrl+点击的目标不存在。要新建文件「<b>{ask.name}</b>」吗？
+      </p>
+      <p className="entry-hint">位置：{ask.displayPath}</p>
+      {ask.withParentHint && (
+        <p className="entry-hint">缺失的父目录会一并创建。</p>
+      )}
+    </DialogShell>
   );
 }
 

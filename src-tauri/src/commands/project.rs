@@ -351,7 +351,11 @@ pub(crate) fn clean_rel(field: &str, s: Option<String>) -> Result<Option<String>
     if v.is_empty() {
         return Ok(None);
     }
-    if v.starts_with('/') || v.starts_with('\\') || v.contains("..") {
+    // Windows 盘符绝对路径（E:\x / E:/x）在这里也要拦：它既不以 / 也不以 \ 开头，
+    // 漏过去后 Path::join 会丢掉前面的根（diff 精算就因此去编译真实工作区）。
+    let b = v.as_bytes();
+    let drive_abs = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+    if v.starts_with('/') || v.starts_with('\\') || v.contains("..") || drive_abs {
         return Err(format!(
             "{} 必须为相对项目根的路径（不允许绝对路径或 .. 穿越）",
             field

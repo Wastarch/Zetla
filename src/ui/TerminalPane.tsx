@@ -1,7 +1,7 @@
 // 日志面板 · 内置终端页（feat/terminal）
 // xterm.js ⇄ Rust portable-pty（ConPTY/pty）会话。输入 base64 上行、输出事件下行；
 // 会话由后端持有，本组件卸载（面板销毁/应用关闭）时才 kill。
-// 主题：跟随 <html data-theme> 从 CSS token 取色（xterm 画布认不了 var()，须解析成具体色值）。
+// 主题：跟随 <html data-theme> + <html data-mode> 从 CSS token 取色（xterm 画布认不了 var()，须解析成具体色值）。
 // M1-22：字体/字号/光标/回滚/复制粘贴/默认目录走设置页「编辑器 → 终端」；
 // 字体/字号/光标/主题热更新（term.options），回滚行数建会话时生效。
 // M1-23：VSCode 式多会话 —— 每个会话独立 xterm 实例（切会话只显隐，不销毁缓冲与 PTY）；
@@ -15,6 +15,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { useProjectStore } from "@/project/useProject";
 import { useSettingsStore } from "@/core/settings";
+import { onThemeChange } from "@/core/theme";
 import { terminalApi } from "@/ipc/invoke";
 import { onKernelEvent, RustEvents } from "@/ipc/events";
 import { Icon } from "@/ui/Icon";
@@ -471,17 +472,26 @@ export function TerminalPane({
     };
   }, [createTab, enqueueWrite, syncMetas]);
 
-  // 主题跟随 <html data-theme>：所有会话统一换色（xterm 画布不认 CSS 变量）
+  // 主题跟随双属性（风格 ID + 亮暗模式）：所有会话统一换色（xterm 画布不认 CSS 变量）
   useEffect(() => {
-    const mo = new MutationObserver(() => {
+    const refresh = () => {
       const st = useSettingsStore.getState().settings;
       for (const t of tabsRef.current) {
         t.term.options.theme = termTheme();
         t.term.options.fontFamily = termFontStack(st.terminal, st.editor.fontFamily);
       }
+    };
+    const mo = new MutationObserver(refresh);
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-mode"],
     });
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => mo.disconnect();
+    // applyTheme 广播的变更事件再兜一层（同属性同值时 MutationObserver 不触发）
+    const off = onThemeChange(refresh);
+    return () => {
+      mo.disconnect();
+      off();
+    };
   }, []);
 
   // M1-22：设置热更新（字体/字号/光标/回滚），应用到全部会话

@@ -32,6 +32,7 @@ import {
 import { createDragGhost, type DragGhost } from "@/ui/dragGhost";
 import { beginDragOut, isOwnDragOut } from "./dragOut";
 import { createDropHud, hideDropHud, type DropHud } from "./dropHud";
+import { TreeRow } from "@/ui/kit";
 
 /** 拖拽复制修饰键文案（macOS 用 Option，其余平台用 Ctrl） */
 function macModifierLabel(): string {
@@ -521,9 +522,10 @@ export function ProjectTree() {
           .join(" ");
         return (
           <div key={n.path}>
-            <div
+            <TreeRow
               className={cls ? `tnode ${cls}` : "tnode"}
               style={{ paddingLeft: pad, opacity: isCut(n.path) ? 0.55 : undefined }}
+              depth={depth}
               title={`${n.path} · 拖动可移动，按住 ${macModifierLabel()} 拖动可复制，拖到窗口外可交给系统`}
               data-tree-path={n.path}
               data-tree-kind="dir"
@@ -538,7 +540,7 @@ export function ProjectTree() {
               <Icon name="chev" className="chev" size={12} />
               <Icon name="folder" size={15} />
               <span className="nm">{n.name}</span>
-            </div>
+            </TreeRow>
             {open && n.children && renderNodes(n.children, depth + 1)}
           </div>
         );
@@ -549,10 +551,11 @@ export function ProjectTree() {
         .filter(Boolean)
         .join(" ");
       return (
-        <div
+        <TreeRow
           key={n.path}
           className={`tnode ${rowCls}`}
           style={{ paddingLeft: pad, opacity: isCut(n.path) ? 0.55 : undefined }}
+          depth={depth}
           title={`${n.path} · 拖动可移动，按住 ${macModifierLabel()} 拖动可复制，拖到窗口外可交给系统`}
           data-tree-path={n.path}
           data-tree-kind="file"
@@ -571,7 +574,7 @@ export function ProjectTree() {
           ) : dirtyPaths.has(n.path) ? (
             <span className="dirt" title="未保存" />
           ) : null}
-        </div>
+        </TreeRow>
       );
     });
   }
@@ -640,7 +643,7 @@ export function ProjectTree() {
       ) : (
         <>
           {/* 根目录行：树的第一层（所有节点的父行），图标组始终显示 */}
-          <div
+          <TreeRow
             className={[
               "tnode",
               "tree-root",
@@ -728,7 +731,7 @@ export function ProjectTree() {
                 <Icon name="collapse-all" size={14} />
               </button>
             </span>
-          </div>
+          </TreeRow>
 
           {openDirs.has(root) &&
             (!nodes || nodes.length === 0 ? (

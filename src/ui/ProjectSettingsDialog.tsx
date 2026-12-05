@@ -9,6 +9,7 @@ import { useProjectStore, notify } from "@/project/useProject";
 import { configApi, projectApi } from "@/ipc/invoke";
 import { useSettingsStore } from "@/core/settings";
 import { Icon } from "@/ui/Icon";
+import { Button, DialogShell } from "@/ui/kit";
 import type { ProjectConfig, ProjectNode } from "@/types";
 
 type ProjectType = NonNullable<ProjectConfig["projectType"]>;
@@ -178,7 +179,9 @@ export function ProjectSettingsDialog() {
   async function save() {
     if (!root) return;
     const mf = draft.mainFile.trim();
-    if (mf && (mf.startsWith("/") || mf.startsWith("\\") || mf.includes(".."))) {
+    // 与后端 clean_rel 同口径：盘符绝对路径（E:\x）不以 / 开头，必须单独拦
+    const driveAbs = /^[A-Za-z]:[\\/]/.test(mf);
+    if (mf && (mf.startsWith("/") || mf.startsWith("\\") || mf.includes("..") || driveAbs)) {
       setErr("主文件必须为项目内的相对路径");
       return;
     }
@@ -220,31 +223,47 @@ export function ProjectSettingsDialog() {
   const engineKnown = ENGINE_OPTIONS.some((en) => en.value === draft.engine);
 
   return (
-    <div
-      className="modal-layer"
-      role="dialog"
-      aria-label="项目设置"
-      onMouseDown={(e) => {
+    <DialogShell
+      className="modal settings"
+      headClassName="modal-head"
+      bodyClassName="modal-body"
+      footerClassName="modal-foot"
+      label="项目设置"
+      onBackdropDown={(e) => {
         if (e.target === e.currentTarget) cancel();
       }}
-    >
-      <div
-        className="modal settings"
-        style={{ width: "min(820px, 92vw)" }}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <Icon name="sliders" size={18} style={{ color: "var(--accent)" }} />
           <div>
             <h2>项目设置</h2>
             <div className="sub">Project Settings</div>
           </div>
-          <button type="button" className="ibtn x" title="关闭" onClick={cancel}>
+          <Button variant="icon" className="x" title="关闭" onClick={cancel}>
             <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body">
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <div className="hint">
+            设置保存后写入项目配置
+            <span
+              style={{ fontFamily: "var(--font-mono)", color: "var(--txt-2)" }}
+            >
+              .ltex/config.json
+            </span>
+          </div>
+          <div style={{ marginLeft: "auto", display: "flex", gap: 9 }}>
+            <Button onClick={cancel}>取消</Button>
+            <Button variant="primary" onClick={() => void save()} disabled={busy || loading}>
+              {busy ? "保存中…" : "保存设置"}
+            </Button>
+          </div>
+        </>
+      }
+    >
           <div className="set-nav" role="tablist">
             {PANES.map((p) => (
               <button
@@ -405,33 +424,7 @@ export function ProjectSettingsDialog() {
             )}
             {err && <p className="proj-set-err">{err}</p>}
           </div>
-        </div>
-
-        <div className="modal-foot">
-          <div className="hint">
-            设置保存后写入项目配置
-            <span
-              style={{ fontFamily: "var(--font-mono)", color: "var(--txt-2)" }}
-            >
-              .ltex/config.json
-            </span>
-          </div>
-          <div style={{ marginLeft: "auto", display: "flex", gap: 9 }}>
-            <button type="button" className="btn" onClick={cancel}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => void save()}
-              disabled={busy || loading}
-            >
-              {busy ? "保存中…" : "保存设置"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </DialogShell>
   );
 }
 

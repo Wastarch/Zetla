@@ -1,0 +1,279 @@
+/* ============================================================
+   tokens.css —— 规范化设计改造 N1 · 令牌内核
+   三层：Primitive（选项） → Semantic（组件唯一可消费层） → Mode 映射（全局固定、不含色值）
+   ------------------------------------------------------------
+   · data-theme = 风格 ID（如 zetla），由主题包提供 --t-*-light/dark 取值
+   · data-mode  = light / dark，本文件负责把颜色选项映射为语义色令牌
+   · --paper / --paper-ink 是内容表面常量，刻意不进 Mode 映射（PDF 纸张不随亮暗变）
+   · 组件不得直接消费 Primitive；存量 --r-* / --font-ui / --editor-fs / --side-w
+     在此保留为过渡别名，避免 N1 视觉回归（N2 起逐步迁到语义层）
+   ============================================================ */
+
+:root {
+  /* ── Primitive：字体与形状选项 ── */
+  --font-ui: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --font-sans: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
+  --font-serif: 'Source Serif 4', Georgia, serif;
+
+  --radius-0: 0;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --control-h-compact: 26px;
+  --control-h-default: 32px;
+  --control-h-roomy: 38px;
+  --row-height: 24px;
+  --panel-head-height: 36px;
+
+  /* ── V5 字号阶梯（10.5 为全局下限，禁用 9.5/10 裸值） ── */
+  --fs-meta: 10.5px;
+  --fs-sm: 11.5px;
+  --fs-body: 12px;
+  --fs-title: 13px;
+  --fs-lg: 15px;
+
+  /* ── V0 Git 工作台骨架尺寸 ── */
+  --wb-top-h: 38px;
+  --wb-band-h: 28px;
+  --wb-nav-h: 34px;
+  --wb-graph-row-h: 30px;
+  --wb-blame-row-h: 24px;
+
+  /* ── Primitive：动效选项（N7 接入组件；主题包可覆盖 --motion-*） ── */
+  --motion-duration-instant: 80ms;
+  --motion-duration-quick: 120ms;
+  --motion-duration-base: 180ms;
+  --motion-duration-smooth: 280ms;
+  --motion-easing-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-scale-press: 0.97;
+  --motion-enter-offset: 6px;
+  --motion-enter-scale: 0.98;
+
+  /* ── N7 语义层：组件只消费语义令牌，不直接读 Primitive ── */
+  --motion-enter: var(--motion-duration-base);
+  --motion-micro: var(--motion-duration-quick);
+  --motion-ease: var(--motion-easing-standard);
+
+  /* ── N6.1a 活动栏布局常量（activityRail.css 不写裸尺寸） ── */
+  --activity-icon-size: 17px;
+  --activity-marker-width: 2px;
+  --activity-marker-height: 16px;
+  --activity-marker-radius: 0 2px 2px 0;
+
+  /* ── 存量过渡别名：N1 不改业务逻辑，保持 zetla.css 现有引用可用 ── */
+  --r-sm: var(--radius-sm);
+  --r-md: var(--radius-md);
+  --r-lg: var(--radius-lg);
+  --editor-fs: 13px;
+  --side-w: 258px;
+
+  /* ── Semantic：组件唯一可消费层 ── */
+  --font-heading: var(--font-sans);
+  --font-body: var(--font-sans);
+  --radius-control: var(--radius-sm);
+  --radius-panel: var(--radius-md);
+  --control-height: var(--control-h-default);
+  --control-height-sm: var(--control-h-compact);
+  --border-control: 1px solid var(--line);
+  --shadow-popover: var(--shadow);
+
+  /* ── N6 · 成对光影语义层 ──
+     raised = 常态凸起；inset = 按下/选中/凹槽；panel = 弹窗与面板；focus = 键盘焦点。
+     zetla 下全部取「无变化」默认值，故 N5 像素基线保持；新主题只写 --t-* 即可切换材质。 */
+  --edge-control: var(--t-edge-control-light);
+  --edge-control-hover: var(--t-edge-control-hover-light);
+  --edge-control-accent: var(--t-edge-control-accent-light);
+  --edge-panel: var(--t-edge-panel-light);
+  --shadow-raised: var(--t-shadow-raised-light);
+  --shadow-inset: var(--t-shadow-inset-light);
+  --shadow-panel: var(--t-shadow-panel-light);
+  --shadow-focus: var(--t-shadow-focus-light);
+
+  /* ── Primitive：颜色选项默认值（与内置主题 zetla 一致） ──
+     主题包注入后可覆盖差异项；缺省值保证首帧/主题未注入时不出现空变量。 */
+  --t-bg-light: #e9ecf0;
+  --t-bg-dark: #14161a;
+  --t-bg-2-light: #f4f6f8;
+  --t-bg-2-dark: #191c21;
+  --t-bg-3-light: #ffffff;
+  --t-bg-3-dark: #202429;
+  --t-bg-4-light: #eef1f4;
+  --t-bg-4-dark: #262b31;
+  --t-line-light: #d8dee5;
+  --t-line-dark: #2b3037;
+  --t-line-soft-light: #e6eaee;
+  --t-line-soft-dark: #23272d;
+  --t-line-hl-light: rgba(43, 98, 207, 0.06);
+  --t-line-hl-dark: rgba(91, 157, 255, 0.075);
+  --t-txt-light: #353333;
+  --t-txt-dark: #ebebeb;
+  --t-txt-2-light: #3a3939;
+  --t-txt-2-dark: #ebebeb;
+  --t-txt-3-light: #252525;
+  --t-txt-3-dark: #ebebeb;
+  --t-accent-light: #2b62cf;
+  --t-accent-dark: #5b9dff;
+  --t-accent-2-light: #1e4fae;
+  --t-accent-2-dark: #3d7ae0;
+  --t-accent-soft-light: rgba(43, 98, 207, 0.11);
+  --t-accent-soft-dark: rgba(91, 157, 255, 0.15);
+  /* N6.1 · 实底强调色上的文字（primary 按钮）：zetla 亮暗均白字（视觉零变化） */
+  --t-accent-ink-light: #ffffff;
+  --t-accent-ink-dark: #ffffff;
+  --t-ok-light: #218a5c;
+  --t-ok-dark: #4fc38a;
+  --t-warn-light: #a86a12;
+  --t-warn-dark: #e3a54c;
+  --t-err-light: #c2382f;
+  --t-err-dark: #f26a60;
+  --t-info-light: #2b62cf;
+  --t-info-dark: #6fa9ff;
+  --t-sel-light: rgba(43, 98, 207, 0.18);
+  --t-sel-dark: rgba(91, 157, 255, 0.24);
+  --t-editor-bg-light: #fcfdfe;
+  --t-editor-bg-dark: #171a1f;
+  --t-shadow-light: 0 18px 50px rgba(20, 28, 40, 0.18);
+  --t-shadow-dark: 0 18px 50px rgba(0, 0, 0, 0.5);
+
+  /* N6 · 成对光影选项（设计稿中的 --t-light / --t-dark，按本仓库亮暗后缀约定命名） */
+  --t-light-light: transparent;
+  --t-light-dark: transparent;
+  --t-dark-light: transparent;
+  --t-dark-dark: transparent;
+
+  /* N6 · 控制边框可切换：zetla 沿用 --line/--accent，新主题可改为 transparent 让 raised 阴影接管 */
+  --t-edge-control-light: var(--t-line-light);
+  --t-edge-control-dark: var(--t-line-dark);
+  --t-edge-control-hover-light: var(--t-line-light);
+  --t-edge-control-hover-dark: var(--t-line-dark);
+  --t-edge-control-accent-light: var(--t-accent-light);
+  --t-edge-control-accent-dark: var(--t-accent-dark);
+  --t-edge-panel-light: var(--t-line-light);
+  --t-edge-panel-dark: var(--t-line-dark);
+
+  /* N6 · 四类光影：默认全部「不叠加」，zetla 视觉与 N5 一致 */
+  --t-shadow-raised-light: none;
+  --t-shadow-raised-dark: none;
+  --t-shadow-inset-light: none;
+  --t-shadow-inset-dark: none;
+  --t-shadow-panel-light: var(--t-shadow-light);
+  --t-shadow-panel-dark: var(--t-shadow-dark);
+  --t-shadow-focus-light: none;
+  --t-shadow-focus-dark: none;
+
+  /* CM6 默认高亮色选项（与 DEFAULT_LATEX_HIGHLIGHT 的 12 组逐项对齐） */
+  --t-hl-meta-light: #7a828c;
+  --t-hl-meta-dark: #7e8794;
+  --t-hl-comment-light: #8d959e;
+  --t-hl-comment-dark: #6b7480;
+  --t-hl-string-light: #9a5b0d;
+  --t-hl-string-dark: #e0b169;
+  --t-hl-keyword-light: #2b62cf;
+  --t-hl-keyword-dark: #7fb0ff;
+  --t-hl-heading-light: #1e4fae;
+  --t-hl-heading-dark: #7fb0ff;
+  --t-hl-operator-light: #9a5b0d;
+  --t-hl-operator-dark: #e0b169;
+  --t-hl-bracket-light: #7a828c;
+  --t-hl-bracket-dark: #7e8794;
+  --t-hl-class-light: #0d7a6e;
+  --t-hl-class-dark: #6fd3c4;
+  --t-hl-strong-light: #1b1f24;
+  --t-hl-strong-dark: #e8eaed;
+  --t-hl-emphasis-light: #1b1f24;
+  --t-hl-emphasis-dark: #e8eaed;
+  --t-hl-monospace-light: #1b1f24;
+  --t-hl-monospace-dark: #e8eaed;
+  --t-hl-invalid-light: #c2382f;
+  --t-hl-invalid-dark: #f26a60;
+}
+
+/* ── Mode 映射：全局固定，块内不含任何色值，只做 var(--t-*) 选择 ── */
+[data-mode='light'] {
+  color-scheme: light;
+  --bg: var(--t-bg-light);
+  --bg-2: var(--t-bg-2-light);
+  --bg-3: var(--t-bg-3-light);
+  --bg-4: var(--t-bg-4-light);
+  --line: var(--t-line-light);
+  --line-soft: var(--t-line-soft-light);
+  --line-hl: var(--t-line-hl-light);
+  --txt: var(--t-txt-light);
+  --txt-2: var(--t-txt-2-light);
+  --txt-3: var(--t-txt-3-light);
+  --accent: var(--t-accent-light);
+  --accent-2: var(--t-accent-2-light);
+  --accent-soft: var(--t-accent-soft-light);
+  --accent-ink: var(--t-accent-ink-light);
+  --ok: var(--t-ok-light);
+  --warn: var(--t-warn-light);
+  --err: var(--t-err-light);
+  --info: var(--t-info-light);
+  --sel: var(--t-sel-light);
+  --editor-bg: var(--t-editor-bg-light);
+  --shadow: var(--t-shadow-light);
+  --edge-control: var(--t-edge-control-light);
+  --edge-control-hover: var(--t-edge-control-hover-light);
+  --edge-control-accent: var(--t-edge-control-accent-light);
+  --edge-panel: var(--t-edge-panel-light);
+  --shadow-raised: var(--t-shadow-raised-light);
+  --shadow-inset: var(--t-shadow-inset-light);
+  --shadow-panel: var(--t-shadow-panel-light);
+  --shadow-focus: var(--t-shadow-focus-light);
+}
+
+[data-mode='dark'] {
+  color-scheme: dark;
+  --bg: var(--t-bg-dark);
+  --bg-2: var(--t-bg-2-dark);
+  --bg-3: var(--t-bg-3-dark);
+  --bg-4: var(--t-bg-4-dark);
+  --line: var(--t-line-dark);
+  --line-soft: var(--t-line-soft-dark);
+  --line-hl: var(--t-line-hl-dark);
+  --txt: var(--t-txt-dark);
+  --txt-2: var(--t-txt-2-dark);
+  --txt-3: var(--t-txt-3-dark);
+  --accent: var(--t-accent-dark);
+  --accent-2: var(--t-accent-2-dark);
+  --accent-soft: var(--t-accent-soft-dark);
+  --accent-ink: var(--t-accent-ink-dark);
+  --ok: var(--t-ok-dark);
+  --warn: var(--t-warn-dark);
+  --err: var(--t-err-dark);
+  --info: var(--t-info-dark);
+  --sel: var(--t-sel-dark);
+  --editor-bg: var(--t-editor-bg-dark);
+  --shadow: var(--t-shadow-dark);
+  --edge-control: var(--t-edge-control-dark);
+  --edge-control-hover: var(--t-edge-control-hover-dark);
+  --edge-control-accent: var(--t-edge-control-accent-dark);
+  --edge-panel: var(--t-edge-panel-dark);
+  --shadow-raised: var(--t-shadow-raised-dark);
+  --shadow-inset: var(--t-shadow-inset-dark);
+  --shadow-panel: var(--t-shadow-panel-dark);
+  --shadow-focus: var(--t-shadow-focus-dark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 主题块 [data-theme='x'] 特异性为 (0,1,0)；用 :root[data-theme] (0,2,0) 才压得过主题包覆盖 */
+  :root[data-theme] {
+    --motion-duration-instant: 0.01ms;
+    --motion-duration-quick: 0.01ms;
+    --motion-duration-base: 0.01ms;
+    --motion-duration-smooth: 0.01ms;
+    --motion-scale-press: 1;
+    --motion-enter-scale: 1;
+  }
+  /* 存量 zetla.css / 第三方规则仍含裸时长，统一兜底为瞬时 */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

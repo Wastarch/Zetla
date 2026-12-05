@@ -7,6 +7,7 @@ import { useAppStore } from "@/core/store";
 import { base } from "@/project/useProject";
 import { jumpToError } from "@/editor/jump";
 import { Icon } from "@/ui/Icon";
+import { Button, Panel } from "@/ui/kit";
 import { TerminalPane } from "@/ui/TerminalPane";
 import type { TexError } from "@/types";
 
@@ -130,7 +131,7 @@ export function LogPanel() {
   const list = logTab === "errors" ? errors : warnings;
 
   return (
-    <div
+    <Panel
       className={`logpanel${visible ? " open" : ""}${dragging ? " dragging" : ""}`}
       style={{ height: visible ? logHeight : 0 }}
       aria-hidden={!visible}
@@ -146,19 +147,18 @@ export function LogPanel() {
         <span className="log-count">{lines.length} 行</span>
         <div className="log-spacer" />
         {logTab !== "terminal" && (
-          <button
-            type="button"
-            className="ibtn"
+          <Button
+            variant="icon"
             title="清空日志"
             disabled={lines.length === 0}
             onClick={clearLog}
           >
             <Icon name="trash" />
-          </button>
+          </Button>
         )}
-        <button type="button" className="ibtn" title="收起日志面板" onClick={toggleLog}>
+        <Button variant="icon" title="收起日志面板" onClick={toggleLog}>
           <Icon name="x" />
-        </button>
+        </Button>
       </div>
 
       <div className="log-tabs">
@@ -228,7 +228,7 @@ export function LogPanel() {
           )}
         </div>
       ) : null}
-    </div>
+    </Panel>
   );
 }
 

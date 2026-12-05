@@ -5,7 +5,9 @@
 // M1-40：多选感知——右键目标在选中集合内且为多选时，复制/剪切/删除/资源管理器
 //        作用于整组（顶层去重），重命名/打开文件仅单选可用
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon } from "@/ui/Icon";
+import { MenuItem } from "@/ui/kit";
+import { useModuleList } from "@/modules/useModuleList";
+import { openFileHistory } from "@/modules/git/workbench/historyActions.ts";
 import { base, useProjectStore } from "./useProject";
 import { filterTopLevel } from "./treeDrop";
 
@@ -34,6 +36,8 @@ export function CtxMenu() {
   const osClip = useProjectStore((s) => s.osClip);
   const root = useProjectStore((s) => s.root);
   const sel = useProjectStore((s) => s.selected);
+  const mods = useModuleList();
+  const gitEnabled = mods.some((m) => m.id === "git" && m.enabled);
 
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
@@ -122,6 +126,18 @@ export function CtxMenu() {
         { label: "在资源管理器中打开", icon: "external", onClick: () => void revealInExplorer(p) },
         { label: "", icon: "", onClick: () => {} },
         { label: "删除", icon: "trash", danger: true, onClick: () => void removeEntries([p]) },
+        // U4：文件历史入口（git 模块启用时才出现；页签是单例 git-page）
+        ...(gitEnabled
+          ? [
+              { label: "", icon: "", onClick: () => {} },
+              { label: "查看文件历史", icon: "history", onClick: () => openFileHistory(p) },
+              {
+                label: "查看 Git Blame",
+                icon: "history",
+                onClick: () => openFileHistory(p, "blame"),
+              },
+            ]
+          : []),
       ];
   } else if (ctx?.kind === "dir" && ctx.path) {
     const d = ctx.path;
@@ -229,21 +245,19 @@ export function CtxMenu() {
         it.label === "" ? (
           <div key={`sep-${i}`} className="msep" />
         ) : (
-          <button
+          <MenuItem
             key={it.label}
-            type="button"
-            className="mi"
             role="menuitem"
-            disabled={it.disabled}
-            onClick={() => {
+            nativeDisabled={it.disabled}
+            icon={it.icon}
+            shortcut={it.sc}
+            onSelect={() => {
               closeCtx();
               it.onClick();
             }}
           >
-            <Icon name={it.icon} size={14} />
             <span className={it.danger ? "danger" : undefined}>{it.label}</span>
-            {it.sc && <span className="sc">{it.sc}</span>}
-          </button>
+          </MenuItem>
         ),
       )}
     </div>

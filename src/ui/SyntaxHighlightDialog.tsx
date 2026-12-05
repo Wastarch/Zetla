@@ -5,6 +5,7 @@ import { useCallback, useRef, type ChangeEvent } from "react";
 import { useSettingsStore } from "@/core/settings";
 import { cloneSettings, DEFAULT_LATEX_HIGHLIGHT, type HighlightGroup } from "@/types/settings";
 import { Icon } from "@/ui/Icon";
+import { Button, DialogShell } from "@/ui/kit";
 import {
   BUILTIN_HIGHLIGHT_PRESETS,
   cloneGroups,
@@ -122,24 +123,37 @@ export function SyntaxHighlightDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="modal-layer" role="dialog" aria-label="语法高亮配色" onMouseDown={onClose}>
-      <div
-        className="modal syntax-hl"
-        style={{ width: "min(620px, 92vw)" }}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
+    <DialogShell
+      className="modal syntax-hl"
+      headClassName="modal-head"
+      bodyClassName="modal-body"
+      footerClassName="modal-foot"
+      label="语法高亮配色"
+      onBackdropDown={onClose}
+      onPanelDown={(e) => e.stopPropagation()}
+      head={
+        <>
           <Icon name="sliders" size={18} style={{ color: "var(--accent)" }} />
           <div>
             <h2>LaTeX 语法高亮配色</h2>
             <div className="sub">控制序列 / 环境名 / 章节 / 数学符号等语义分组的上色</div>
           </div>
-          <button type="button" className="ibtn x" title="关闭" onClick={onClose}>
+          <Button variant="icon" className="x" title="关闭" onClick={onClose}>
             <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body">
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <Button onClick={resetDefaults}>恢复默认</Button>
+          <div style={{ marginLeft: "auto" }}>
+            <Button variant="primary" onClick={onClose}>
+              完成
+            </Button>
+          </div>
+        </>
+      }
+    >
           <div className="hl-presets">
             <span className="hl-label">主题方案</span>
             <select
@@ -192,23 +206,10 @@ export function SyntaxHighlightDialog({ onClose }: { onClose: () => void }) {
               </div>
             ))}
           </div>
-          <p className="set-note">
-            颜色即时预览（编辑器与主题同步）；「恢复默认」回填出厂配色。未保存前可点设置页「取消」整体回滚。
-          </p>
-        </div>
-
-        <div className="modal-foot">
-          <button type="button" className="btn" onClick={resetDefaults}>
-            恢复默认
-          </button>
-          <div style={{ marginLeft: "auto" }}>
-            <button type="button" className="btn primary" onClick={onClose}>
-              完成
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+      <p className="set-note">
+        颜色即时预览（编辑器与主题同步）；「恢复默认」回填出厂配色。未保存前可点设置页「取消」整体回滚。
+      </p>
+    </DialogShell>
   );
 }
 

@@ -7,8 +7,10 @@
 // （列出文件名），避免逐个弹原生框。
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { Icon } from "@/ui/Icon";
+import { MenuItem } from "@/ui/kit";
 import { notify, useProjectStore } from "@/project/useProject";
+import { useModuleList } from "@/modules/useModuleList";
+import { openFileHistory } from "@/modules/git/workbench/historyActions.ts";
 import { isRealFileTab, relativePathOf, revealInFileManagerLabel, tabCloseSets } from "./tabCtx";
 import { useBuffersStore } from "./useBuffers";
 
@@ -18,7 +20,7 @@ export interface TabCtxState {
   path: string;
 }
 
-interface MenuItem {
+interface MenuItemDef {
   label: string;
   icon: string;
   disabled?: boolean;
@@ -33,6 +35,8 @@ export function TabCtxMenu({ ctx, onClose }: { ctx: TabCtxState; onClose: () => 
   const root = useProjectStore((s) => s.root);
   const revealInExplorer = useProjectStore((s) => s.revealInExplorer);
   const revealInTree = useProjectStore((s) => s.revealInTree);
+  const mods = useModuleList();
+  const gitEnabled = mods.some((m) => m.id === "git" && m.enabled);
 
   const kind = buffers.find((b) => b.path === ctx.path)?.kind ?? "text";
   const real = isRealFileTab(kind);
@@ -94,7 +98,7 @@ export function TabCtxMenu({ ctx, onClose }: { ctx: TabCtxState; onClose: () => 
       .catch((e) => notify(String(e), "err"));
   };
 
-  const items: MenuItem[] = [
+  const items: MenuItemDef[] = [
     {
       label: "关闭",
       icon: "x",
@@ -156,6 +160,22 @@ export function TabCtxMenu({ ctx, onClose }: { ctx: TabCtxState; onClose: () => 
       disabled: !real || !root,
       onClick: () => revealInTree(ctx.path),
     },
+    // U4：文件历史入口（仅真实文件 + git 模块启用；页签是单例，不会越开越多）
+    ...(gitEnabled && real
+      ? [
+          { label: "", icon: "", onClick: () => {} },
+          {
+            label: "查看文件历史",
+            icon: "history",
+            onClick: () => openFileHistory(ctx.path),
+          },
+          {
+            label: "查看 Git Blame",
+            icon: "history",
+            onClick: () => openFileHistory(ctx.path, "blame"),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -170,20 +190,18 @@ export function TabCtxMenu({ ctx, onClose }: { ctx: TabCtxState; onClose: () => 
         it.label === "" ? (
           <div key={`sep-${i}`} className="msep" />
         ) : (
-          <button
+          <MenuItem
             key={it.label}
-            type="button"
-            className="mi"
             role="menuitem"
-            disabled={it.disabled}
-            onClick={() => {
+            nativeDisabled={it.disabled}
+            icon={it.icon}
+            onSelect={() => {
               onClose();
               it.onClick();
             }}
           >
-            <Icon name={it.icon} size={14} />
             <span>{it.label}</span>
-          </button>
+          </MenuItem>
         ),
       )}
     </div>
