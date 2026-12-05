@@ -1,9 +1,9 @@
 // 极简内嵌改动卡 · 右侧预览差异流的唯一卡片实现。
 // 设计口径：不是 IDE 弹窗 —— 无窗口控制按钮、无边框阴影、block 级 100% 宽，
-// 像正文里的一段审阅批注。元数据压缩成顶部一行灰度小字；正文是深红「修改前」
-// / 深绿「修改后」两条 band；操作条沉到右下角，Hover / 选中时才显现。
-// 定位（整页原位覆盖 / 页尾列表 / 无 PDF 纸面）由父组件负责，本组件只管卡片自身。
-import { useEffect, useState, type MouseEvent } from "react";
+// 像正文里的一段审阅块。元数据压缩成顶部一行灰度小字；正文是浅红「修改前」
+// / 浅绿「修改后」两条 band；操作条沉到右下角，Hover / 选中时才显现。
+// 定位（页面切片缺口）由父组件负责，本组件只管卡片自身。
+import { type MouseEvent } from "react";
 import { Icon } from "@/ui/Icon";
 import type { HunkAction, HunkActionState } from "@/diff/actionModel";
 import type { DiffStreamBand, DiffStreamBlock } from "./diffStreamModel";
@@ -14,8 +14,6 @@ export interface DiffCardProps {
   folded: boolean;
   actions: HunkActionState;
   acting: boolean;
-  /** 该 hunk 的批注（按 session+hunk 存于 reviewStore） */
-  comment: string;
   /** 两侧 PDF 还没编译完 / 正在精算：裁图占位文案用「对照中」 */
   awaitingTypeset: boolean;
   /**
@@ -28,33 +26,22 @@ export interface DiffCardProps {
   onJumpSource: () => void;
   onAction: (action: HunkAction) => void;
   onToggleFold: () => void;
-  onComment: (text: string) => void;
 }
 
-/** 三种卡片摆放（整页原位 / 页尾 / 纯源码纸面）共用同一个渲染入口 */
+/** 页面切片缺口里的改动卡（DiffCutCards 逐块渲染） */
 export default function DiffCard({
   block,
   selected,
   folded,
   actions,
   acting,
-  comment,
   awaitingTypeset,
   scale = 1,
   onSelect,
   onJumpSource,
   onAction,
   onToggleFold,
-  onComment,
 }: DiffCardProps) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(comment);
-
-  // 外部批注变化（切端点/会话）时同步草稿，避免把上一处的内容带进编辑器
-  useEffect(() => {
-    if (!editing) setDraft(comment);
-  }, [comment, editing]);
-
   const { hunk, before, after } = block;
   const line = hunk.newRange[1] > 0 ? hunk.newRange[0] : hunk.oldRange[0];
   const file = hunk.file.split(/[\\/]/).pop() || hunk.file;
@@ -67,11 +54,6 @@ export default function DiffCard({
   const stop = (e: MouseEvent, fn: () => void) => {
     e.stopPropagation();
     fn();
-  };
-
-  const saveComment = () => {
-    onComment(draft.trim());
-    setEditing(false);
   };
 
   return (
@@ -109,21 +91,10 @@ export default function DiffCard({
         <div className="dc-body">
           {pureAdd ? null : <BandView band={before} awaiting={awaitingTypeset} scale={scale} />}
           {pureDelete ? null : <BandView band={after} awaiting={awaitingTypeset} scale={scale} />}
-          {comment && !editing ? (
-            <button
-              type="button"
-              className="dc-note"
-              title="点击编辑批注"
-              onClick={(e) => stop(e, () => setEditing(true))}
-            >
-              <Icon name="comment" size={11} />
-              <span>{comment}</span>
-            </button>
-          ) : null}
         </div>
       ) : null}
 
-      {/* 紧凑操作条：Accept / Reject / Comment，Hover 或选中时显现 */}
+      {/* 紧凑操作条：Accept / Reject，Hover 或选中时显现 */}
       <div className="dc-actions">
         <button
           type="button"
@@ -143,46 +114,7 @@ export default function DiffCard({
         >
           <Icon name="x" size={13} />
         </button>
-        <button
-          type="button"
-          className="dc-act note"
-          title={comment ? "编辑批注" : "添加批注"}
-          onClick={(e) =>
-            stop(e, () => {
-              setDraft(comment);
-              setEditing(true);
-            })
-          }
-        >
-          <Icon name="comment" size={13} />
-        </button>
       </div>
-
-      {editing ? (
-        <div className="dc-comment" onClick={(e) => e.stopPropagation()}>
-          <textarea
-            aria-label="批注内容"
-            value={draft}
-            autoFocus
-            rows={2}
-            placeholder="写一条批注…"
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                saveComment();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setEditing(false);
-              }
-            }}
-          />
-          <div className="dc-comment-bar">
-            <button type="button" onClick={() => setEditing(false)}>取消</button>
-            <button type="button" className="primary" onClick={saveComment}>保存</button>
-          </div>
-        </div>
-      ) : null}
     </section>
   );
 }
@@ -223,7 +155,7 @@ function BandView({
             {band.marks.map((m, i) => (
               <span
                 key={i}
-                className={`dc-word-mark ${band.side}`}
+                className={`dc-word-mark ${band.side} ${m.kind ?? "changed"}`}
                 style={{
                   left: `${m.left}%`,
                   top: `${m.top}%`,

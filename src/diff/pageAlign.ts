@@ -178,3 +178,84 @@ function range(n: number): number[] {
   for (let i = 0; i < n; i++) out.push(i);
   return out;
 }
+
+// ── D6：按词包相似度做页对页对齐（替代只有「完全相同页」才配对的指纹 LCS） ──
+
+interface PageBag {
+  counts: Map<string, number>;
+  size: number;
+}
+
+function bagOf(words: readonly string[]): PageBag {
+  const counts = new Map<string, number>();
+  for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
+  return { counts, size: words.length };
+}
+
+/** Papilot 口径：两页共有词占两页词数的比例；两页都空算 1，一空一非空算 0 */
+function bagSimilarity(a: PageBag, b: PageBag): number {
+  if (a.size === 0 && b.size === 0) return 1;
+  if (a.size === 0 || b.size === 0) return 0;
+  let shared = 0;
+  for (const [word, count] of a.counts) shared += Math.min(count, b.counts.get(word) ?? 0);
+  return (2 * shared) / (a.size + b.size);
+}
+
+const PAGE_GAP = 0.4;
+
+/**
+ * 页对页全局对齐：Needleman–Wunsch，对角相似度用词包重合度，缺口罚 0.4。
+ * 改过的页不再因为指纹不同被硬塞进空档，插页/删页在缺口感官上左右并排留空。
+ */
+export function alignPageBags(
+  before: readonly (readonly string[])[],
+  after: readonly (readonly string[])[],
+): PagePair[] {
+  const n = before.length;
+  const m = after.length;
+  if (n === 0 && m === 0) return [];
+  if (n === 0) return range(m).map((j) => ({ beforePage: null, afterPage: j + 1 }));
+  if (m === 0) return range(n).map((i) => ({ beforePage: i + 1, afterPage: null }));
+
+  const old = before.map(bagOf);
+  const next = after.map(bagOf);
+  const width = m + 1;
+  const sims = new Float64Array(n * m).fill(Number.NaN);
+  const similar = (i: number, j: number): number => {
+    const key = i * m + j;
+    const hit = sims[key]!;
+    if (!Number.isNaN(hit)) return hit;
+    const value = bagSimilarity(old[i]!, next[j]!);
+    sims[key] = value;
+    return value;
+  };
+  const score = new Float64Array((n + 1) * width).fill(-Infinity);
+  score[0] = 0;
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j <= m; j++) {
+      if (i === 0 && j === 0) continue;
+      const diagonal = i > 0 && j > 0 ? score[(i - 1) * width + j - 1]! + similar(i - 1, j - 1) : -Infinity;
+      const up = i > 0 ? score[(i - 1) * width + j]! - PAGE_GAP : -Infinity;
+      const left = j > 0 ? score[i * width + j - 1]! - PAGE_GAP : -Infinity;
+      score[i * width + j] = Math.max(diagonal, up, left);
+    }
+  }
+  const rows: PagePair[] = [];
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    const current = score[i * width + j]!;
+    if (i > 0 && j > 0 && current === score[(i - 1) * width + j - 1]! + similar(i - 1, j - 1)) {
+      rows.push({ beforePage: i, afterPage: j });
+      i -= 1;
+      j -= 1;
+    } else if (i > 0 && (j === 0 || current === score[(i - 1) * width + j]! - PAGE_GAP)) {
+      rows.push({ beforePage: i, afterPage: null });
+      i -= 1;
+    } else {
+      rows.push({ beforePage: null, afterPage: j });
+      j -= 1;
+    }
+  }
+  return rows.reverse();
+}

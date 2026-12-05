@@ -74,11 +74,6 @@
 .dc-cut .dc-band-mark {
   display: none;
 }
-.dc-cut .dc-note,
-.dc-cut .dc-comment {
-  margin-left: 10px;
-  margin-right: 10px;
-}
 .dc-cut .dc-actions {
   padding-right: 8px;
 }
@@ -240,52 +235,15 @@
 .dc-word-mark.after {
   background: var(--pvd-after-hl);
 }
+/* D6：整段搬迁的词 — 淡蓝底、不画删除线（两边都能读到它去了哪） */
+.dc-word-mark.moved {
+  background: rgba(37, 99, 201, 0.16);
+  mix-blend-mode: normal;
+}
+.dc-word-mark.before.moved::after {
+  content: none;
+}
 .dc-empty { font-style: italic; opacity: 0.7; }
-
-/* 轻量批注：只在有内容时占一行 */
-.dc-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 5px;
-  margin-top: 6px;
-  padding: 4px 7px;
-  border: 0;
-  border-left: 2px solid #9ca3af;
-  background: rgba(34, 36, 42, 0.05);
-  color: #6b7280;
-  font: 10.5px/1.5 var(--font-ui);
-  text-align: left;
-  cursor: pointer;
-}
-.dc-comment {
-  margin-top: 6px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--bg-3);
-}
-.dc-comment textarea {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--bg-1);
-  color: var(--txt);
-  font: 11px/1.5 var(--font-ui);
-  resize: vertical;
-}
-.dc-comment-bar { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
-.dc-comment-bar button {
-  padding: 2px 7px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--bg-2);
-  color: var(--txt-2);
-  font-size: 10px;
-  cursor: pointer;
-}
-.dc-comment-bar button.primary { color: var(--accent); border-color: var(--accent); }
 
 /* 操作条：右下角 ghost 按钮，Hover / 选中 / 键盘聚焦才显现 */
 .dc-actions {
@@ -315,7 +273,6 @@
 .dc-act:hover:not(:disabled) { background: rgba(34, 36, 42, 0.06); border-color: var(--pvd-rule); }
 .dc-act.ok:hover:not(:disabled) { color: #15803d; }
 .dc-act.bad:hover:not(:disabled) { color: #b91c1c; }
-.dc-act.note:hover:not(:disabled) { color: var(--pvd-accent); }
 .dc-act:disabled { opacity: 0.3; cursor: default; }
 .pv-diff-paper {
   margin: 0 auto;

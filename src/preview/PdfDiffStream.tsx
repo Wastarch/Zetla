@@ -7,7 +7,7 @@ import { jumpToFile } from "@/editor/jump";
 import { Icon } from "@/ui/Icon";
 import { neighborHunkId } from "@/diff/hunkModel";
 import { sessionHunkActions, type HunkAction } from "@/diff/actionModel";
-import { commentKey, useReviewStore } from "@/diff/reviewStore";
+import { useReviewStore } from "@/diff/reviewStore";
 import { visibleHunks, type DiffStreamBlock } from "./diffStreamModel";
 import DiffCard from "./DiffCard";
 import type { ReviewSession } from "@/types/diff";
@@ -125,8 +125,6 @@ export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProp
   const restoreHunk = useReviewStore((s) => s.restoreHunk);
   const acting = useReviewStore((s) => !!s.actionBusy[session.id]);
   const refining = useReviewStore((s) => !!s.refining[session.id]);
-  const hunkComments = useReviewStore((s) => s.hunkComments);
-  const setHunkComment = useReviewStore((s) => s.setHunkComment);
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const blockRefs = useRef(new Map<string, HTMLElement>());
@@ -164,7 +162,6 @@ export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProp
             folded={folded.has(block.hunk.id)}
             actions={actions}
             acting={acting}
-            comment={hunkComments[commentKey(session.id, block.hunk.id)] ?? ""}
             awaitingTypeset={awaiting}
             scale={scale}
             onSelect={() => selectHunk(block.hunk.id)}
@@ -179,7 +176,6 @@ export function DiffCutCards({ session, blocks, scale, dirty }: DiffCutCardsProp
               void (action === "stage" ? stageHunk : restoreHunk)(session.id, block.hunk.id);
             }}
             onToggleFold={() => toggleFold(block.hunk.id)}
-            onComment={(text) => setHunkComment(session.id, block.hunk.id, text)}
           />
         </div>
       ))}

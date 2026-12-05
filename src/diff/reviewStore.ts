@@ -30,13 +30,20 @@ import { anchorKey, isTexSource, matFile, mergeSyncHits, syncLines } from "./pdf
 import { buildRegions, buildWordMarks, cropJobsForRegions, refineRegions, type Box, type ChangeGroup, type WordBox } from "./wordDiffModel";
 import { runWordDiff } from "./wordDiffRunner";
 import {
-  alignPages,
+  alignPageBags,
   identityPairs,
   pairForPage,
-  pageFingerprint,
   relevantPairs,
   type PagePair,
 } from "./pageAlign";
+import {
+  bagWords,
+  changedTokens,
+  marksFromAlignment,
+  tokenizePages,
+  type DocAlignResult,
+} from "./docAlignModel";
+import { runDocAlign } from "./docAlignRunner";
 import { nearestPixelBox } from "./pixelDiff";
 import { actionDoneText, actionKey, sessionHunkActions, type HunkAction } from "./actionModel";
 import {
@@ -76,8 +83,9 @@ const SYNC_LINE_BUDGET = 400;
 /** 词级比对最多处理多少页（一处审阅的改动通常落在几页内；超出的页不做裁剪） */
 const PRECISE_PAGE_LIMIT = 24;
 
-/** 页指纹的整本上限：超过这个页数不做整本取词（成本高于收益），退回按页码恒等对齐 */
-const PAGE_FP_LIMIT = 120;
+/** 整本取词上限：超过这个页数不做整本取词（成本高于收益），
+ *  页对齐退回按页码恒等、D6 全文对齐跳过（局部词级标记仍可用） */
+const PAGE_FULL_TEXT_LIMIT = 120;
 
 /** 像素兜底最多渲染多少对页（每对两页 0.5 倍渲染 ≈ 几十毫秒） */
 const PIXEL_FALLBACK_PAGES = 6;
@@ -133,10 +141,6 @@ interface ReviewState {
   actionBusy: Record<string, boolean>;
   /** D5：操作条结果提示（按会话分键，切文件不串台；几秒后自动消失） */
   actionNotice: Record<string, { ok: boolean; text: string }>;
-  /** 轻量批注：key = `${sessionId}:${hunkId}`；只记在本地，不落盘 */
-  hunkComments: Record<string, string>;
-  /** 写入/清空某一处改动的批注（空串 = 删除） */
-  setHunkComment: (sessionId: string, hunkId: string, text: string) => void;
   /** 建立/刷新会话并立即拉粗结果（hunk 秒出）；失败也会返回带 error 的会话 */
   startSession: (input: ReviewSessionInput) => Promise<ReviewSession>;
   /**
@@ -187,11 +191,6 @@ export function reviewSessionId(input: ReviewSessionInput): string {
     });
   }
   return `${input.source ?? "git"}:${input.endpoint}:${input.path}`;
-}
-
-/** 批注的键：同一 hunk 在不同会话/端点下各记各的 */
-export function commentKey(sessionId: string, hunkId: string): string {
-  return `${sessionId}:${hunkId}`;
 }
 
 /**
@@ -246,7 +245,6 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   preciseFingerprint: {},
   actionBusy: {},
   actionNotice: {},
-  hunkComments: {},
 
   startSession: async (input) => {
     const id = reviewSessionId(input);
@@ -520,7 +518,15 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       const docAfter = after.doc;
 
       // D5 页对齐：插页会把后面整体推后一页，不能假设「同页码 = 同一页」
-      const { align, wordsOf } = await alignDocuments(docBefore, docAfter);
+      const { align, wordsOf, beforePages: allBefore, afterPages: allAfter } =
+        await alignDocuments(docBefore, docAfter);
+      // D6：全文 token 流与对齐 Worker 先跑起来，和下面的逐页词级比对并行
+      const beforeTokens = allBefore ? tokenizePages(allBefore) : [];
+      const afterTokens = allAfter ? tokenizePages(allAfter) : [];
+      const docAlignTask: Promise<DocAlignResult | null> =
+        beforeTokens.length > 0 || afterTokens.length > 0
+          ? runDocAlign(beforeTokens, afterTokens)
+          : Promise.resolve(null);
       const pairs = relevantPairs(align, beforePages, afterPages)
         .filter((p) => p.beforePage <= docBefore.numPages && p.afterPage <= docAfter.numPages)
         .slice(0, PRECISE_PAGE_LIMIT);
@@ -540,6 +546,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         });
       }
       const changes = await runWordDiff(queue);
+      const docAlign = await docAlignTask;
       // 两侧分开索引：3→4 与 4→5 同时存在时，一张按页码索引的表会互相覆盖
       const beforeGroups = new Map<number, ChangeGroup[]>();
       const afterGroups = new Map<number, ChangeGroup[]>();
@@ -579,7 +586,29 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
       // D6：裁剪区收敛到「整行 + 版心列宽」。锚点行盒/词盒并集只是粗定位，
       // 直接裁会从行中间开始、只框住几个词；收敛后裁图与页面正文同版心。
-      regions = refineRegions(regions, { before: beforeWords, after: afterWords }, (side, page) =>
+      // 全文词盒可用时覆盖所有页（含插页/删页上的 region）；超长文档退回锚点页的词盒。
+      const refineBefore = allBefore
+        ? new Map<number, readonly WordBox[]>(allBefore.map((words, i) => [i + 1, words] as const))
+        : beforeWords;
+      const refineAfter = allAfter
+        ? new Map<number, readonly WordBox[]>(allAfter.map((words, i) => [i + 1, words] as const))
+        : afterWords;
+      const regionPages = new Set<string>();
+      for (const region of regions) {
+        if (region.before) regionPages.add(`before:${region.before.page}`);
+        if (region.after) regionPages.add(`after:${region.after.page}`);
+      }
+      await Promise.all(
+        [...regionPages].map(async (key) => {
+          const [side, page] = key.split(":");
+          try {
+            await ensureSize(side as DiffSide, Number(page));
+          } catch {
+            // 单页取尺寸失败：该侧保持原矩形，不影响其它区域
+          }
+        }),
+      );
+      regions = refineRegions(regions, { before: refineBefore, after: refineAfter }, (side, page) =>
         sizeCache.get(`${side}:${page}`) ?? null,
       );
 
@@ -647,15 +676,16 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       // 期间会话可能已被重拉（hunk 变了）：指纹不符就丢弃这批结果
       const cur = get().sessions[id];
       if (!cur || preciseFingerprintOf(cur) !== fingerprint) return;
-      // Papilot 式词级标记：与 regions/crops 同批原子写入，生命周期严格一致。
-      // 词盒来自 runWordDiff 的原始结果（未 merge），百分比相对裁图矩形（pad=3，两条裁剪路径一致）。
-      const marks = buildWordMarks(
-        regions,
-        session.anchors,
-        beforeGroups,
-        afterGroups,
-        (side, page) => sizeCache.get(`${side}:${page}`) ?? null,
-      );
+      // D6：标记优先由全文对齐归因（含 moved）；对齐不可用时退回 D4 的锚点页局部词盒。
+      const sizeOf = (side: DiffSide, page: number) => sizeCache.get(`${side}:${page}`) ?? null;
+      const marks = docAlign
+        ? marksFromAlignment(
+            regions,
+            changedTokens(beforeTokens, docAlign.before),
+            changedTokens(afterTokens, docAlign.after),
+            sizeOf,
+          )
+        : buildWordMarks(regions, session.anchors, beforeGroups, afterGroups, sizeOf);
       set((s) => {
         const now = s.sessions[id];
         if (!now) return s;
@@ -736,16 +766,6 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
   setSyncScroll: (on) => set({ syncScroll: on }),
 
-  // 批注仅记录在内存会话里：切 PDF / 差异模式不丢，关会话随会话一起清
-  setHunkComment: (sessionId, hunkId, text) =>
-    set((s) => {
-      const hunkComments = { ...s.hunkComments };
-      const key = commentKey(sessionId, hunkId);
-      if (text) hunkComments[key] = text;
-      else delete hunkComments[key];
-      return { hunkComments };
-    }),
-
   // ── D5：hunk 级暂存 / 还原 ───────────────────────────────────
   stageHunk: (sessionId, hunkId) => runHunkAction(set, get, sessionId, hunkId, "stage"),
 
@@ -784,10 +804,6 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       delete actionBusy[id];
       const actionNotice = { ...s.actionNotice };
       delete actionNotice[id];
-      const hunkComments = { ...s.hunkComments };
-      for (const key of Object.keys(hunkComments)) {
-        if (key.startsWith(`${id}:`)) delete hunkComments[key];
-      }
       return {
         sessions,
         refining,
@@ -796,7 +812,6 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         preciseFingerprint,
         actionBusy,
         actionNotice,
-        hunkComments,
         progress: clearProgress(s.progress, id),
         activeId: s.activeId === id ? null : s.activeId,
         selectedHunkId: null,
@@ -889,12 +904,12 @@ export function getReviewSession(id: string | null): ReviewSession | null {
   return useReviewStore.getState().sessions[id] ?? null;
 }
 
-// ── D5 编排辅助 ────────────────────────────────────────────────
+// ── D5/D6 编排辅助 ─────────────────────────────────────────────
 
 /**
- * 页对齐 + 词盒缓存。指纹要把两侧每页都取一遍词，比对阶段又要取同一批页的词盒 ——
- * 缓存起来避免同一页解析两次。
- * 超长文档（> PAGE_FP_LIMIT 页）不做整本取词，退回按页码恒等对齐：
+ * 页对齐 + 词盒缓存。两侧每页的词盒只取一次：页对页对齐、全文 token 流、
+ * 缺口词级比对、裁剪区收敛都消费同一份缓存。
+ * 超长文档（> PAGE_FULL_TEXT_LIMIT 页）不做整本取词，退回按页码恒等对齐：
  * 一页一页 getTextContent 的成本会超过它带来的收益。
  */
 async function alignDocuments(
@@ -903,6 +918,9 @@ async function alignDocuments(
 ): Promise<{
   align: PagePair[];
   wordsOf: (side: DiffSide, page: number) => Promise<readonly WordBox[]>;
+  /** ≤ PAGE_FULL_TEXT_LIMIT 时按页给出全量词盒（D6 全文对齐用）；超长文档为 null */
+  beforePages: WordBox[][] | null;
+  afterPages: WordBox[][] | null;
 }> {
   const cache: Record<DiffSide, Map<number, WordBox[]>> = {
     before: new Map(),
@@ -918,21 +936,24 @@ async function alignDocuments(
 
   const n = docBefore.numPages;
   const m = docAfter.numPages;
-  if (n > PAGE_FP_LIMIT || m > PAGE_FP_LIMIT) {
-    return { align: identityPairs(n, m), wordsOf };
+  if (n > PAGE_FULL_TEXT_LIMIT || m > PAGE_FULL_TEXT_LIMIT) {
+    return { align: identityPairs(n, m), wordsOf, beforePages: null, afterPages: null };
   }
-  const fingerprints = async (side: DiffSide, count: number): Promise<string[]> => {
-    const out: string[] = [];
-    for (let page = 1; page <= count; page++) {
-      out.push(pageFingerprint(await wordsOf(side, page)));
-    }
+  const pagesOf = async (side: DiffSide, count: number): Promise<WordBox[][]> => {
+    const out: WordBox[][] = [];
+    for (let page = 1; page <= count; page++) out.push([...(await wordsOf(side, page))]);
     return out;
   };
-  const [beforeFps, afterFps] = await Promise.all([
-    fingerprints("before", n),
-    fingerprints("after", m),
+  const [beforePages, afterPages] = await Promise.all([
+    pagesOf("before", n),
+    pagesOf("after", m),
   ]);
-  return { align: alignPages(beforeFps, afterFps), wordsOf };
+  // D6：词包相似度页对齐（修改页不再因为指纹不同被硬塞进空档）
+  const align = alignPageBags(
+    beforePages.map((words) => bagWords(words)),
+    afterPages.map((words) => bagWords(words)),
+  );
+  return { align, wordsOf, beforePages, afterPages };
 }
 
 /**

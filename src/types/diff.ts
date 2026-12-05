@@ -85,6 +85,8 @@ export interface ReviewMark {
   top: number;
   width: number;
   height: number;
+  /** D6：全文对齐的归因；缺省 = changed（局部比对产出的旧标记） */
+  kind?: "changed" | "moved";
 }
 
 export type DiffStage = "coarse" | "refining" | "precise";
