@@ -514,11 +514,42 @@ pub async fn git_status(app: AppHandle, root: String) -> Result<GitStatusRaw, Gi
     })
 }
 
-/// E1：在项目根执行 `git init`。不改工作区文件、不建提交、不配身份；
+/// E1：初始化时自动创建的 .gitignore 内容。与 U1 的建议行白名单
+/// （`valid_gitignore_suggestion`）保持一致，只写已知 LaTeX 构建产物。
+const INIT_GITIGNORE: &str =
+    "build/\n*.aux\n*.log\n*.out\n*.toc\n*.fls\n*.fdb_latexmk\n*.synctex.gz\n";
+
+/// E1：只在项目根没有 .gitignore 时新建；已存在（含目录 / 符号链接）一律不碰。
+/// create_new 防 TOCTOU：并发创建时后到者按「已存在」处理，不覆盖。返回是否真的创建了文件。
+fn ensure_gitignore(root: &Path) -> Result<bool, GitError> {
+    let path = root.join(".gitignore");
+    if fs::symlink_metadata(&path).is_ok() {
+        return Ok(false);
+    }
+    let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(git_error(format!("创建 .gitignore 失败：{e}"), "git init")),
+    };
+    file.write_all(INIT_GITIGNORE.as_bytes())
+        .map_err(|e| git_error(format!("写入 .gitignore 失败：{e}"), "git init"))?;
+    Ok(true)
+}
+
+/// E1：在项目根执行 `git init`，并自动创建默认 .gitignore。不建提交、不配身份；
+/// 除新建 .gitignore 外不改工作区文件、已存在的 .gitignore 原样保留。
 /// 对已有仓库 git 只回 "Reinitialized"，按成功处理（幂等）。
-/// init 实现主体：显式收 exe，供单测用真实 git 验证幂等（不依赖 AppHandle）
-fn git_init_at(exe: &Path, root: &Path) -> Result<(), GitError> {
-    exec_bytes_at(exe, root, &["init"], None, None).map(|_| ())
+/// 实现主体显式收 exe，供单测用真实 git 验证（不依赖 AppHandle）；返回是否新建了 .gitignore。
+fn git_init_at(exe: &Path, root: &Path) -> Result<bool, GitError> {
+    let created = ensure_gitignore(root)?;
+    if let Err(e) = exec_bytes_at(exe, root, &["init"], None, None) {
+        // 只回滚本次新建的文件；已存在的 .gitignore 绝不动。
+        if created {
+            let _ = fs::remove_file(root.join(".gitignore"));
+        }
+        return Err(e);
+    }
+    Ok(created)
 }
 
 #[tauri::command(async)]
@@ -532,10 +563,14 @@ pub async fn git_init(app: AppHandle, root: String) -> Result<GitMutation, GitEr
     }
     let exe = find_git(&app)
         .ok_or_else(|| git_error("未检测到 git，请先安装 Git 后重新检测", "git init"))?;
-    git_init_at(&exe, path)?;
+    let created = git_init_at(&exe, path)?;
     Ok(GitMutation {
         root,
-        paths: Vec::new(),
+        paths: if created {
+            vec![".gitignore".to_string()]
+        } else {
+            Vec::new()
+        },
         mutating: true,
     })
 }
@@ -2406,9 +2441,9 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// E1：init 只创建 .git；重复执行按成功处理（git 自身 Reinitialized），工作区文件不变
+    /// E1：init 创建 .git 与默认 .gitignore；重复执行不覆盖已有 .gitignore，工作区其它文件不变
     #[test]
-    fn git_init_is_idempotent_and_leaves_worktree_untouched() {
+    fn git_init_is_idempotent_and_creates_gitignore_once() {
         let Some(exe) = which::which("git").ok() else {
             eprintln!("跳过：未安装 git");
             return;
@@ -2418,10 +2453,35 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("main.tex"), "hello\n").unwrap();
 
-        git_init_at(&exe, &root).unwrap();
+        assert!(git_init_at(&exe, &root).unwrap(), "首次初始化应新建 .gitignore");
         assert!(root.join(".git").is_dir(), "项目根出现 .git");
-        git_init_at(&exe, &root).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join(".gitignore")).unwrap(),
+            INIT_GITIGNORE,
+            "默认忽略规则与白名单一致"
+        );
+
+        fs::write(root.join(".gitignore"), "# keep me\n").unwrap();
+        assert!(!git_init_at(&exe, &root).unwrap(), "已有 .gitignore 不应再算新建");
+        assert_eq!(
+            fs::read_to_string(root.join(".gitignore")).unwrap(),
+            "# keep me\n",
+            "重复 init 不覆盖已有 .gitignore"
+        );
         assert_eq!(fs::read_to_string(root.join("main.tex")).unwrap(), "hello\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// E1：git init 失败时回滚本次新建的 .gitignore，不留半截状态
+    #[test]
+    fn git_init_rolls_back_gitignore_when_git_fails() {
+        let root = env::temp_dir().join(format!("zetla-e1-init-fail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let bad_exe = root.join("zetla-no-such-git");
+        assert!(git_init_at(&bad_exe, &root).is_err());
+        assert!(!root.join(".gitignore").exists(), "失败后不应留下 .gitignore");
         let _ = fs::remove_dir_all(&root);
     }
 }

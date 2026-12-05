@@ -78,5 +78,5 @@ export function installSteps(platform: string): InstallSteps {
 
 /** 初始化确认文案：只给路径与边界，不堆解释 */
 export function initConfirmText(root: string): string {
-  return `在项目根目录创建 .git：\n${root}\n不改工作区文件、不生成提交。`;
+  return `在项目根目录创建 .git 与 .gitignore（已有则保留）：\n${root}\n不改动已有文件、不生成提交。`;
 }

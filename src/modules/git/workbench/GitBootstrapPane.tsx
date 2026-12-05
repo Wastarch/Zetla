@@ -92,7 +92,7 @@ export default function GitBootstrapPane({
           </span>
           <div className="git-bs-title">尚未初始化 Git 仓库</div>
           <div className="git-bs-desc">
-            在项目根目录创建 <code>.git</code>，不改动现有文件。
+            创建 <code>.git</code> 和 <code>.gitignore</code>（已有则保留），不改动已有文件。
           </div>
           <div className="git-bs-actions">
             <button type="button" className="btn primary" disabled={busy} onClick={() => setConfirmOpen(true)}>

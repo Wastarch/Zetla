@@ -68,7 +68,7 @@ check("未知平台兜底", installSteps("bogus").url, "https://git-scm.com/down
 check(
   "确认文案短句",
   initConfirmText("E:/p"),
-  "在项目根目录创建 .git：\nE:/p\n不改工作区文件、不生成提交。",
+  "在项目根目录创建 .git 与 .gitignore（已有则保留）：\nE:/p\n不改动已有文件、不生成提交。",
 );
 
 console.log(`git-e: ${total - failures}/${total} passed`);
