@@ -15,6 +15,7 @@ import {
   giteeOverSize,
   headProbeArgs,
   looksLikeNetworkError,
+  manifestShaEntries,
   manifestUrls,
   nextPhase,
   parseArgs,
@@ -218,6 +219,29 @@ check(
   "识别 curl 连接失败",
 );
 check(looksLikeNetworkError("curl: (28) Operation timed out after 45000 milliseconds"), "识别 curl 超时");
+
+// ---------- 清单 sha256 核对（Node 计算，不依赖 PowerShell Get-FileHash） ----------
+const sampleManifest = {
+  installers: [{ url: "https://gitee.com/o/r/releases/download/v1/a.exe", sha256: "AA" }],
+  platforms: {
+    "linux-x86_64": {
+      installers: [{ url: "https://gitee.com/o/r/releases/download/v1/a.AppImage", sha256: "BB" }],
+      packages: [
+        { url: "https://gitee.com/o/r/releases/download/v1/a.deb", sha256: "CC" },
+        { url: "https://gitee.com/o/r/releases/download/v1/a.rpm", sha256: "" },
+      ],
+    },
+  },
+};
+const shaEntries = manifestShaEntries(sampleManifest);
+check(shaEntries.length === 4, "提取 4 条清单条目（顶层 + 平台 installers/packages）");
+check(
+  shaEntries.filter((e) => e.name === "a.exe").length === 1 && shaEntries.find((e) => e.name === "a.exe")!.sha === "AA",
+  "顶层 installers 归入条目并保留 sha256",
+);
+check(shaEntries.some((e) => e.name === "a.rpm" && e.sha === ""), "空 sha256 保留为空串（用于报「待填」）");
+check(manifestShaEntries({}).length === 0, "空清单返回 0 条");
+check(manifestShaEntries({ platforms: { x: { installers: [{ url: "" }] } } }).length === 0, "无 url 的条目被跳过");
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "zetla-release-"));
 try {

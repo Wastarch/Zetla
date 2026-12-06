@@ -920,6 +920,93 @@ async function publish(state) {
   console.log(`[publishing] GitHub/Gitee Release ${tag} 已就绪`);
 }
 
+/** 从清单里提取「附件文件名 → sha256」条目（顶层 installers + 各平台 installers/packages）。 */
+export function manifestShaEntries(manifest) {
+  const entries = [];
+  const collect = (list, tag) => {
+    for (const item of Array.isArray(list) ? list : []) {
+      const url = item && item.url;
+      if (!url) continue;
+      const parts = String(url).split("/");
+      const name = parts[parts.length - 1];
+      if (!name) continue;
+      entries.push({ name, sha: String(item.sha256 || ""), tag });
+    }
+  };
+  collect(manifest && manifest.installers, "顶层 installers");
+  const platforms = (manifest && manifest.platforms) || {};
+  for (const [key, value] of Object.entries(platforms)) {
+    if (!value || typeof value !== "object") continue;
+    collect(value.installers, `${key} / installers`);
+    collect(value.packages, `${key} / packages`);
+  }
+  return entries;
+}
+
+/**
+ * 清单 sha256 与本地产物核对。
+ * 用 Node 计算而不再调 `scripts/sha256.ps1 -Check`：PowerShell 的 `Get-FileHash` 依赖
+ * `Microsoft.PowerShell.Utility` 自动加载，某些终端的 PSModulePath 异常会直接报
+ * 「无法将 Get-FileHash 项识别为 cmdlet」，与产物本身无关。sha256.ps1 保留给人工使用。
+ */
+function checkManifestHashes(state) {
+  const manifest = JSON.parse(readFileSync(abs("latest.json"), "utf8"));
+  const entries = manifestShaEntries(manifest);
+  const names = [...new Set(entries.map((e) => e.name))].sort();
+  const dir = abs(`build/installer/Zetla_${state.version}`);
+  const fallback = abs("build/installer");
+  const problems = [];
+  const empties = [];
+
+  console.log("");
+  console.log("核对清单 sha256 …");
+  for (const name of names) {
+    const shas = [...new Set(entries.filter((e) => e.name === name).map((e) => e.sha))];
+    let file = path.join(dir, name);
+    let origin = "";
+    if (!existsSync(file)) {
+      const alt = path.join(fallback, name);
+      if (!existsSync(alt)) {
+        console.log(`[XX] ${name}  文件缺失（清单里有，本地算不到）`);
+        problems.push(name);
+        continue;
+      }
+      file = alt;
+      origin = `（取自 ${fallback}）`;
+    }
+    if (shas.length === 1 && shas[0] === "") {
+      console.log(`[--] ${name}  清单里的 sha256 还是空的${origin}`);
+      empties.push(name);
+      continue;
+    }
+    if (shas.length > 1) {
+      console.log(`[XX] ${name}  清单内部多条 sha256 不一致`);
+      for (const s of shas) console.log(`       ${s}`);
+      problems.push(name);
+      continue;
+    }
+    const actual = sha256OfFile(file);
+    if (shas[0].toLowerCase() !== actual.toLowerCase()) {
+      console.log(`[XX] ${name}  sha256 不一致${origin}`);
+      console.log(`       清单 ${shas[0]}`);
+      console.log(`       实际 ${actual}`);
+      problems.push(name);
+      continue;
+    }
+    console.log(`[OK] ${name}`);
+  }
+
+  if (problems.length > 0 || empties.length > 0) {
+    fail(
+      "manifesting",
+      "E_MANIFEST_SHA",
+      `清单核对失败：${problems.length} 项不一致、${empties.length} 项待填`,
+      "产物重打过就必须重跑清单生成；清单 sha256 与本地文件必须逐字节一致",
+    );
+  }
+  console.log("  全部一致");
+}
+
 async function makeManifest(state) {
   const version = state.version;
   const assetsDir = `build/installer/Zetla_${version}`;
@@ -930,10 +1017,7 @@ async function makeManifest(state) {
   if (!second.includes('"version"')) {
     fail("manifesting", "E_MANIFEST", "二次 dry-run 没有产出清单", "检查 update-manifest.mjs 参数");
   }
-  run("powershell", [
-    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/sha256.ps1",
-    "-Check", "-Manifest", "latest.json", "-Dir", abs(assetsDir),
-  ]);
+  checkManifestHashes(state);
   console.log("[manifesting] latest.json 已生成，sha256 全部一致");
 }
 
