@@ -1,8 +1,8 @@
 name: Build macOS
 
-# 手动触发：在仓库 Actions 页 → Build macOS → Run workflow。
-# 产出 universal（arm64 + x86_64）的 .app / .dmg，并把 .app 打成
-# 自动更新用的 Zetla_<ver>_universal.app.tar.gz（latest.json 里 darwin-universal 指向它）。
+# 手动触发：由本地 scripts/release.mjs 调度，也可在 Actions 页单独运行。
+# 双架构独立包：aarch64（Apple Silicon）与 x86_64（Intel）各出 .app / .dmg，
+# 并把各自的 .app 打成自动更新包 Zetla_<ver>_<arch>.app.tar.gz。
 on:
   workflow_dispatch:
     inputs:
@@ -14,15 +14,29 @@ on:
         options:
           - "adhoc"
           - "developer"
+      commit:
+        description: "要发布的提交 SHA（留空使用当前 ref）"
+        required: false
+        type: string
 
 jobs:
   build-macos:
-    name: Build macOS (${{ github.event.inputs.sign }})
+    name: Build macOS (${{ matrix.arch }}, ${{ inputs.sign }})
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -30,30 +44,28 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Setup Rust toolchain (both targets for universal)
+      - name: Setup Rust toolchain (${{ matrix.target }})
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Cache Cargo registry & build
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: macos-universal
+          key: macos-${{ matrix.arch }}
 
       - name: Install npm dependencies
         run: npm ci
 
       # ad-hoc 签名不需要证书；Developer ID 走 Actions secrets。
-      # 注意 src-tauri/tauri.macos.conf.json 里 signingIdentity 默认是 "-"，
-      # 这里用环境变量覆盖成真身份（Tauri 优先读 APPLE_SIGNING_IDENTITY）。
       - name: Configure signing
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
-          if [ "${{ github.event.inputs.sign }}" = "developer" ]; then
+          if [ "${{ inputs.sign }}" = "developer" ]; then
             if [ -z "$APPLE_CERTIFICATE" ]; then
               echo "::error::选择了 developer 签名，但缺少 APPLE_CERTIFICATE secrets"
               exit 1
@@ -70,30 +82,25 @@ jobs:
             echo "使用 ad-hoc 签名（signingIdentity = \"-\"）"
           fi
 
-      # tauri.macos.conf.json 已把 bundle.active 打开并指定 app,dmg。
-      # universal 构建需要两个 target，上面已 rustup target add。
-      - name: Build Tauri macOS bundles
-        run: npm run tauri build -- --ci --target universal-apple-darwin --bundles app,dmg
+      - name: Build Tauri macOS bundles (${{ matrix.arch }})
+        run: npm run tauri build -- --ci --target ${{ matrix.target }} --bundles app,dmg
 
-      # 自动更新包：把 .app 打成 tar.gz（保留符号链接与权限位，
-      # Rust 侧用 tar + GzDecoder 解压，然后用 ditto 落包）。
-      - name: Package updater artifact (.app.tar.gz)
+      # 自动更新包：把 .app 打成 tar.gz（保留符号链接与权限位），
+      # 文件名带架构标记，update-manifest.mjs 会识别成 darwin-<arch>。
+      - name: Package updater artifact (${{ matrix.arch }})
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
-          BUNDLE_DIR="src-tauri/target/universal-apple-darwin/release/bundle/macos"
-          OUT="$BUNDLE_DIR/Zetla_${VERSION}_universal.app.tar.gz"
+          BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/macos"
+          OUT="$BUNDLE_DIR/Zetla_${VERSION}_${{ matrix.arch }}.app.tar.gz"
           tar -czf "$OUT" -C "$BUNDLE_DIR" Zetla.app
           ls -lh "$OUT"
           echo "SHA256: $(shasum -a 256 "$OUT" | awk '{print $1}')"
-          echo "UPDATER_PKG=$OUT" >> "$GITHUB_ENV"
 
-      # 校验和随产物上传：发版时 scripts/update-manifest.mjs 会重算，
-      # 两边不一致说明产物被换过/上传错文件。
       - name: Write SHA256SUMS
         run: |
           set -euo pipefail
-          cd src-tauri/target/universal-apple-darwin/release/bundle
+          cd "src-tauri/target/${{ matrix.target }}/release/bundle"
           : > SHA256SUMS
           for f in macos/*.app.tar.gz dmg/*.dmg; do
             [ -f "$f" ] || continue
@@ -104,9 +111,9 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: zetla-macos-universal
+          name: zetla-macos-${{ matrix.arch }}
           path: |
-            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            src-tauri/target/universal-apple-darwin/release/bundle/SHA256SUMS
-          if-no-files-found: warn
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/SHA256SUMS
+          if-no-files-found: error

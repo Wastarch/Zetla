@@ -47,6 +47,8 @@ check(!!uni && "packKind" in uni && uni.packKind === "app-tar-gz", "macOS 包 ki
 
 const armApp = classifyArtifact(`Zetla_${V}_aarch64.app.tar.gz`, V);
 check(!!armApp && "key" in armApp && armApp.key === "darwin-aarch64", "aarch64 .app.tar.gz → darwin-aarch64");
+const intelApp = classifyArtifact(`Zetla_${V}_x86_64.app.tar.gz`, V);
+check(!!intelApp && "key" in intelApp && intelApp.key === "darwin-x86_64", "x86_64 .app.tar.gz → darwin-x86_64");
 // 没有架构标记时按 universal（pickEntry 对 darwin-* 都会回退 universal 键）
 check(archFor("Zetla_0.3.0.app.tar.gz", "darwin") === "universal", "无架构标记的 mac 包按 universal");
 
@@ -121,6 +123,42 @@ check(
   "installers 与 packages 分开装，互不污染",
 );
 check(!("packages" in full["windows-x86_64"]), "无 packages 的平台不写空字段");
+
+const dualMac = buildPlatforms(
+  [
+    mk(`Zetla_${V}_aarch64.app.tar.gz`, "darwin-aarch64", "app-tar-gz", "installer"),
+    mk(`Zetla_${V}_x86_64.app.tar.gz`, "darwin-x86_64", "app-tar-gz", "installer"),
+  ],
+  { version: V, bases: B },
+);
+check(Object.keys(dualMac).join(",") === "darwin-aarch64,darwin-x86_64", "双架构 mac 包生成两个独立键");
+check(!("darwin-universal" in dualMac), "双架构清单不再写 darwin-universal 键");
+check(
+  dualMac["darwin-aarch64"].installers[0].url.includes(`Zetla_${V}_aarch64.app.tar.gz`),
+  "Apple Silicon 条目指向自己的包",
+);
+check(
+  dualMac["darwin-x86_64"].installers[0].url.includes(`Zetla_${V}_x86_64.app.tar.gz`),
+  "Intel 条目指向自己的包",
+);
+
+const overridden = buildPlatforms(
+  [
+    mk(`Zetla_${V}_x64-setup.exe`, "windows-x86_64", "exe", "installer"),
+    mk(`Zetla_${V}_aarch64.app.tar.gz`, "darwin-aarch64", "app-tar-gz", "installer"),
+  ],
+  {
+    version: V,
+    bases: B,
+    baseOverrides: { "darwin-aarch64": ["https://github.com/Wastarch/Zetla/releases/download"] },
+  },
+);
+check(overridden["darwin-aarch64"].installers.length === 1, "分平台 base 覆盖只生成本平台的源数量");
+check(
+  overridden["darwin-aarch64"].installers[0].url.startsWith("https://github.com/"),
+  "分平台 base 覆盖指向指定源",
+);
+check(overridden["windows-x86_64"].installers.length === 2, "分平台 base 覆盖不影响其他平台双源");
 
 const debOnly = buildPlatforms([mk(`zetla_${V}_amd64.deb`, "linux-x86_64", "none", "package")], {
   version: V,
@@ -238,6 +276,8 @@ const args = parseArgs([
   "ci/linux",
   "--base",
   "https://example.com/dl",
+  "--base-darwin-aarch64",
+  "https://github.com/Wastarch/Zetla/releases/download",
   "--notes-text",
   "修了几个 bug",
   "--no-mandatory",
@@ -246,6 +286,10 @@ const args = parseArgs([
 check(args.assets.length === 3, "--assets 支持逗号分隔与重复累加");
 check(args.assets[1] === "build/installer", "--assets 逗号分隔项去空白");
 check(args.bases.length === 1 && args.bases[0] === "https://example.com/dl", "--base 覆盖默认源");
+check(
+  args.baseOverrides["darwin-aarch64"]?.[0] === "https://github.com/Wastarch/Zetla/releases/download",
+  "--base-<平台键> 解析为分平台覆盖",
+);
 check(args.notesText === "修了几个 bug", "--notes-text 取值");
 check(args.mandatory === false, "--no-mandatory 显式关掉");
 check(args.dryRun === true, "--dry-run 生效");

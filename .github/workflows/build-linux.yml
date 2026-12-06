@@ -14,6 +14,10 @@ on:
           - "deb"
           - "appimage"
           - "deb appimage rpm"
+      commit:
+        description: "要发布的提交 SHA（留空使用当前 ref）"
+        required: false
+        type: string
 
 jobs:
   build-linux:
@@ -23,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Install Linux build dependencies (Tauri 2 prerequisites)
         run: |

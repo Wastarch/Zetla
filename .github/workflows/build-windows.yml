@@ -1,0 +1,95 @@
+name: Build Windows
+
+# 手动触发：由本地 scripts/release.mjs 调度，也可在 Actions 页单独运行。
+# 产物：build/installer/Zetla_<ver>_x64-setup.exe + SHA256SUMS。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号 x.y.z，须与 package.json 一致"
+        required: true
+        type: string
+      commit:
+        description: "要发布的提交 SHA（留空使用当前 ref）"
+        required: false
+        type: string
+
+jobs:
+  build-windows:
+    name: Build Windows (${{ inputs.version }})
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+
+      - name: Verify version
+        shell: pwsh
+        run: |
+          $v = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          if ($v -ne "${{ inputs.version }}") {
+            Write-Error "package.json 版本 $v 与发布输入 ${{ inputs.version }} 不一致"
+            exit 1
+          }
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { Write-Error "找不到 ISCC.exe"; exit 1 }
+          "INNO_SETUP_ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build Windows installer
+        run: npm run package:win
+
+      - name: Write SHA256SUMS
+        shell: pwsh
+        run: |
+          $installers = Get-ChildItem -LiteralPath build\installer -Filter '*-setup.exe' -File
+          if ($installers.Count -eq 0) { Write-Error '未找到 Windows 安装包'; exit 1 }
+          $lines = @()
+          foreach ($item in $installers) {
+            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$hash  $($item.Name)"
+          }
+          $text = ($lines -join "`n") + "`n"
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Get-Location).Path 'build\installer\SHA256SUMS'),
+            $text,
+            (New-Object System.Text.UTF8Encoding($false))
+          )
+          Get-Content -LiteralPath build\installer\SHA256SUMS
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zetla-windows-x86_64
+          path: |
+            build/installer/*-setup.exe
+            build/installer/SHA256SUMS
+          if-no-files-found: error

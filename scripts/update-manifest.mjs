@@ -185,11 +185,13 @@ export function withSha(entries) {
  * 组装 platforms 映射。每个平台的 installers 顺序 = bases 顺序（客户端按此回退）。
  * kind 取 installers 的类型；只有 deb/rpm 的平台 kind 记 "none"（U4 引导通道）。
  */
-export function buildPlatforms(entries, { version, bases }) {
+export function buildPlatforms(entries, { version, bases, baseOverrides = {} }) {
   const acc = {};
   for (const e of entries) {
     const entry = (acc[e.key] ??= { kind: "none", installers: [], packages: [] });
-    const sources = bases.map((base) => ({ url: urlFor(base, version, e.file), sha256: e.sha256 }));
+    // 分平台覆盖（如 Gitee 单附件超限的 macOS 架构只走 GitHub）；未覆盖的键沿用全局 bases 顺序
+    const perPlatformBases = baseOverrides[e.key]?.length ? baseOverrides[e.key] : bases;
+    const sources = perPlatformBases.map((base) => ({ url: urlFor(base, version, e.file), sha256: e.sha256 }));
     if (e.slot === "installer") {
       entry.kind = e.packKind;
       entry.installers.push(...sources);
@@ -251,7 +253,7 @@ export function resolveNotes({ notesText, notesFile, prev, version }) {
 
 /** 参数解析（纯函数，便于单测）。出错直接 throw，由 main 统一提示。 */
 export function parseArgs(argv) {
-  const opts = { assets: [], bases: [], dryRun: false, help: false };
+  const opts = { assets: [], bases: [], baseOverrides: {}, dryRun: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const takeValue = () => {
@@ -306,6 +308,12 @@ export function parseArgs(argv) {
         opts.help = true;
         break;
       default:
+        if (arg.startsWith("--base-")) {
+          const key = arg.slice("--base-".length);
+          if (!/^[a-z0-9-]+$/.test(key)) throw new Error(`非法的平台键：${key}`);
+          opts.baseOverrides[key] = takeValue().split(",").map((s) => s.trim()).filter(Boolean);
+          break;
+        }
         throw new Error(`未知参数：${arg}（--help 看用法）`);
     }
   }
@@ -322,6 +330,8 @@ function printHelp() {
   -a, --assets <目录[,目录]>   扫描目录（可重复）；默认 ${DEFAULT_DIRS.join("、")}
       --base <URL[,URL]>       下载源基址（可重复，顺序即回退顺序）
                                默认 ${DEFAULT_BASES.join("、")}
+      --base-<平台键> <URL[,URL]>  单个平台覆盖源基址，如 --base-darwin-aarch64
+                               未覆盖的平台仍按全局 bases 顺序生成
       --notes-text <文本>      更新说明（一句话；支持 ## / - / 1. 等轻量标记）
       --notes <文件>           从文件读更新说明（与 --notes-text 二选一）
       --pub-date <ISO>         发布时间，默认当前时间（带本地时区偏移）
@@ -418,7 +428,7 @@ function main(argv) {
 
   const bases = opts.bases.length > 0 ? opts.bases : DEFAULT_BASES;
   const hashed = withSha(entries);
-  const platforms = buildPlatforms(hashed, { version, bases });
+  const platforms = buildPlatforms(hashed, { version, bases, baseOverrides: opts.baseOverrides });
   // 同版本重跑沿用上一版发布时间 —— 不然每次跑都换 pubDate，幂等失效
   const sameVersion = prev?.version === version;
   const pubDate = opts.pubDate ?? (sameVersion ? prev?.pubDate : undefined) ?? formatIsoLocal();
@@ -451,7 +461,8 @@ function main(argv) {
 
   for (const [key, label] of [
     ["windows-x86_64", "Windows"],
-    ["darwin-universal", "macOS"],
+    ["darwin-aarch64", "macOS Apple Silicon"],
+    ["darwin-x86_64", "macOS Intel"],
   ]) {
     if (!platforms[key]) console.warn(`  ! 缺少 ${label} 条目（${key}）：该平台用户收不到本次更新`);
   }
