@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  createReadStream,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -20,6 +21,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import https from "node:https";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -382,18 +384,89 @@ async function giteeRelease(version) {
   });
 }
 
+function renderUploadProgress(name, done, total) {
+  const ratio = total > 0 ? done / total : 1;
+  const pct = Math.min(100, Math.floor(ratio * 100));
+  const width = 24;
+  const filled = Math.round((pct / 100) * width);
+  const bar = `${"█".repeat(filled)}${"░".repeat(width - filled)}`;
+  const label = name.length > 34 ? `${name.slice(0, 31)}…` : name.padEnd(34);
+  process.stdout.write(
+    `\r  ${label} ${bar} ${String(pct).padStart(3)}%  ${(done / 1048576).toFixed(1)}/${(total / 1048576).toFixed(1)} MB`,
+  );
+}
+
 async function giteeUpload(releaseId, file) {
   const token = process.env.GITEE_TOKEN;
-  const form = new FormData();
-  form.append("file", new Blob([readFileSync(file)]), path.basename(file));
-  const res = await fetch(`https://gitee.com/api/v5/repos/${REPO}/releases/${releaseId}/attach_files`, {
-    method: "POST",
-    headers: { Authorization: `token ${token}` },
-    body: form,
+  if (!token) fail("publishing", "E_TOKEN", "GITEE_TOKEN 未设置", "Gitee 上传需要个人访问令牌");
+  const name = path.basename(file);
+  const size = statSync(file).size;
+  const boundary = `----ZetlaBoundary${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    "utf8",
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, "utf8");
+  const contentLength = head.length + size + tail.length;
+
+  await new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: "gitee.com",
+        path: `/api/v5/repos/${REPO}/releases/${releaseId}/attach_files`,
+        method: "POST",
+        headers: {
+          Authorization: `token ${token}`,
+          "Content-Type": `multipart/form-data; boundary=${boundary}`,
+          "Content-Length": String(contentLength),
+        },
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => (text += chunk));
+        res.on("end", () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) resolve();
+          else {
+            reject(
+              new ReleaseError(
+                "publishing",
+                "E_GITEE_UPLOAD",
+                `Gitee 附件上传失败：${name}（HTTP ${res.statusCode}）`,
+                text.slice(0, 300),
+              ),
+            );
+          }
+        });
+      },
+    );
+    req.on("error", reject);
+    req.write(head);
+    let sent = head.length;
+    const stream = createReadStream(file);
+    stream.on("data", (chunk) => {
+      sent += chunk.length;
+      renderUploadProgress(name, sent, contentLength);
+      if (!req.write(chunk)) stream.pause();
+    });
+    req.on("drain", () => stream.resume());
+    stream.on("error", reject);
+    stream.on("end", () => {
+      renderUploadProgress(name, contentLength, contentLength);
+      process.stdout.write("\n");
+      req.write(tail);
+      req.end();
+    });
   });
-  if (!res.ok) {
-    const text = await res.text();
-    fail("publishing", "E_GITEE_UPLOAD", `Gitee 附件上传失败：${path.basename(file)}（HTTP ${res.status}）`, text.slice(0, 300));
+}
+
+async function giteeAttachNames(releaseId) {
+  try {
+    const list = await giteeRequest("GET", `/repos/${REPO}/releases/${releaseId}/attach_files`);
+    if (!Array.isArray(list)) return new Set();
+    return new Set(list.map((item) => item && item.name).filter(Boolean));
+  } catch {
+    return new Set();
   }
 }
 
@@ -688,7 +761,19 @@ async function publish(state) {
       "--title", `Zetla ${tag}`, "--notes-file", bodyFile,
     ]);
   }
-  run("gh", ["release", "upload", tag, "--repo", REPO, "--clobber", ...assets]);
+  if (githubExists) {
+    const view = jsonCapture("gh", ["release", "view", tag, "--repo", REPO, "--json", "assets"]);
+    const have = new Set((view.assets || []).map((a) => a.name));
+    const missing = assets.filter((file) => !have.has(path.basename(file)));
+    if (missing.length === 0) {
+      console.log(`[publishing] GitHub Release ${tag} 已有全部 ${assets.length} 个附件，跳过重传`);
+    } else {
+      console.log(`[publishing] GitHub 补传 ${missing.length} 个附件`);
+      run("gh", ["release", "upload", tag, "--repo", REPO, "--clobber", ...missing]);
+    }
+  } else {
+    run("gh", ["release", "upload", tag, "--repo", REPO, "--clobber", ...assets]);
+  }
   state.releases.github = tag;
 
   const giteeReleaseInfo = await giteeRelease(version);
@@ -696,7 +781,13 @@ async function publish(state) {
     fail("publishing", "E_GITEE", "Gitee Release 创建后未返回 id", "检查 GITEE_TOKEN 是否有仓库 releases 权限，或到 Gitee 网页确认 Release 是否已建");
   }
   state.releases.gitee = giteeReleaseInfo.id;
+  const existingAttach = await giteeAttachNames(giteeReleaseInfo.id);
   for (const file of assets) {
+    const name = path.basename(file);
+    if (existingAttach.has(name)) {
+      console.log(`[publishing] 跳过已存在附件：${name}`);
+      continue;
+    }
     await giteeUpload(giteeReleaseInfo.id, file);
   }
   const urls = manifestUrls(version, state.artifacts.map((a) => a.name), state.overrides);
