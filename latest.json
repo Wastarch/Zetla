@@ -1,29 +1,42 @@
 {
-    "version": "0.4.4",
-    "notes": "# 更新日志\r\n## [0.4.4] - 2026-11-22\r\n\r\n### 🎉 新增\r\n- 项目树支持多选：`Ctrl` 加减选、`Shift` 范围选、`Ctrl+A` 全选、`Esc` 清空，复制 / 剪切 / 删除可对整组文件一次完成，多选拖拽时影像上会显示数量徽标\r\n- 标签页新增右键菜单：关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭、复制路径与相对路径、在系统文件管理器中显示（macOS 为「在访达中显示」）、侧栏树定位\r\n- `\\input` 类命令一键跳转与创建：`\\input` / `\\include` / `\\subfile` / `\\lstinputlisting` / `\\verbatiminput` / `\\bibliography` / `\\addbibresource` 的目标路径 `Ctrl+点击` 直接打开；文件不存在时确认后一键创建（缺失的父目录自动补齐）\r\n- `\\input{}` 花括号内路径补全：目录逐级下钻（空目录也会列出）、文件名按命令类型自动匹配后缀；键入 `{` 或光标点进空括号都会自动拉起候选\r\n\r\n### 🔧 优化\r\n- 大纲更准：注释里的章节命令不再收录；`\\part` 与 `\\input` 子文件的章节按文档真实位置交错排序，不再整体前置\r\n- 链接提示更清爽：按住 `Ctrl` 时只有鼠标悬停的那一条命令显示下划线，不再全篇标线\r\n- 引用补全支持 biblatex 的 `\\footcite` / `\\smartcite` / `\\fullcite` 等命令\r\n- 项目树空白处点击取消选中；新建文件 / 文件夹的目标目录跟随当前选中项\r\n- 新建文件与删除的确认改为应用内弹窗，风格与全局一致\r\n\r\n### 🐛 修复\r\n- 修复按住 `Ctrl` 时链接下划线不显示的问题\r\n- 修复项目树多选时 `Ctrl` / `Shift` 点击被拖拽改选抵消的问题\r\n- 修复大纲中 `\\part` 被整体排到子文件章节之前的问题",
-    "pubDate": "2026-11-22T22:17:04+08:00",
-    "releaseUrl": "https://github.com/Wastarch/Zetla/releases/tag/v0.4.4",
+    "version": "0.5.0",
+    "notes": "# 更新日志\r\n## [0.5.0] - 2026-12-06\r\n\r\n### 🎉 新增\r\n- 新增「源代码管理」侧栏与 Git 工作台：更改、图谱、分支、远程、储藏、历史六个页面，提交、暂存、源码 Diff 与版本管理都在应用内完成\r\n- 新增 PDF 排版差异审阅：在真实排版位置并排看改动前后，带词级增删标记与逐处跳转；历史提交可与父提交对照\r\n- 主题管理（预览版）：内置「Zetla 默认」与「新拟态 软陶」风格主题，可即时切换、导入 `.zetla-theme` 主题包，亮 / 暗模式仍独立可选\r\n- 打开项目自动加载已编译 PDF 并展开右侧预览；多份 PDF 取最新，找不到也不影响打开项目\r\n- 支持 GitHub / GitLab / Gitee 登录后直接新建远程仓库并设为 origin；未安装 Git、未初始化仓库都有明确引导\r\n\r\n### 🔧 优化\r\n- 提交说明支持标题与正文分离、规则式草稿建议，`Ctrl+Enter` 提交、`Ctrl+Shift+Enter` 提交并推送\r\n- 构建产物会提示加入 `.gitignore`，由你确认后才追加，绝不自动忽略\r\n- 未跟踪列表只列文件；分支、远程、储藏、历史页按仓库状态置灰并说明原因；平台按钮改用官方标识，登录弹窗可一键打开对应应用页\r\n- 系统开启「减少动态效果」时，弹窗与面板动画自动降为瞬时\r\n\r\n### 🐛 修复\r\n- 修复开启「显示隐藏文件」后引用侧栏出现多份同名 `.bib` 分组与重复 key 告警：`.git` 目录现在始终不参与项目扫描\r\n- 修复 PDF 差异卡错位、卡片宽度随缩放档位变化、裁剪区越出纸面的问题，改动按真实排版位置落位\r\n- 修复中文 GBK 编码在源码 Diff 与 Blame 中乱码\r\n- 修复零提交仓库「取消暂存」报错，以及分支页空仓库显示为空、图谱泳道错位与列宽拖动错乱\r\n- 修复从项目树拖出到系统资源管理器失败却没有任何提示的问题\r\n\r\n### ⚠️ 重要变更 / 不兼容更新\r\n- macOS 安装包从 universal 通用包改为 Apple Silicon 与 Intel 两套独立包，请按芯片下载；应用内自更新会自动选中对应架构\r\n- Git 工作台与主题管理为本版新增预览能力，建议先在测试项目上试用；PDF 排版对照仅支持 `.tex` / `.ltx`，历史版本审阅为只读\r\n- Git 操作需要本机安装 Git；HTTPS 私有仓库请先配好凭据或使用 SSH 密钥，应用内不做交互式账号密码输入",
+    "pubDate": "2026-12-06T22:15:32+08:00",
+    "releaseUrl": "https://github.com/Wastarch/Zetla/releases/tag/v0.5.0",
     "installers": [
         {
-            "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_x64-setup.exe",
-            "sha256": "C4CE0A0B3A90CA0E4882997DCFAE51B5E9564E152830611D2DE5DEED14F1F178"
+            "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_x64-setup.exe",
+            "sha256": "2A44C13365836D638F210ECACC69FB29A774F20F699100C49387E7E2DDC0FDD5"
         },
         {
-            "url": "https://github.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_x64-setup.exe",
-            "sha256": "C4CE0A0B3A90CA0E4882997DCFAE51B5E9564E152830611D2DE5DEED14F1F178"
+            "url": "https://github.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_x64-setup.exe",
+            "sha256": "2A44C13365836D638F210ECACC69FB29A774F20F699100C49387E7E2DDC0FDD5"
         }
     ],
     "platforms": {
-        "darwin-universal": {
+        "darwin-aarch64": {
             "kind": "app-tar-gz",
             "installers": [
                 {
-                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_universal.app.tar.gz",
-                    "sha256": "E02448EFE0E94580C5C5A68CCB925F34E08141D78F4783E53199A7D8558DA943"
+                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_aarch64.app.tar.gz",
+                    "sha256": "35322B5EAC8547F7699F78284C2A439AE4679934E4E6BB4D8EAAD87D1E48CBB7"
                 },
                 {
-                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_universal.app.tar.gz",
-                    "sha256": "E02448EFE0E94580C5C5A68CCB925F34E08141D78F4783E53199A7D8558DA943"
+                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_aarch64.app.tar.gz",
+                    "sha256": "35322B5EAC8547F7699F78284C2A439AE4679934E4E6BB4D8EAAD87D1E48CBB7"
+                }
+            ]
+        },
+        "darwin-x86_64": {
+            "kind": "app-tar-gz",
+            "installers": [
+                {
+                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_x86_64.app.tar.gz",
+                    "sha256": "5E3C097C1FD87DD0FA5956D4A911A9BB331FAF41BEA95EF0A673B7B07A5DAD55"
+                },
+                {
+                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_x86_64.app.tar.gz",
+                    "sha256": "5E3C097C1FD87DD0FA5956D4A911A9BB331FAF41BEA95EF0A673B7B07A5DAD55"
                 }
             ]
         },
@@ -31,30 +44,30 @@
             "kind": "appimage",
             "installers": [
                 {
-                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_amd64.AppImage",
-                    "sha256": "4D32D54E15E08A6878AFC90BC164777D385A8370D8DBC7820DD0E544BFEF1921"
+                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_amd64.AppImage",
+                    "sha256": "538C2CD03F32892794F91C9B75E7209205CE7815A61C5CA608B8737E62538A6E"
                 },
                 {
-                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_amd64.AppImage",
-                    "sha256": "4D32D54E15E08A6878AFC90BC164777D385A8370D8DBC7820DD0E544BFEF1921"
+                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_amd64.AppImage",
+                    "sha256": "538C2CD03F32892794F91C9B75E7209205CE7815A61C5CA608B8737E62538A6E"
                 }
             ],
             "packages": [
                 {
-                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla-0.4.4-1.x86_64.rpm",
-                    "sha256": "F9A56030AC5C37E8A7D3D613FA3BB94B05C93E58074F747BEA152ABDD6A33873"
+                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla-0.5.0-1.x86_64.rpm",
+                    "sha256": "7C8708FA6C1D65A9A616C74EA10E79CA4CF430C90A0EA7DD860EEEAC3F6796F5"
                 },
                 {
-                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla-0.4.4-1.x86_64.rpm",
-                    "sha256": "F9A56030AC5C37E8A7D3D613FA3BB94B05C93E58074F747BEA152ABDD6A33873"
+                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla-0.5.0-1.x86_64.rpm",
+                    "sha256": "7C8708FA6C1D65A9A616C74EA10E79CA4CF430C90A0EA7DD860EEEAC3F6796F5"
                 },
                 {
-                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_amd64.deb",
-                    "sha256": "03B1DBA9871CAED0E2C1A126893FED21F774DA20947F69002ADDFE19E6C89D07"
+                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_amd64.deb",
+                    "sha256": "E6FC2C9E4B6AC72FD15636F6EB6555552BDFA28E9BA79B7163C490EE24C614A1"
                 },
                 {
-                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_amd64.deb",
-                    "sha256": "03B1DBA9871CAED0E2C1A126893FED21F774DA20947F69002ADDFE19E6C89D07"
+                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_amd64.deb",
+                    "sha256": "E6FC2C9E4B6AC72FD15636F6EB6555552BDFA28E9BA79B7163C490EE24C614A1"
                 }
             ]
         },
@@ -62,12 +75,12 @@
             "kind": "exe",
             "installers": [
                 {
-                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_x64-setup.exe",
-                    "sha256": "C4CE0A0B3A90CA0E4882997DCFAE51B5E9564E152830611D2DE5DEED14F1F178"
+                    "url": "https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_x64-setup.exe",
+                    "sha256": "2A44C13365836D638F210ECACC69FB29A774F20F699100C49387E7E2DDC0FDD5"
                 },
                 {
-                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.4.4/Zetla_0.4.4_x64-setup.exe",
-                    "sha256": "C4CE0A0B3A90CA0E4882997DCFAE51B5E9564E152830611D2DE5DEED14F1F178"
+                    "url": "https://github.com/Wastarch/Zetla/releases/download/v0.5.0/Zetla_0.5.0_x64-setup.exe",
+                    "sha256": "2A44C13365836D638F210ECACC69FB29A774F20F699100C49387E7E2DDC0FDD5"
                 }
             ]
         }
