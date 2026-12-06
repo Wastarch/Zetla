@@ -537,7 +537,12 @@ function probeOk(code) {
   return code === "200" || code === "206";
 }
 
-function curlEnv(mode) {
+/** 远端推送模式顺序：Gitee 先直连（经代理常被 TLS 中断），GitHub 先走代理（本机直连不通）。 */
+export function remoteModeOrder(remote) {
+  return String(remote || "").toLowerCase().includes("gitee") ? ["direct", "proxy"] : ["proxy", "direct"];
+}
+
+function proxyEnv(mode) {
   if (mode !== "direct") return process.env;
   return {
     ...process.env,
@@ -554,7 +559,7 @@ function curlEnv(mode) {
 
 function runCurlProbe(args, mode = "proxy") {
   try {
-    return { code: capture("curl", args, { env: curlEnv(mode) }).trim(), reason: "" };
+    return { code: capture("curl", args, { env: proxyEnv(mode) }).trim(), reason: "" };
   } catch (error) {
     if (error && (error.code === "ENOENT" || error.code === "ENOTFOUND")) {
       return { code: "", reason: "", missingCurl: true };
@@ -1021,18 +1026,90 @@ async function makeManifest(state) {
   console.log("[manifesting] latest.json 已生成，sha256 全部一致");
 }
 
-async function pushManifest(state) {
-  const version = state.version;
-  const changed = capture("git", ["diff", "--name-only", "--", "latest.json"]).trim();
-  if (!changed) {
-    console.log("[pushing] latest.json 没有变化，跳过提交");
+/** 单次推送：用管道捕获输出，失败时才能判定是网络层还是凭据/分支保护问题。 */
+function pushOnce(remote, branch, mode) {
+  const label = mode === "direct" ? "直连" : "代理";
+  try {
+    const out = execFileSync("git", ["push", remote, branch], {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: proxyEnv(mode),
+    });
+    return { ok: true, label, text: String(out || "") };
+  } catch (error) {
+    const text = [error && error.stdout, error && error.stderr]
+      .map((v) => (v ? String(v) : ""))
+      .filter(Boolean)
+      .join("\n") || errorText(error);
+    return { ok: false, label, text };
+  }
+}
+
+/** 查远端分支当前的提交；也按「直连 / 代理」互为主备。 */
+function remoteBranchSha(remote, branch = "main") {
+  for (const mode of remoteModeOrder(remote)) {
+    try {
+      const out = capture("git", ["ls-remote", remote, `refs/heads/${branch}`], { env: proxyEnv(mode) });
+      const sha = String(out).trim().split(/\s+/)[0] || "";
+      if (sha) return sha;
+    } catch {
+      // 换下一种模式
+    }
+  }
+  return "";
+}
+
+/** 推一个远端，按 remoteModeOrder 在「直连 / 代理」间互为主备。 */
+function pushRemote(remote, branch = "main") {
+  const modes = remoteModeOrder(remote);
+  let lastReason = "";
+  for (let i = 0; i < modes.length; i++) {
+    const result = pushOnce(remote, branch, modes[i]);
+    if (result.ok) {
+      const tail = result.text.trim().split("\n").map((s) => s.trim()).filter(Boolean).pop();
+      console.log(`[pushing] ${remote}: ${tail && !/^To\s/.test(tail) ? tail : "已推送 / 已是最新"}`);
+      return;
+    }
+    const reason = result.text.split("\n").map((s) => s.trim()).filter(Boolean).pop() || "";
+    lastReason = reason || lastReason;
+    if (!looksLikeNetworkError(result.text)) {
+      fail("pushing", "E_PUSH", `git push ${remote} ${branch} 失败（${result.label}）`, (reason || "检查远端凭据与分支保护").slice(0, 300));
+    }
+    const next = modes[i + 1];
+    if (next) {
+      console.log(`[pushing] ${remote}: ${result.label}失败（${reason.slice(0, 90)}），改用${next === "direct" ? "直连" : "代理"}重试`);
+    }
+  }
+  // 网络代理常在校验推送响应时断连：报错但引用其实已更新，先复核再判定失败。
+  const head = capture("git", ["rev-parse", "HEAD"]).trim();
+  const remoteSha = remoteBranchSha(remote, branch);
+  if (remoteSha && remoteSha === head) {
+    console.log(`[pushing] ${remote}: 报错但远端已收到 ${head.slice(0, 7)}（响应读取被中断），视为成功`);
     return;
   }
-  run("git", ["add", "latest.json"]);
-  run("git", ["commit", "-m", releaseCommitMessage(version)]);
-  run("git", ["push", "origin", "main"]);
-  run("git", ["push", "gitee", "main"]);
-  console.log(`[pushing] 已推送 ${releaseCommitMessage(version)} 到两端 main`);
+  fail(
+    "pushing",
+    "E_NET",
+    `git push ${remote} ${branch} 在网络层失败：${lastReason}`,
+    "代理与直连都不通：确认代理端口在监听、或网络恢复后重跑 npm run release:resume（最新清单已提交，不会重复提交）",
+  );
+}
+
+async function pushManifest(state) {
+  const version = state.version;
+  const message = releaseCommitMessage(version);
+  const changed = capture("git", ["diff", "--name-only", "--", "latest.json"]).trim();
+  if (changed) {
+    run("git", ["add", "latest.json"]);
+    run("git", ["commit", "-m", message]);
+  } else {
+    console.log("[pushing] latest.json 无未提交变化（可能上次已提交），只核对两端远端");
+  }
+  for (const remote of ["origin", "gitee"]) {
+    pushRemote(remote, "main");
+  }
+  console.log(`[pushing] 已推送 ${message} 到两端 main`);
 }
 
 async function dryRun(version, opts) {

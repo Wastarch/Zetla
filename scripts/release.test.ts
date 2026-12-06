@@ -23,6 +23,7 @@ import {
   probeModeOrder,
   rangeProbeArgs,
   releaseCommitMessage,
+  remoteModeOrder,
   rollbackCommitMessage,
   sha256OfFile,
   validateArtifactSet,
@@ -201,6 +202,16 @@ check(probeModeOrder("not-a-url")[0] === "proxy", "非法 URL 默认代理优先
 check(
   looksLikeNetworkError("curl: (35) schannel: failed to receive handshake, SSL/TLS connection failed"),
   "识别 schannel TLS 握手失败",
+);
+
+// ---------- 远端推送模式顺序（推送与回验同理：Gitee 直连、GitHub 代理） ----------
+check(remoteModeOrder("gitee")[0] === "direct", "推送 gitee 先直连（经代理 TLS 常被中断）");
+check(remoteModeOrder("gitee").includes("proxy"), "推送 gitee 直连失败回退代理");
+check(remoteModeOrder("origin")[0] === "proxy", "推送 origin 先走代理（本机直连 GitHub 不通）");
+check(remoteModeOrder("origin").includes("direct"), "推送 origin 代理失败回退直连");
+check(
+  looksLikeNetworkError("fatal: unable to access 'https://gitee.com/x.git/': TLS connect error: error:0A000126:SSL routines::unexpected eof while reading"),
+  "识别 git push 的 TLS unexpected eof",
 );
 
 const probeHead = headProbeArgs("https://example.com/a.exe", "NUL");
