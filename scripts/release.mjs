@@ -258,6 +258,38 @@ function jsonCapture(cmd, args = []) {
   return JSON.parse(capture(cmd, args));
 }
 
+/** 判断 gh / fetch 的失败是否是网络层（代理未启动、代理端口不通、DNS、超时等），而非业务错误。 */
+export function looksLikeNetworkError(text) {
+  const value = String(text || "");
+  return /proxyconnect|dial tcp|connection refused|actively refused|connection reset|socket hang up|EOF|timed out|timeout|TLS handshake|Could not resolve|no such host|network is unreachable/i.test(value);
+}
+
+function errorText(error) {
+  const stderr = error && error.stderr ? String(error.stderr) : "";
+  const stdout = error && error.stdout ? String(error.stdout) : "";
+  const message = error && error.message ? String(error.message) : String(error || "");
+  return `${stderr}${stdout}${message}`.trim();
+}
+
+/** 发布前先确认 GitHub 可达；不可达时给出可操作的 E_NET，而不是被误判成「Release 不存在」。 */
+function assertGithubReachable() {
+  try {
+    capture("gh", ["api", `repos/${REPO}`, "--jq", ".full_name"]);
+  } catch (error) {
+    const text = errorText(error);
+    if (looksLikeNetworkError(text)) {
+      const first = text.split("\n").map((s) => s.trim()).find(Boolean) || "未知网络错误";
+      fail(
+        "publishing",
+        "E_NET",
+        `无法连接 GitHub：${first}`,
+        "检查 HTTPS_PROXY / HTTP_PROXY 是否指向正在监听的代理（端口未监听会报 proxyconnect ... refused）；启动代理或清空这两个变量后重试",
+      );
+    }
+    throw error;
+  }
+}
+
 function stateFile() {
   return abs(".release/state.json");
 }
@@ -746,10 +778,16 @@ async function publish(state) {
   const version = state.version;
   const tag = `v${version}`;
   const assets = state.artifacts.map((a) => abs(`build/installer/Zetla_${version}/${a.name}`));
+  assertGithubReachable();
   let githubExists = true;
   try {
     capture("gh", ["release", "view", tag, "--repo", REPO, "--json", "id"]);
-  } catch {
+  } catch (error) {
+    const text = errorText(error);
+    if (looksLikeNetworkError(text)) {
+      assertGithubReachable();
+      fail("publishing", "E_GH", `查询 GitHub Release 失败：${text.split("\n").map((s) => s.trim()).find(Boolean) || ""}`, "确认 gh 可用后重试");
+    }
     githubExists = false;
   }
   if (!githubExists) {

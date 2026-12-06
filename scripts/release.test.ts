@@ -13,6 +13,7 @@ import {
   extractReleaseSection,
   gatePromptMatches,
   giteeOverSize,
+  looksLikeNetworkError,
   manifestUrls,
   nextPhase,
   parseArgs,
@@ -164,6 +165,19 @@ check(buildPlatforms(true).join(",") === "linux,macos", "--local-windows 只调�
 check(!buildPlatforms(true).includes("windows"), "--local-windows 不触发 Windows 云构建");
 
 // ---------- 哈希 ----------
+
+// ---------- 网络错误识别（避免把代理故障误判成 Release 不存在） ----------
+check(
+  looksLikeNetworkError(
+    'Post "https://api.github.com/repos/Wastarch/Zetla/releases": proxyconnect tcp: dial tcp 127.0.0.1:7890: connectex: No connection could be made because the target machine actively refused it.',
+  ),
+  "识别 proxyconnect / 端口未监听",
+);
+check(looksLikeNetworkError("failed to get run: Get \"https://api.github.com/...\": EOF"), "识别 EOF");
+check(looksLikeNetworkError("dial tcp 20.247.166.64:443: i/o timeout"), "识别 dial tcp 超时");
+check(!looksLikeNetworkError("release not found"), "release 不存在不算网络错误");
+check(!looksLikeNetworkError("HTTP 401: Bad credentials"), "鉴权失败不算网络错误");
+check(!looksLikeNetworkError(""), "空文本不算网络错误");
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "zetla-release-"));
 try {
