@@ -60,11 +60,19 @@ fn is_tree_aux_file(name: &str) -> bool {
     TREE_AUX_SUFFIXES.iter().any(|s| n.ends_with(s))
 }
 
-/// 需要跳过的名字：show_hidden=true 时全部放行（用户明确选择「真正显示所有文件」，
-/// 含 .git 与 node_modules；仅受 MAX_ENTRIES / MAX_DEPTH 兜底约束）。
-/// 默认口径跳过重型目录与所有点号项（含 .git）。
+/// 需要跳过的名字：
+/// - `.git` **恒跳过**（无视 show_hidden）：版本库内部不是项目文件，且 Zetla 自己的
+///   Diff 审阅快照物化在 `<git-dir>/zetla/review/<hash>/after|before/`，一旦进树，
+///   引用索引会把快照里的 references.bib 当成第二份 / 第三份项目文献（重复分组 +
+///   重复 key），主文件启发式还可能挑到快照里的 main.tex；对象库也会吃满 5000 条上限。
+/// - show_hidden=true 时其余全部放行（用户明确选择「真正显示所有文件」，含
+///   node_modules 与其它点号项；仅受 MAX_ENTRIES / MAX_DEPTH 兜底约束）。
+/// - 默认口径跳过重型目录与所有点号项。
 /// 与前端 src/project/hiddenFiles.ts shouldSkipTreeName 同规则。
 pub(crate) fn skip_name(name: &str, show_hidden: bool) -> bool {
+    if name == ".git" {
+        return true;
+    }
     if show_hidden {
         return false;
     }
@@ -1172,27 +1180,28 @@ mod tests {
     }
 
     #[test]
-    fn scan_show_hidden_shows_everything_including_git_and_heavy_dirs() {
+    fn scan_show_hidden_shows_everything_but_git() {
         let root = tmp_root("scan_hidden");
         std::fs::create_dir_all(root.join(".git/objects")).unwrap();
+        std::fs::create_dir_all(root.join(".git/zetla/review/h1/after")).unwrap();
         std::fs::create_dir_all(root.join(".ltex")).unwrap();
         std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
         std::fs::write(root.join(".hidden.tex"), "x").unwrap();
         std::fs::write(root.join(".ltex/config.json"), "{}").unwrap();
         std::fs::write(root.join(".git/objects/junk"), "x").unwrap();
+        std::fs::write(root.join(".git/zetla/review/h1/after/references.bib"), "x").unwrap();
+        std::fs::write(root.join("references.bib"), "x").unwrap();
         std::fs::write(root.join("node_modules/pkg/a.tex"), "x").unwrap();
 
         let tree = scan_project_inner_opts(root.to_str().unwrap(), true).unwrap();
         let names: Vec<&str> = tree.nodes.iter().map(|n| n.name.as_str()).collect();
         assert!(names.contains(&".hidden.tex"), "点号文件应显示");
         assert!(names.contains(&".ltex"), "点号目录应显示");
-        assert!(names.contains(&".git"), "M1-40：.git 全部放行");
-        assert!(names.contains(&"node_modules"), "M1-40：重型目录全部放行");
-        let git = tree.nodes.iter().find(|n| n.name == ".git").unwrap();
         assert!(
-            git.children.as_ref().unwrap().iter().any(|n| n.name == "objects"),
-            ".git 递归放行",
+            !names.contains(&".git"),
+            ".git 恒跳过：其 Diff 审阅快照会让 references.bib 出现重复副本"
         );
+        assert!(names.contains(&"node_modules"), "M1-40：重型目录全部放行");
         let nm = tree.nodes.iter().find(|n| n.name == "node_modules").unwrap();
         assert!(
             nm.children.as_ref().unwrap().iter().any(|n| n.name == "pkg"),
@@ -1200,6 +1209,21 @@ mod tests {
         );
         let ltex = tree.nodes.iter().find(|n| n.name == ".ltex").unwrap();
         assert!(ltex.children.as_ref().unwrap().iter().any(|n| n.name == "config.json"));
+
+        // 全树只有项目根的一份 references.bib（快照副本不进来）
+        let mut bib_count = 0;
+        fn count_bib(nodes: &[ProjectNode], n: &mut usize) {
+            for node in nodes {
+                if node.node_type == "file" && node.name == "references.bib" {
+                    *n += 1;
+                }
+                if let Some(ch) = &node.children {
+                    count_bib(ch, n);
+                }
+            }
+        }
+        count_bib(&tree.nodes, &mut bib_count);
+        assert_eq!(bib_count, 1, "references.bib 只应出现一次");
     }
 
     #[test]

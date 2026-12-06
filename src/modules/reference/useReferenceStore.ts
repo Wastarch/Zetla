@@ -8,6 +8,7 @@ import { useProjectStore, extOf } from "@/project/useProject";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { projectApi } from "@/ipc/invoke";
 import { mergeBibPaths, pathKey } from "@/modules/zotero/zoteroSync";
+import { isVcsInternalPath } from "@/project/hiddenFiles";
 import { scanCitesForIndex } from "./lintLogic";
 import type { ProjectNode } from "@/types";
 
@@ -17,19 +18,21 @@ export interface CiteRef {
   line: number;
 }
 
-/** 递归收集项目树内所有 .bib 文件绝对路径 */
+/** 递归收集项目树内所有 .bib 文件绝对路径（`.git` 内部快照副本不算项目文献） */
 function collectBibFiles(nodes: ProjectNode[] | undefined, out: string[]): void {
   if (!nodes) return;
   for (const node of nodes) {
+    if (isVcsInternalPath(node.path)) continue; // 版本库内部（含 Diff 审阅快照）：整棵子树跳过
     if (node.type === "file" && extOf(node.name) === "bib") out.push(node.path);
     else if (node.type === "dir" && node.children) collectBibFiles(node.children, out);
   }
 }
 
-/** 递归收集项目树内所有 .tex / .ltx 文件绝对路径 */
+/** 递归收集项目树内所有 .tex / .ltx 文件绝对路径（同上，跳过 `.git` 快照副本） */
 function collectTexFiles(nodes: ProjectNode[] | undefined, out: string[]): void {
   if (!nodes) return;
   for (const node of nodes) {
+    if (isVcsInternalPath(node.path)) continue;
     const e = extOf(node.name);
     if (node.type === "file" && (e === "tex" || e === "ltx")) out.push(node.path);
     else if (node.type === "dir" && node.children) collectTexFiles(node.children, out);
