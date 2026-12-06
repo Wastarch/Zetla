@@ -365,7 +365,10 @@ async function giteeRequest(method, apiPath, body, asJson = true) {
 async function giteeRelease(version) {
   const tagPath = `/repos/${REPO}/releases/tags/v${version}`;
   try {
-    return await giteeRequest("GET", tagPath, null);
+    const existing = await giteeRequest("GET", tagPath, null);
+    // Gitee 对不存在的 tag 可能返回 200 + 空 body（giteeRequest 得 null），
+    // 只有拿到带 id 的对象才算已存在，否则继续走创建流程。
+    if (existing && existing.id) return existing;
   } catch (error) {
     if (!(error instanceof ReleaseError) || !error.message.includes("HTTP 404")) throw error;
   }
@@ -689,6 +692,9 @@ async function publish(state) {
   state.releases.github = tag;
 
   const giteeReleaseInfo = await giteeRelease(version);
+  if (!giteeReleaseInfo || !giteeReleaseInfo.id) {
+    fail("publishing", "E_GITEE", "Gitee Release 创建后未返回 id", "检查 GITEE_TOKEN 是否有仓库 releases 权限，或到 Gitee 网页确认 Release 是否已建");
+  }
   state.releases.gitee = giteeReleaseInfo.id;
   for (const file of assets) {
     await giteeUpload(giteeReleaseInfo.id, file);
@@ -812,6 +818,10 @@ async function main(argv) {
   if (opts.rollback) {
     await rollback(opts.rollback);
     return;
+  }
+  if (!opts.version && opts.resume) {
+    const saved = readState();
+    if (saved?.version) opts.version = saved.version;
   }
   if (!opts.version) {
     console.error("\n[release] 缺少版本号（--help 看用法）\n");
