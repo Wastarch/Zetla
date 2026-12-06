@@ -546,9 +546,15 @@ async function buildAll(state, opts) {
       console.log(`[building] ${platform}: run ${prior.databaseId}（已确认）`);
       continue;
     }
-    const match = listRuns(file, 10).find(
-      (r) => r.headSha === state.commit && new Date(r.createdAt).getTime() >= dispatchedAt - 60000,
-    );
+    // 刚 dispatch 的 run 需要等它出现在列表里；只按时间窗口匹配，不比对 headSha——
+    // workflow_dispatch 的 head_sha 是触发时的 main HEAD，可能与 checkout 的 commit 不同。
+    let match = null;
+    for (let attempt = 0; attempt < 8 && !match; attempt++) {
+      if (attempt > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+      match = listRuns(file, 10).find(
+        (r) => new Date(r.createdAt).getTime() >= dispatchedAt - 60000,
+      );
+    }
     if (!match) {
       fail("building", "E_RUN", `找不到 ${file} 对应的构建 run`, "在 Actions 页面确认工作流是否被触发");
     }
