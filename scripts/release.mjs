@@ -261,7 +261,7 @@ function jsonCapture(cmd, args = []) {
 /** 判断 gh / fetch 的失败是否是网络层（代理未启动、代理端口不通、DNS、超时等），而非业务错误。 */
 export function looksLikeNetworkError(text) {
   const value = String(text || "");
-  return /proxyconnect|dial tcp|connection refused|actively refused|connection reset|socket hang up|EOF|timed out|timeout|TLS handshake|Could not resolve|no such host|network is unreachable/i.test(value);
+  return /proxyconnect|dial tcp|connection refused|actively refused|couldn'?t connect|could not connect|failed to connect|connection reset|socket hang up|EOF|timed out|timeout|TLS handshake|SSL\/TLS|schannel|Could not resolve|no such host|network is unreachable/i.test(value);
 }
 
 function errorText(error) {
@@ -508,19 +508,106 @@ async function extractReleaseBody(version) {
   return extractReleaseSection(md, version);
 }
 
+export function rangeProbeArgs(url, nullDevice = "NUL") {
+  return ["-sS", "-L", "--max-time", "25", "-o", nullDevice, "-r", "0-0", "-w", "%{http_code}", url];
+}
+
+/** HEAD 探活：Gitee 的 foruda 附件服务忽略 Range（`-r 0-1` 会回全量），HEAD 才不浪费带宽。 */
+export function headProbeArgs(url, nullDevice = "NUL") {
+  return ["-sS", "-I", "-L", "--max-time", "20", "-o", nullDevice, "-w", "%{http_code}", url];
+}
+
+/** 探活模式顺序：Gitee 走直连（经代理常 TLS 握手失败），GitHub 走代理（直连不通）。 */
+export function probeModeOrder(url) {
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = "";
+  }
+  const domestic = /(^|\.)gitee\.com$/i.test(host);
+  return domestic ? ["direct", "proxy"] : ["proxy", "direct"];
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function probeOk(code) {
+  return code === "200" || code === "206";
+}
+
+function curlEnv(mode) {
+  if (mode !== "direct") return process.env;
+  return {
+    ...process.env,
+    HTTPS_PROXY: "",
+    HTTP_PROXY: "",
+    ALL_PROXY: "",
+    https_proxy: "",
+    http_proxy: "",
+    all_proxy: "",
+    NO_PROXY: "*",
+    no_proxy: "*",
+  };
+}
+
+function runCurlProbe(args, mode = "proxy") {
+  try {
+    return { code: capture("curl", args, { env: curlEnv(mode) }).trim(), reason: "" };
+  } catch (error) {
+    if (error && (error.code === "ENOENT" || error.code === "ENOTFOUND")) {
+      return { code: "", reason: "", missingCurl: true };
+    }
+    // curl 非零退出时仍可能已拿到状态码（如 Gitee 忽略 Range 后被 --max-time 中断）
+    const out = error && error.stdout ? String(error.stdout).trim() : "";
+    const first = errorText(error).split("\n").map((s) => s.trim()).find(Boolean) || "curl 执行失败";
+    return { code: out, reason: first };
+  }
+}
+
+/** 用 curl 探活：curl 会读 HTTPS_PROXY/HTTP_PROXY，而 Node 内置 fetch（undici）默认不读，直连 GitHub 必超时。 */
+async function probeDownloadByFetch(url) {
+  try {
+    const res = await fetch(url, { headers: { Range: "bytes=0-0" } });
+    return { ok: res.status === 200 || res.status === 206, reason: `HTTP ${res.status}` };
+  } catch (error) {
+    return { ok: false, reason: (errorText(error) || "fetch 请求失败").slice(0, 160) };
+  }
+}
+
+async function probeDownload(url) {
+  const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
+  let lastReason = "";
+  for (const mode of probeModeOrder(url)) {
+    const label = mode === "direct" ? "直连" : "代理";
+    const head = runCurlProbe(headProbeArgs(url, nullDevice), mode);
+    if (head.missingCurl) return probeDownloadByFetch(url);
+    if (probeOk(head.code)) return { ok: true, reason: `HEAD ${head.code}（${label}）` };
+
+    const range = runCurlProbe(rangeProbeArgs(url, nullDevice), mode);
+    if (probeOk(range.code)) return { ok: true, reason: `Range ${range.code}（${label}）` };
+
+    lastReason = range.reason || head.reason || `HEAD ${head.code || "?"} / Range ${range.code || "?"}`;
+  }
+  return { ok: false, reason: lastReason.slice(0, 180) };
+}
+
 async function rangeCheckAll(urls) {
   for (const url of urls) {
     let ok = false;
-    for (let attempt = 0; attempt < 5 && !ok; attempt++) {
-      try {
-        const res = await fetch(url, { headers: { Range: "bytes=0-0" } });
-        ok = res.status === 200 || res.status === 206;
-      } catch {
-        ok = false;
-      }
+    let reason = "";
+    for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+      if (attempt > 0) sleepSync(1500 * attempt);
+      const probe = await probeDownload(url);
+      ok = probe.ok;
+      if (probe.reason) reason = probe.reason;
     }
     if (!ok) {
-      fail("publishing", "E_DOWNLOAD", `Release 附件下载回验失败：${url}`, "附件未生效前绝不写 latest.json");
+      const hint = looksLikeNetworkError(reason)
+        ? "这是本机网络/代理问题，不是附件缺失：确认代理端口在监听后重跑 npm run release:resume"
+        : "附件未生效前绝不写 latest.json；确认该 URL 能在浏览器下载后重跑 npm run release:resume";
+      fail("publishing", "E_DOWNLOAD", `Release 附件下载回验失败：${url}（${reason}）`, hint);
     }
     console.log(`  [OK] ${url}`);
   }

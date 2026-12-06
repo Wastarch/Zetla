@@ -13,11 +13,14 @@ import {
   extractReleaseSection,
   gatePromptMatches,
   giteeOverSize,
+  headProbeArgs,
   looksLikeNetworkError,
   manifestUrls,
   nextPhase,
   parseArgs,
   platformKeyFor,
+  probeModeOrder,
+  rangeProbeArgs,
   releaseCommitMessage,
   rollbackCommitMessage,
   sha256OfFile,
@@ -178,6 +181,43 @@ check(looksLikeNetworkError("dial tcp 20.247.166.64:443: i/o timeout"), "识别 
 check(!looksLikeNetworkError("release not found"), "release 不存在不算网络错误");
 check(!looksLikeNetworkError("HTTP 401: Bad credentials"), "鉴权失败不算网络错误");
 check(!looksLikeNetworkError(""), "空文本不算网络错误");
+
+// ---------- 下载回验（curl 探活，能读代理变量；HEAD 优先，Range 兜底） ----------
+// ---------- 探活模式顺序（Gitee 直连优先，GitHub 代理优先） ----------
+check(
+  probeModeOrder("https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/a.exe")[0] === "direct",
+  "Gitee 附件先直连（经代理常 TLS 握手失败）",
+);
+check(
+  probeModeOrder("https://github.com/Wastarch/Zetla/releases/download/v0.5.0/a.exe")[0] === "proxy",
+  "GitHub 附件先走代理（直连不通）",
+);
+check(
+  probeModeOrder("https://gitee.com/Wastarch/Zetla/releases/download/v0.5.0/a.exe").includes("proxy"),
+  "Gitee 直连失败时回退代理",
+);
+check(probeModeOrder("not-a-url")[0] === "proxy", "非法 URL 默认代理优先");
+check(
+  looksLikeNetworkError("curl: (35) schannel: failed to receive handshake, SSL/TLS connection failed"),
+  "识别 schannel TLS 握手失败",
+);
+
+const probeHead = headProbeArgs("https://example.com/a.exe", "NUL");
+check(probeHead.includes("-I"), "HEAD 探活使用 -I（Gitee foruda 忽略 Range，避免拉全量）");
+check(!probeHead.includes("-r"), "HEAD 探活不带 Range");
+check(probeHead[probeHead.length - 1] === "https://example.com/a.exe", "HEAD 探活 URL 位于参数末尾");
+check(probeHead.includes("-L"), "HEAD 探活跟随重定向");
+
+const probe = rangeProbeArgs("https://example.com/a.exe", "NUL");
+check(probe.includes("-L"), "range 探活跟随重定向（GitHub asset 会 302 到 objects.*）");
+check(probe.includes("-r") && probe.includes("0-0"), "range 探活只要首字节区间");
+check(probe.includes("%{http_code}"), "range 探活输出 HTTP 状态码");
+check(probe[probe.length - 1] === "https://example.com/a.exe", "range 探活 URL 位于参数末尾");
+check(
+  looksLikeNetworkError("curl: (7) Failed to connect to 127.0.0.1 port 7890 after 0 ms: Couldn't connect to server"),
+  "识别 curl 连接失败",
+);
+check(looksLikeNetworkError("curl: (28) Operation timed out after 45000 milliseconds"), "识别 curl 超时");
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "zetla-release-"));
 try {
