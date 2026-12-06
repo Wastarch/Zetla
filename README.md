@@ -9,7 +9,7 @@
 [![Windows](https://img.shields.io/badge/Windows-Supported-0078D6?logo=windows&logoColor=white)](https://github.com/Wastarch/Zetla/releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-Supported-FCC624?logo=linux&logoColor=white)](https://github.com/Wastarch/Zetla/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Supported-000000?logo=apple&logoColor=white)](https://github.com/Wastarch/Zetla/releases/latest)
-[![Version](https://img.shields.io/badge/Version-v0.4.4-FF6B6B)](https://github.com/Wastarch/Zetla/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v0.5.0-FF6B6B)](https://github.com/Wastarch/Zetla/releases/latest)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-0E4C92)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Built%20with-Tauri-24C8D8?logo=tauri&logoColor=white)](https://tauri.app)
 [![Language](https://img.shields.io/badge/Language-Rust%20%2F%20TS-DEA584)](https://www.rust-lang.org)
@@ -29,7 +29,7 @@
 
 ## 快速上手 🚀
 
-只需 8 步，立刻开始写 LaTeX：
+只需 9 步，立刻开始写 LaTeX：
 
 1. **安装 Zetla** 💾：从 [Releases](https://github.com/Wastarch/Zetla/releases/latest) 下载对应平台的安装包 —— Windows `.exe`、Linux `.AppImage` / `.deb` / `.rpm`、macOS `.dmg`（详见[使用指南 · 安装](docs/使用指南.md#安装)）。
 2. **准备 TeX 环境** 🧰：首次启动自动检测；未安装可在引导面板一键安装 TeX Live，或接管已有安装（见[使用指南 · 首次启动](docs/使用指南.md#首次启动准备-tex-环境)）。
@@ -39,6 +39,7 @@
 6. **查看 PDF** 👁️：编译后右侧自动预览，支持源码 ↔ PDF 双向跳转。
 7. **插图与画图** 📐：拖入图片自动生成 `figure` 环境；需要示意图时切到侧栏「绘图」，在 TikZ 画布上拖图元、调样式，导出 PNG / SVG / PDF 或直接插入正文（见[使用指南 · 绘图](docs/使用指南.md#绘图tikz)）。
 8. **管文献** 📚：有 Zotero 的话在设置里开启联动，题录自动同步进项目 `.bib`；`Ctrl+Alt+K` 唤起引用浮层搜索、多选、插入，没进 `.bib` 的条目自动补写，项目里还没有 `.bib` 也会自动新建 `references.bib`（见[使用指南 · Zotero 联动](docs/使用指南.md#zotero-联动)）。
+9. **管版本** 🌿：侧栏「源代码管理」打开 Git 工作台，初始化 / 提交 / 分支 / 远程 / 储藏 / 历史都在应用内完成；在提交详情里还能对照源码与 PDF 排版差异（见[使用指南 · Git 工作台](docs/使用指南.md#git-工作台)）。
 
 > [!TIP]
 > 需要执行 `latexmk`、`tlmgr` 或 git 时，打开底部日志面板的「终端」页签即可；终端 PATH 与编译引擎同源，支持多会话与独立终端设置。
@@ -54,6 +55,8 @@ Zetla 把 LaTeX 写作拆成一组**可视化面板**，覆盖项目管理、编
 | 公式/符号面板 · 表格编辑 | 图片附件 · 拼图布局 | 画布 ↔ 源码双向 · 控制点编辑 · 导出插入 |
 | 📚 Zotero / 参考文献 | 💻 内置终端 | 🧩 模板库 |
 | Zotero 联动 · 插入即写 · BibTeX 管理 | 多会话 · 终端设置 · 复用编译环境 | 7 套内置 · 制作向导 · zip 导入导出 |
+| 🌿 Git 工作台 | 🎨 风格主题（预览版） | 🌱 TeX 环境 |
+| 更改 / 图谱 / 分支 / 远程 / 储藏 / 历史 · 源码与 PDF 差异 | 亮暗主题 · `.zetla-theme` 主题包导入 | 启动检测 · 一键装 TeX Live |
 | 🔄 自动更新 | 🎨 主题外观 | 🖥️ 跨平台 |
 | 三平台自更新 · 双源回退 · TeX 环境引导 | 亮暗主题 · 自定义标题栏 | Windows · Linux · macOS |
 
@@ -77,6 +80,7 @@ Zetla 把 LaTeX 写作拆成一组**可视化面板**，覆盖项目管理、编
 | 中文 / GBK 编码零乱码（自动处理） | ✅ 自动 | ⚠️ | ⚠️ 手动 | ⚠️ 手动 |
 | 代码片段面板（可复用块管理） | ✅ 内置 | ⚠️ | ✅ | ✅ snippets |
 | 拖拽排序（标签页 / 项目树）· 编译输出目录 | ✅ 内置 | ❌ | ❌ | ⚠️ 需插件 |
+| 内置 Git 工作台（更改 / 图谱 / 分支 / 远程 / 储藏 / 历史 + PDF 排版差异审阅） | ✅ 内置（预览版） | ❌ | ⚠️ 需配插件 | ⚠️ 需配插件 |
 
 > [!TIP]
 > Zetla 的核心差异：**把公式、符号、拼图、绘图、编译、参考文献都做成开箱即用的面板**，加上首次启动自动引导 TeX 环境、中文 / GBK 零乱码——专为"不想折腾环境、又要桌面级体验"的中文 LaTeX 用户设计。绘图模块的 TikZ 源码始终是唯一真源：画布上的每一次拖拽都以最小补丁写回源码，与键盘编辑共用同一条撤销栈。文献侧则直接读 Zotero 本地 API（只读，不写回你的文献库）：题录改了 `.bib` 跟着变，插入引用时缺条目自动补写，`\cite` 还能反查回 Zotero。
@@ -89,7 +93,7 @@ Zetla 把 LaTeX 写作拆成一组**可视化面板**，覆盖项目管理、编
 | :--- | :--- |
 | [更新日志](docs/release_notes/RELEASE_NOTES.md) | 各版本亮点、改进修复、安装升级与已知限制 |
 | [功能介绍（完整）](docs/功能介绍.md) | 全部功能逐项说明（含 Zotero 联动、绘图、拼图、可编排编译） |
-| [使用指南（完整）](docs/使用指南.md) | 安装（三平台）、环境准备、编辑、编译、终端、绘图、公式、表格、拼图、Zotero 联动、PDF 等全部用法与快捷键 |
+| [使用指南（完整）](docs/使用指南.md) | 安装（三平台）、环境准备、编辑、编译、终端、Git 工作台、主题、绘图、公式、表格、拼图、Zotero 联动、PDF 等全部用法与快捷键 |
 | [常见问题](docs/常见问题.md) | 安装与更新、编译、绘图、模板、拼图、Zotero 联动等高频疑问 |
 | [从源码运行](docs/从源码运行.md) | 构建环境、打包、发版与更新清单、版本号与测试、目录结构 |
 
