@@ -70,7 +70,7 @@ export function nextPhase(phase) {
 }
 
 export function parseArgs(argv) {
-  const opts = { assets: [], resume: false, dryRun: false, status: false, help: false };
+  const opts = { assets: [], resume: false, dryRun: false, status: false, help: false, localWindows: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const take = () => {
@@ -81,6 +81,9 @@ export function parseArgs(argv) {
     switch (arg) {
       case "--resume":
         opts.resume = true;
+        break;
+      case "--local-windows":
+        opts.localWindows = true;
         break;
       case "--dry-run":
       case "-n":
@@ -474,20 +477,78 @@ async function preflight(state, opts) {
   console.log(`[preflight] 版本 ${version} / 提交 ${state.commit.slice(0, 12)}`);
 }
 
-async function buildAll(state) {
+export function buildPlatforms(localWindows = false) {
+  return Object.keys(WORKFLOWS).filter((platform) => !(localWindows && platform === "windows"));
+}
+
+function listRuns(file, limit = 20) {
+  const args = [
+    "run", "list", "--repo", REPO, "--workflow", file, "--limit", String(limit),
+    "--json", "databaseId,headSha,status,conclusion,createdAt",
+  ];
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return jsonCapture("gh", args);
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    }
+  }
+  throw lastError;
+}
+
+async function buildAll(state, opts) {
+  const localWindows = Boolean(opts?.localWindows || state.localWindows);
+  if (localWindows) state.localWindows = true;
   const inputs = workflowInputs(state.version, state.commit, state.signer);
+
+  if (localWindows) {
+    delete state.runs.windows;
+    const localExe = abs(`build/installer/Zetla_${state.version}_x64-setup.exe`);
+    if (!existsSync(localExe)) {
+      fail("building", "E_LOCAL_WIN", `缺少本地 Windows 产物：${localExe}`, "先执行 npm run package:win，再重跑本命令");
+    }
+    state.localExe = localExe;
+    console.log(`[building] windows: 使用本地产物 ${localExe}`);
+  }
+
+  const reused = new Map();
   const dispatchedAt = Date.now();
-  for (const [file, input] of Object.entries(inputs)) {
+  for (const platform of buildPlatforms(localWindows)) {
+    const file = WORKFLOWS[platform];
+    if (state.runs[platform]) {
+      reused.set(platform, { databaseId: state.runs[platform] });
+      console.log(`[building] ${platform}: 复用 state 中 run ${state.runs[platform]}`);
+      continue;
+    }
+    if (localWindows) {
+      const match = listRuns(file).find((r) => r.headSha === state.commit && r.conclusion === "success");
+      if (match) {
+        state.runs[platform] = match.databaseId;
+        reused.set(platform, match);
+        console.log(`[building] ${platform}: 复用已成功 run ${match.databaseId}`);
+        continue;
+      }
+    }
     const args = ["workflow", "run", file, "--repo", REPO];
-    for (const [k, v] of Object.entries(input)) args.push("-f", `${k}=${v}`);
+    for (const [k, v] of Object.entries(inputs[file])) args.push("-f", `${k}=${v}`);
     run("gh", args);
   }
-  for (const [platform, file] of Object.entries(WORKFLOWS)) {
-    const runs = jsonCapture("gh", [
-      "run", "list", "--repo", REPO, "--workflow", file, "--limit", "10",
-      "--json", "databaseId,headSha,status,conclusion,createdAt",
-    ]);
-    const match = runs.find((r) => r.headSha === state.commit && new Date(r.createdAt).getTime() >= dispatchedAt - 60000);
+
+  for (const platform of buildPlatforms(localWindows)) {
+    const file = WORKFLOWS[platform];
+    const prior = reused.get(platform);
+    if (prior) {
+      if (prior.conclusion && prior.conclusion !== "success") {
+        fail("building", "E_RUN", `${platform} run ${prior.databaseId} 失败`, "在 Actions 页面确认失败原因后清理该 run id");
+      }
+      console.log(`[building] ${platform}: run ${prior.databaseId}（已确认）`);
+      continue;
+    }
+    const match = listRuns(file, 10).find(
+      (r) => r.headSha === state.commit && new Date(r.createdAt).getTime() >= dispatchedAt - 60000,
+    );
     if (!match) {
       fail("building", "E_RUN", `找不到 ${file} 对应的构建 run`, "在 Actions 页面确认工作流是否被触发");
     }
@@ -497,7 +558,7 @@ async function buildAll(state) {
   }
 }
 
-async function collect(state) {
+async function collect(state, opts) {
   const version = state.version;
   const root = abs(`.release/artifacts/${version}`);
   const flat = abs(`build/installer/Zetla_${version}`);
@@ -508,6 +569,23 @@ async function collect(state) {
   }
   const files = walk(root);
   state.sums = collectSums(files);
+
+  if (opts?.localWindows || state.localWindows) {
+    const localExe = abs(state.localExe || `build/installer/Zetla_${version}_x64-setup.exe`);
+    if (!existsSync(localExe)) {
+      fail("collecting", "E_LOCAL_WIN", `缺少本地 Windows 产物：${localExe}`, "先执行 npm run package:win，再重跑本命令");
+    }
+    const name = path.basename(localExe);
+    const hash = sha256OfFile(localExe);
+    const target = path.join(flat, name);
+    if (existsSync(target) && sha256OfFile(target) !== hash) {
+      fail("collecting", "E_DUP", `产物 ${name} 出现不同内容（本地 exe 与已收集副本）`, "清理 build/installer 后重跑");
+    }
+    if (!existsSync(target)) copyFileSync(localExe, target);
+    state.sums[name] = hash;
+    console.log(`[collecting] 本地 Windows 产物：${name} ${hash}`);
+  }
+
   const expected = expectedArtifacts(version);
   for (const artifact of expected) {
     const match = files.find((f) => path.basename(f) === artifact.name);
@@ -562,6 +640,7 @@ async function gate(state) {
     console.log(`  ${a.name.padEnd(42)} ${(a.size / 1024 / 1024).toFixed(1)} MB  ${a.sha256}`);
   }
   console.log(`顶层 installers → Zetla_${state.version}_x64-setup.exe（本版）`);
+  console.log(`Windows 产物来源: ${state.localWindows ? "本地 npm run package:win（未走 GitHub Actions）" : "GitHub Actions 云构建"}`);
   console.log(`下载源顺序: Gitee → GitHub${Object.keys(state.overrides).length ? `（${Object.keys(state.overrides).join("、")} 仅 GitHub）` : ""}`);
   if (state.approvedAt) {
     console.log(`已由 ${state.approvedBy} 于 ${state.approvedAt} 确认，跳过重复输入`);
@@ -691,6 +770,8 @@ function printHelp() {
 
 用法：
   node scripts/release.mjs <version>              走完整发布流程
+  node scripts/release.mjs <version> --local-windows
+                                                  Windows 用本地 package:win 产物，只调度 Linux/macOS
   node scripts/release.mjs --resume               从失败阶段继续
   node scripts/release.mjs --status               查看状态
   node scripts/release.mjs --dry-run <version>    只预览清单，不调度不发布
@@ -699,6 +780,8 @@ function printHelp() {
 选项：
   -a, --assets <dir[,dir]>    dry-run 的产物目录
       --sign <adhoc|developer> macOS 签名方式，默认 adhoc
+      --local-windows         Windows 产物取本地 build/installer/Zetla_<ver>_x64-setup.exe；
+                              Linux/macOS 仍走云构建，复用同提交已成功的 run
   -h, --help                  本帮助
 `);
 }
@@ -757,8 +840,8 @@ async function main(argv) {
     while (state.phase !== "published") {
       const phase = state.phase;
       if (phase === "preflight") await preflight(state, opts);
-      else if (phase === "building") await buildAll(state);
-      else if (phase === "collecting") await collect(state);
+      else if (phase === "building") await buildAll(state, opts);
+      else if (phase === "collecting") await collect(state, opts);
       else if (phase === "verifying") await verify(state);
       else if (phase === "gate") await gate(state);
       else if (phase === "publishing") await publish(state);

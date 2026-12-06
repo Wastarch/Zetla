@@ -8,6 +8,7 @@ import {
   PHASES,
   baseOverrideFor,
   buildManifestArgs,
+  buildPlatforms,
   expectedArtifacts,
   extractReleaseSection,
   gatePromptMatches,
@@ -55,6 +56,8 @@ check(opts.assets.length === 2 && opts.assets[1] === "build/installer", "--asset
 check(opts.dryRun === true, "--dry-run 解析");
 check(parseArgs(["--status"]).status === true, "--status 解析");
 check(parseArgs(["--rollback", V]).rollback === V, "--rollback 解析");
+check(parseArgs([V, "--local-windows"]).localWindows === true, "--local-windows 解析");
+check(parseArgs([V]).localWindows === false, "localWindows 默认关闭");
 let argErr = "";
 try {
   parseArgs(["--unknown"]);
@@ -153,6 +156,12 @@ check(inputs["build-windows.yml"].version === V, "Windows 工作流带版本");
 check(inputs["build-macos.yml"].sign === "adhoc", "macOS 工作流带签名方式");
 check(inputs["build-linux.yml"].bundles === "deb appimage rpm", "Linux 工作流带三种包格式");
 check(Object.values(inputs).every((v) => (v as Record<string, string>).commit === "abc123"), "三条工作流都锁定提交");
+
+// ---------- 本地 Windows 构建模式 ----------
+
+check(buildPlatforms(false).join(",") === "windows,linux,macos", "默认调度三平台");
+check(buildPlatforms(true).join(",") === "linux,macos", "--local-windows 只调度 Linux/macOS");
+check(!buildPlatforms(true).includes("windows"), "--local-windows 不触发 Windows 云构建");
 
 // ---------- 哈希 ----------
 
