@@ -111,12 +111,12 @@ function ThemeGallery() {
           <div className="rail-wrap">
             <ActivityRail
               items={railItems}
-              footerItem={{
+              footerItems={[{
                 id: "toggle",
                 icon: "panel-left",
                 label: "折叠侧栏",
                 onSelect: () => setView(""),
-              }}
+              }]}
             />
             <div className="hint">当前视图：{view || "—"}</div>
           </div>

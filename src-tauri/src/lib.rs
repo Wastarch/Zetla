@@ -8,6 +8,7 @@ pub fn run() {
     commands::updater::cleanup_update_temp();
 
     tauri::Builder::default()
+        .manage(commands::chat::ChatState::default())
         .plugin(tauri_plugin_opener::init())
         // M0-4：文件对话框（打开 .tex / 选项目文件夹）
         .plugin(tauri_plugin_dialog::init())
@@ -50,6 +51,9 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
             // 基础设施（M0-1）
             commands::core::ping,
+            commands::chat::list_chat_agents,
+            commands::chat::ask_chat,
+            commands::chat::stop_chat,
             // 应用配置/偏好设置（M0-14a）
             commands::config::load_app_config,
             commands::config::save_app_config,

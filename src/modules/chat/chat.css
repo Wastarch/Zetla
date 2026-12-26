@@ -1,0 +1,28 @@
+.ai-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; color: var(--txt); font-size: 13px; }
+.ai-chat header, .ai-chat form { display: flex; align-items: center; gap: 8px; }
+.ai-chat header, .ai-chat form { padding: 6px 12px; }
+.ai-chat form { flex: none; border-top: 1px solid var(--line); }
+.ai-chat header { border-bottom: 1px solid var(--line); }
+.ai-chat header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-chat header span, .ai-chat-hint, .ai-chat [role="status"] { color: var(--txt-3); font-size: 12px; }
+.ai-chat button { margin-left: auto; white-space: nowrap; padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-2); color: var(--txt); cursor: pointer; }
+.ai-chat button:disabled { opacity: .45; cursor: default; }
+.ai-chat-log { flex: 1; min-height: 2.5em; overflow: auto; padding: 0 14px; user-select: text; }
+.ai-chat article { margin: 16px 0; }
+.ai-chat article strong { color: var(--txt-3); font-size: 11px; }
+.ai-chat article div { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.ai-chat article.user { padding: 8px 10px; background: var(--bg-1); border: 1px solid var(--line); border-radius: 6px; }
+.ai-chat textarea { box-sizing: border-box; flex: 1; min-width: 0; max-height: 25vh; resize: vertical; padding: 8px; background: var(--bg-1); color: var(--txt); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+.ai-chat [role="alert"] { margin-bottom: 6px; color: var(--txt-2); overflow-wrap: anywhere; }
+
+.ai-chat header select { color: var(--txt); background: var(--bg-2); border: 1px solid var(--line); border-radius: 4px; padding: 3px; }
+.ai-chat header select + button { margin-left: 0; }
+
+.chat-attached { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px; }
+.chat-quote { min-width: 0; font-size: 12px; color: var(--txt-2); }
+.chat-quote summary { cursor: pointer; overflow-wrap: anywhere; }
+.chat-quote pre { max-height: 6em; overflow: auto; white-space: pre-wrap; margin: 4px 0; }
+
+.ai-chat .chat-source-link { margin: 0; padding: 0; border: 0; background: transparent; color: var(--accent); white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.ai-chat .chat-source-link:hover { text-decoration: underline; }
+.ai-chat .chat-copy { margin-top: 6px; padding: 3px 6px; }

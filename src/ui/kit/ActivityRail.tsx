@@ -26,7 +26,7 @@ export interface ActivityRailItem {
 export interface ActivityRailProps {
   items: ActivityRailItem[];
   /** 底部固定项（如折叠侧栏），与 items 之间自动撑开间距 */
-  footerItem?: ActivityRailItem;
+  footerItems?: ActivityRailItem[];
   /** 顶部图标位（如品牌 logo）；不传则保持原视觉 */
   logo?: ReactNode;
   className?: string;
@@ -51,7 +51,7 @@ function RailButton({ it }: { it: ActivityRailItem }) {
 
 export function ActivityRail({
   items,
-  footerItem,
+  footerItems = [],
   logo,
   className,
   label = "侧栏视图",
@@ -66,7 +66,7 @@ export function ActivityRail({
         <RailButton key={it.id} it={it} />
       ))}
       <div className="activity-gap" />
-      {footerItem && <RailButton it={footerItem} />}
+      {footerItems.map((it) => <RailButton key={it.id} it={it} />)}
     </nav>
   );
 }

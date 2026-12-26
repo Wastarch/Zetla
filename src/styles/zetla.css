@@ -3396,6 +3396,7 @@ body.col-resizing {
 /* ── 编译日志面板（M0-9 · 来自设计稿 .logpanel） ── */
 /* M1-16：高度由 LogPanel 内联给出（可拖拽），打开/收起保留过渡；拖拽时关掉过渡不跟手延迟 */
 .logpanel {
+  container-type: inline-size;
   flex: none;
   height: 0;
   overflow: hidden;
@@ -13519,3 +13520,7 @@ body.pane-float-suppressed [class*="cm-tooltip"] { display: none !important; }
 .git-hosting-seg button.on { background: var(--accent-soft); color: var(--accent); }
 .git-hosting-row { display: flex; gap: 6px; margin-top: 4px; }
 .git-hosting-row .git-hosting-select { flex: 1; }
+
+.log-err-row { display: flex; align-items: flex-start; gap: 6px; }
+.log-err-row .log-err { flex: 1; min-width: 0; }
+.log-err-row > .mini-btn { flex: none; margin: 7px 8px 0 0; }

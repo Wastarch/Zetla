@@ -32,6 +32,8 @@ const ITEMS: Item[] = [
 export function ActivityBar() {
   const view = useAppStore((s) => s.sidebarView);
   const visible = useAppStore((s) => s.sidebarVisible);
+  const logVisible = useAppStore((s) => s.logVisible);
+  const toggleLog = useAppStore((s) => s.toggleLog);
   const select = useAppStore((s) => s.selectSidebarView);
   const toggle = useAppStore((s) => s.toggleSidebar);
   // M1-8：模块自带视图（按 view.order → 注册序，见 registry.listViews）
@@ -68,7 +70,14 @@ export function ActivityBar() {
     onSelect: toggle,
   };
 
-  return <ActivityRail items={railItems} footerItem={footerItem} />;
+  const bottomPanelToggle: ActivityRailItem = {
+    id: "__bottom-panel-toggle",
+    icon: "panel-bottom",
+    label: logVisible ? "收起底部面板" : "展开底部面板",
+    onSelect: toggleLog,
+  };
+
+  return <ActivityRail items={railItems} footerItems={[bottomPanelToggle, footerItem]} />;
 }
 
 export default ActivityBar;

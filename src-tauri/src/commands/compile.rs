@@ -307,6 +307,8 @@ pub struct TexError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub col: Option<u32>,
     pub raw: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_excerpt: Option<String>,
     pub readable: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
@@ -1287,6 +1289,7 @@ fn error_result(started: Instant, msg: String) -> CompileResult {
             severity: "error".to_string(),
             col: None,
             raw: msg.clone(),
+            log_excerpt: None,
             readable: msg,
             fix: None,
             hint: None,

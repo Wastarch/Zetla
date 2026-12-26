@@ -30,6 +30,7 @@ import { SettingsDialog } from "@/ui/SettingsDialog";
 import { EnvGuideDialog } from "@/ui/EnvGuideDialog";
 import { EnvSetupWizard } from "@/env/EnvSetupWizard";
 // Git 工作台 · U0：右栏由固定 PDF 预览改为上下文面板（PDF 审阅 / 详情 双页签，PDF 保活）
+import { useChat } from "@/modules/chat/useChat";
 import { ContextPane } from "@/modules/git/workbench/ContextPane";
 import { useCompileBridge } from "@/compile/useCompile";
 import { useModuleRuntime } from "@/core/useModuleRuntime";
@@ -67,6 +68,16 @@ function App() {
   // loaded 门控：设置加载完成前不显示，避免启动恢复上次项目时欢迎页闪现
   const loaded = useSettingsStore((s) => s.loaded);
   const root = useProjectStore((s) => s.root);
+  const standaloneDir = useBuffersStore((s) => {
+    if (root || !s.activePath || !s.buffers.some(b => b.path === s.activePath && b.kind === "text")) return null;
+    const end = Math.max(s.activePath.lastIndexOf("/"), s.activePath.lastIndexOf("\\"));
+    return end < 0 ? null : s.activePath.slice(0, end + 1);
+  });
+  const chatRoot = root ?? standaloneDir;
+  useEffect(() => { useChat.getState().reset(chatRoot); }, [chatRoot]);
+  useEffect(() => {
+    useAppStore.setState({ logVisible: root !== null });
+  }, [root]);
   const restoring = useProjectStore((s) => s.restoring);
   const bufferCount = useBuffersStore((s) => s.buffers.length);
   const showWelcome = loaded && !restoring && root === null && bufferCount === 0;

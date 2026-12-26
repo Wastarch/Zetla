@@ -3,7 +3,10 @@
 // 点击条目经 src/editor/jump.ts 打开/定位报错行（行号为编译时快照，文件后被改过会钳到实际行）。
 // M1-16：VSCode 式停靠 —— 面板挂在右侧主列底部（不横跨侧栏），上边界可拖拽改高度。
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppStore } from "@/core/store";
+import { attachChatQuote, quoteFileLabel } from "@/modules/chat/attachChatQuote";
+import { useChat } from "@/modules/chat/useChat";
+import { ChatPane } from "@/modules/chat/ChatPane";
+import { useAppStore, type LogTab } from "@/core/store";
 import { base } from "@/project/useProject";
 import { jumpToError } from "@/editor/jump";
 import { Icon } from "@/ui/Icon";
@@ -11,7 +14,6 @@ import { Button, Panel } from "@/ui/kit";
 import { TerminalPane } from "@/ui/TerminalPane";
 import type { TexError } from "@/types";
 
-type LogTab = "errors" | "warnings" | "all" | "terminal";
 type Status = "idle" | "running" | "ok" | "error" | "cancelled";
 
 /** 面板高度下限 / 上限（上限还会被窗口高度约束，见 maxLogHeight） */
@@ -25,6 +27,7 @@ const TABS: Array<{ key: LogTab; label: string }> = [
   { key: "warnings", label: "警告" },
   { key: "all", label: "全部" },
   { key: "terminal", label: "终端" },
+  { key: "chat", label: "AI Chat" },
 ];
 
 function maxLogHeight(): number {
@@ -115,8 +118,8 @@ export function LogPanel() {
   // 终端页：首次切到时才挂载（懒建 PTY 会话），之后常驻不销毁，切页不丢会话
   const [terminalOpened, setTerminalOpened] = useState(false);
   useEffect(() => {
-    if (logTab === "terminal") setTerminalOpened(true);
-  }, [logTab]);
+    if (visible && logTab === "terminal") setTerminalOpened(true);
+  }, [visible, logTab]);
 
   // 终端操作按钮（+ / ▾ / 清屏 / 关闭）挂在页签栏右端：TerminalPane 通过 portal 渲染进来，
   // 状态与动作仍归终端组件所有，LogPanel 只提供落点
@@ -128,10 +131,12 @@ export function LogPanel() {
     if (el && visible && logTab === "all") el.scrollTop = el.scrollHeight;
   }, [lines, visible, logTab]);
 
+  const isLog = logTab !== "terminal" && logTab !== "chat";
   const list = logTab === "errors" ? errors : warnings;
 
   return (
     <Panel
+      id="bottom-panel"
       className={`logpanel${visible ? " open" : ""}${dragging ? " dragging" : ""}`}
       style={{ height: visible ? logHeight : 0 }}
       aria-hidden={!visible}
@@ -143,10 +148,10 @@ export function LogPanel() {
       />
       <div className="log-head">
         <Icon name="terminal" />
-        <h2>编译日志</h2>
-        <span className="log-count">{lines.length} 行</span>
+        <h2>{isLog ? "编译日志" : logTab === "chat" ? "AI Chat" : "终端"}</h2>
+        {isLog && <span className="log-count">{lines.length} 行</span>}
         <div className="log-spacer" />
-        {logTab !== "terminal" && (
+        {isLog && (
           <Button
             variant="icon"
             title="清空日志"
@@ -156,7 +161,7 @@ export function LogPanel() {
             <Icon name="trash" />
           </Button>
         )}
-        <Button variant="icon" title="收起日志面板" onClick={toggleLog}>
+        <Button variant="icon" title="收起底部面板" onClick={toggleLog}>
           <Icon name="x" />
         </Button>
       </div>
@@ -168,9 +173,7 @@ export function LogPanel() {
               ? errors.length
               : t.key === "warnings"
                 ? warnings.length
-                : t.key === "terminal"
-                  ? 0
-                  : lines.length;
+                : t.key === "all" ? lines.length : 0;
           return (
             <button
               key={t.key}
@@ -201,7 +204,7 @@ export function LogPanel() {
           style={{ display: logTab === "terminal" ? "flex" : "none" }}
           aria-hidden={logTab !== "terminal"}
         >
-          <TerminalPane active={logTab === "terminal"} actionsSlot={tabActionsEl} />
+          <TerminalPane active={visible && logTab === "terminal"} actionsSlot={tabActionsEl} />
         </div>
       )}
 
@@ -219,7 +222,9 @@ export function LogPanel() {
             ))
           )}
         </div>
-      ) : logTab !== "terminal" ? (
+      ) : logTab === "chat" ? (
+        <ChatPane visible={visible} />
+      ) : isLog ? (
         <div className="log-errlist">
           {list.length === 0 ? (
             <div className="log-empty">{emptyText(logTab, status)}</div>
@@ -234,27 +239,40 @@ export function LogPanel() {
 
 /** 结构化条目：文件:行号 + 大白话 + 修复建议 + 原始报错（悬停看全文；可定位才可点） */
 function LogErr({ e }: { e: TexError }) {
+  const busy = useChat(s => s.request !== null);
   const jumpable = e.line > 0 && e.file.toLowerCase().endsWith(".tex");
   return (
-    <button
-      type="button"
-      className="log-err"
-      disabled={!jumpable}
-      title={jumpable ? "点击定位到报错行" : `无定位信息 · ${e.file}`}
-      onClick={() => jumpToError(e.file, e.line, e.col)}
-    >
-      <span className="log-err-loc">
-        <span className={`err-badge ${e.severity === "warning" ? "warn" : ""}`}>
-          {e.severity === "warning" ? "W" : "E"}
+    <div className="log-err-row">
+      <button
+        type="button"
+        className="log-err"
+        disabled={!jumpable}
+        title={jumpable ? "点击定位到报错行" : `无定位信息 · ${e.file}`}
+        onClick={() => jumpToError(e.file, e.line, e.col)}
+      >
+        <span className="log-err-loc">
+          <span className={`err-badge ${e.severity === "warning" ? "warn" : ""}`}>
+            {e.severity === "warning" ? "W" : "E"}
+          </span>
+          {e.line > 0 ? `${base(e.file)}:${e.line}` : `${base(e.file)} · 无行号`}
         </span>
-        {e.line > 0 ? `${base(e.file)}:${e.line}` : `${base(e.file)} · 无行号`}
-      </span>
-      <span className="log-err-msg">{e.readable}</span>
-      {e.fix && <span className="log-err-fix">建议：{e.fix}</span>}
-      <span className="log-err-raw" title={e.raw}>
-        {e.raw}
-      </span>
-    </button>
+        <span className="log-err-msg">{e.readable}</span>
+        {e.fix && <span className="log-err-fix">建议：{e.fix}</span>}
+        <span className="log-err-raw" title={e.raw}>
+          {e.raw}
+        </span>
+      </button>
+      <button type="button" className="mini-btn" disabled={busy}
+        title="引用到 AI Chat" aria-label="引用编译诊断到 AI Chat"
+        onClick={() => attachChatQuote({
+          file: quoteFileLabel(e.file) || "编译日志",
+          localPath: e.file || undefined,
+          severity: e.severity,
+          raw: e.logExcerpt ?? e.raw,
+          line: e.line > 0 ? e.line : undefined,
+          col: e.col,
+        }, "请解释这条编译诊断的原因，并给出最小修改建议。")}>引用</button>
+    </div>
   );
 }
 

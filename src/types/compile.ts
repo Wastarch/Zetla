@@ -11,6 +11,7 @@ export interface TexError {
   col?: number;
   /** 原始报错（如 "Missing $ inserted"） */
   raw: string;
+  logExcerpt?: string;
   /** 大白话解释 */
   readable: string;
   /** 修复建议 */

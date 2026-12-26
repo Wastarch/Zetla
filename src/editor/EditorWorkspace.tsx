@@ -2,8 +2,13 @@
 // 方案 A：每个缓冲区一个 LaTeXEditor 实例，首次激活后常驻、切走仅 hidden 隐藏 ——
 // 撤销栈 / 光标 / 滚动由 CM 原生状态天然隔离，切回无状态搬运。
 // M0-13 前移：移除编辑器内部状态行，光标位置经 useBuffers.cursor 上提到全局状态栏。
-import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { quoteSelection, SelectionChatMenu } from "./SelectionChatMenu";
+import { langOf } from "./langByExt";
+import { useLangOverride } from "./langOverride";
+import type { EditorView } from "@codemirror/view";
+import type { SourceQuote } from "@/modules/chat/useChat";
 import { TabBar } from "./TabBar";
 import { SettingsTab } from "@/ui/SettingsDialog";
 import { LaTeXEditor, type LaTeXEditorHandle } from "./LaTeXEditor";
@@ -13,7 +18,7 @@ import { ImageViewer } from "./ImageViewer";
 import { PdfPreview } from "@/preview/PdfPreview";
 import FigurePreviewTab from "@/modules/figure/FigurePreviewTab";
 import { setActiveView, setActiveEditorHandle, clearAllSearchQueries } from "./activeView";
-import { takePendingJump } from "./jump";
+import { applyPendingJump } from "./jump";
 import { jumpToPdfFromSource } from "@/preview/syncTex";
 import { useBuffersStore } from "./useBuffers";
 import { useSettingsStore } from "@/core/settings";
@@ -30,6 +35,7 @@ const DiffTab = lazy(() => import("@/diff/DiffTab"));
 const GitWorkbenchTab = lazy(() => import("@/modules/git/workbench/GitWorkbenchTab"));
 
 export function EditorWorkspace() {
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string; source: SourceQuote | null; view: EditorView } | null>(null);
   const buffers = useBuffersStore((s) => s.buffers);
   const activePath = useBuffersStore((s) => s.activePath);
   // 工具栏仅对「可编辑文本缓冲」且确为 .tex 源文件显示（.bib/.txt/.log 等不显示）
@@ -74,8 +80,8 @@ export function EditorWorkspace() {
     setActiveEditorHandle(h ?? null);
     const pos = h?.getCursorPos();
     setCursor(pos ?? { line: 1, col: 1 });
-    const j = takePendingJump(activePath);
-    if (j) h?.gotoLine(j.line, j.col, true);
+    const view = h?.getView();
+    if (view) applyPendingJump(activePath, view);
   }, [activePath, markMounted, setCursor]);
 
   // 打开文件（Ctrl+O / 文件菜单共用）
@@ -184,6 +190,7 @@ export function EditorWorkspace() {
 
   return (
     <section className="center">
+      {menu && menu.path === activePath && <SelectionChatMenu {...menu} onClose={() => setMenu(null)} />}
       <TabBar onFind={() => useFindStore.getState().openFind()} />
 
       {showEditorToolbar && <EditorToolbar />}
@@ -206,6 +213,19 @@ export function EditorWorkspace() {
               key={b.path}
               className="buffer-pane"
               hidden={b.path !== activePath}
+              onContextMenu={e => {
+                if (b.kind !== "text") return;
+                const view = handles.current[b.path]?.getView();
+                if (!view || !view.contentDOM.contains(e.target as Node)) return;
+                const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+                if (pos !== null && !view.state.selection.ranges.some(r => pos >= r.from && pos <= r.to)) {
+                  view.dispatch({ selection: { anchor: pos } });
+                }
+                const lang = useLangOverride.getState().byPath[b.path] ?? langOf(b.path);
+                const source = lang === "latex" ? quoteSelection(view.state, b.path) : null;
+                e.preventDefault();
+                setMenu({ x: e.clientX, y: e.clientY, path: b.path, source, view });
+              }}
             >
               {b.mounted || b.path === activePath ? (
                 b.kind === "image" ? (

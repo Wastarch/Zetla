@@ -218,6 +218,32 @@ fn match_rule(raw: &str) -> Option<&'static Rule> {
         .find(|r| r.needles.iter().all(|n| lower.contains(n)))
 }
 
+// Keep TeX's source line, indentation and macro expansion context together.
+fn diagnostic_lines<'a, 'b>(lines: &'a [&'b str]) -> &'a [&'b str] {
+    let end = lines
+        .iter()
+        .skip(1)
+        .take_while(|line| {
+            let t = line.trim_start();
+            !(t.starts_with('!')
+                || split_file_line(t).is_some()
+                || t.starts_with("LaTeX Warning:")
+                || t.starts_with("LaTeX Font")
+                || (t.starts_with("Package ") && (t.contains("Warning:") || t.contains(" Info:")))
+                || t.starts_with("Missing character:")
+                || t.starts_with("Overfull ")
+                || t.starts_with("Underfull ")
+                || t.starts_with("Here is how much")
+                || t.starts_with("Output written")
+                || t.starts_with("No pages of output")
+                || t.starts_with("Transcript written")
+                || t.starts_with("Runaway argument?"))
+        })
+        .count()
+        + 1;
+    &lines[..end]
+}
+
 /// 解析日志文本（纯函数，便于单测）
 pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<TexError> {
     let lines: Vec<&str> = text.lines().collect();
@@ -240,7 +266,15 @@ pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<T
             let raw = strip_bang(&msg);
             if !raw.is_empty() {
                 let file = resolve_file(&file, base_dir);
-                push_error(&mut errors, &mut seen, file, line_no, raw, "error");
+                push_error(
+                    &mut errors,
+                    &mut seen,
+                    file,
+                    line_no,
+                    raw,
+                    "error",
+                    Some(diagnostic_lines(&lines[i..])),
+                );
             }
             i += 1;
             continue;
@@ -253,7 +287,23 @@ pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<T
             if !raw.is_empty() {
                 let mut line_no = 0;
                 let mut note: Option<String> = None;
-                for next in lines.iter().skip(i + 1).take(10) {
+                let mut block = diagnostic_lines(&lines[i..]);
+                let mut file = current_file
+                    .clone()
+                    .unwrap_or_else(|| fallback_file.clone());
+                // In nonstop mode a missing-file prompt is terminated by a located
+                // Emergency stop. TeX prints the source location only in that trailer.
+                let tail = &lines[i + block.len()..];
+                if block.last().is_some_and(|l| l.trim() == "Enter file name:") {
+                    if let Some((path, n, msg)) = tail.first().and_then(|l| split_file_line(l)) {
+                        if msg == "Emergency stop." {
+                            file = resolve_file(&path, base_dir);
+                            line_no = n;
+                            block = &lines[i..i + block.len() + diagnostic_lines(tail).len()];
+                        }
+                    }
+                }
+                for next in &block[1..] {
                     let t = next.trim();
                     if t.starts_with("l.") && line_no == 0 {
                         if let Some(n) = parse_l_line(t) {
@@ -273,10 +323,15 @@ pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<T
                     Some(n) => format!("{raw} ({n})"),
                     None => raw,
                 };
-                let file = current_file
-                    .clone()
-                    .unwrap_or_else(|| fallback_file.clone());
-                push_error(&mut errors, &mut seen, file, line_no, raw, "error");
+                push_error(
+                    &mut errors,
+                    &mut seen,
+                    file,
+                    line_no,
+                    raw,
+                    "error",
+                    Some(block),
+                );
             }
             i += 1;
             continue;
@@ -284,8 +339,23 @@ pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<T
 
         // 3) 未解析的交叉引用（编译成功时也会出现，错误面板在「警告」页展示）
         let trimmed = line.trim_start();
-        if trimmed.starts_with("LaTeX Warning:") && trimmed.to_lowercase().contains("undefined") {
-            let line_no = parse_input_line(trimmed).unwrap_or(0);
+        if trimmed.starts_with("LaTeX Warning:") {
+            let lines = diagnostic_lines(&lines[i..]);
+            let end = lines
+                .iter()
+                .position(|line| line.trim().is_empty())
+                .unwrap_or(lines.len());
+            let block = &lines[..end];
+            let summary = block
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !summary.to_lowercase().contains("undefined") {
+                i += 1;
+                continue;
+            }
+            let line_no = parse_input_line(&summary).unwrap_or(0);
             let file = current_file
                 .clone()
                 .unwrap_or_else(|| fallback_file.clone());
@@ -294,8 +364,9 @@ pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<T
                 &mut seen,
                 file,
                 line_no,
-                trimmed.to_string(),
+                summary,
                 "warning",
+                Some(block),
             );
         }
 
@@ -330,14 +401,16 @@ pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<T
     // 既不是 `!` 错误、也不是 `LaTeX Warning:`，上面的分支全都收不到。
     // 后果是 latexmk 判「编译成功」但 PDF 里中文整片空白（Linux 上 ctex
     // 未装 fandol 字体集时的典型症状）。聚合成一条 warning，避免每个汉字刷一行。
-    let missing_glyphs = lines
+    let glyph_lines: Vec<&str> = lines
         .iter()
         .filter(|l| {
             l.trim_start()
                 .to_ascii_lowercase()
                 .starts_with("missing character:")
         })
-        .count();
+        .copied()
+        .collect();
+    let missing_glyphs = glyph_lines.len();
     if missing_glyphs > 0 {
         push_error(
             &mut errors,
@@ -348,6 +421,7 @@ pub fn parse_log_text(text: &str, base_dir: &Path, default_file: &Path) -> Vec<T
                 "Missing character: {missing_glyphs} 个字符在当前字体中找不到字形（PDF 里会显示为空白）"
             ),
             "warning",
+            Some(&glyph_lines),
         );
     }
 
@@ -361,6 +435,7 @@ fn push_error(
     line: u32,
     raw: String,
     severity: &str,
+    excerpt: Option<&[&str]>,
 ) {
     if errors.len() >= MAX_ERRORS {
         return;
@@ -381,6 +456,7 @@ fn push_error(
         line,
         severity: severity.to_string(),
         col: None,
+        log_excerpt: excerpt.map(|lines| lines.join("\n").trim_end().to_string()),
         raw,
         readable,
         fix,
@@ -485,6 +561,21 @@ mod tests {
     }
 
     #[test]
+    fn quotes_each_error_with_its_own_source_context() {
+        let first = "! First error.\n<argument> 中文";
+        let second = "./main.tex:42: Undefined control sequence.\nl.42 \\坏命令\n      后续";
+        let third = "LaTeX Warning: Reference `x'\n undefined on input line 43.";
+        let log = format!("{first}\n{second}\n{third}\n\nOutput written on main.pdf");
+        let errs = parse_log_text(&log, Path::new("."), Path::new("main.tex"));
+        assert_eq!(errs.len(), 3);
+        assert_eq!(errs[0].line, 0);
+        for (err, block) in errs.iter().zip([first, second, third]) {
+            assert_eq!(err.log_excerpt.as_deref(), Some(block));
+        }
+        assert_eq!(errs[2].line, 43);
+    }
+
+    #[test]
     fn parses_missing_dollar() {
         let errs = parse_fixture("missing-dollar");
         let e = errs
@@ -563,7 +654,11 @@ mod tests {
         assert_eq!(glyph.severity, "warning");
         assert_eq!(glyph.line, 0);
         assert!(glyph.raw.contains('2'), "raw={}", glyph.raw);
-        assert!(glyph.readable.contains("空白"), "readable={}", glyph.readable);
+        assert!(
+            glyph.readable.contains("空白"),
+            "readable={}",
+            glyph.readable
+        );
         assert!(
             glyph
                 .fix

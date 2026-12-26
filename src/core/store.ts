@@ -32,6 +32,8 @@ export type SettingsPane =
   | "zotero";
 
 /** 全局状态接口（M0-13：useWindowMemory 订阅布局字段需要类型） */
+export type LogTab = "errors" | "warnings" | "all" | "terminal" | "chat";
+
 export interface AppState {
   // ── 布局 ──
   /** M0-13 前移：资源树可见性（视图菜单/快捷键切换） */
@@ -120,8 +122,8 @@ export interface AppState {
   logHeight: number;
   setLogHeight: (h: number) => void;
   /** 底部日志面板当前页签（terminal = 内置终端，feat/terminal） */
-  logTab: "errors" | "warnings" | "all" | "terminal";
-  setLogTab: (t: "errors" | "warnings" | "all" | "terminal") => void;
+  logTab: LogTab;
+  setLogTab: (t: LogTab) => void;
   compileLog: string[];
   appendLog: (lines: string[]) => void;
   clearLog: () => void;
