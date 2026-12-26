@@ -4,6 +4,7 @@
 // U1：先取本机 env（Rust update_env_info），再按平台从 v2 清单挑条目（pickEntry）
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
+import { message } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { fetchLatest, fetchUpdateEnv, isMandatory, isNewer } from "./checkUpdate";
 import { pickEntry, needsManualInstall, packageSources } from "./platformEntry";
@@ -40,7 +41,7 @@ interface UpdateState {
   /** U4：打开安装包失败的原因（无图形界面 / 无关联安装器）；有值时界面提示手动安装 */
   openError: string | null;
   loadEnv: () => Promise<UpdateEnv | null>;
-  check: () => Promise<void>;
+  check: (origin?: "manual" | "background") => Promise<void>;
   download: () => Promise<void>;
   /** U4：deb/rpm 引导 —— 下载系统安装包并交给系统安装器 */
   downloadPackage: () => Promise<void>;
@@ -51,6 +52,9 @@ interface UpdateState {
   retry: () => Promise<void>;
   setProgress: (p: UpdateProgress) => void;
 }
+
+let pendingCheck: Promise<void> | null = null;
+let manualFeedback = false;
 
 export const useUpdateStore = create<UpdateState>((set, get) => ({
   status: "idle",
@@ -75,38 +79,48 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     return env;
   },
 
-  check: async () => {
-    set({ status: "checking", error: null, openError: null });
-    // 先拿平台环境：失败也继续（pickEntry 会退回顶层 installers，Windows 行为不变）
-    const env = await get().loadEnv();
-    const latest = await fetchLatest();
-    if (!latest) {
-      // 拉不到：静默视为已是最新，不弹错误（避免网络抖动骚扰）
-      set({ status: "uptodate", entry: null });
-      return;
-    }
-    if (isNewer(latest.version, APP_VERSION)) {
-      const entry = pickEntry(latest, env);
-      // U6：同一次发布可能既有 AppImage 又有 deb/rpm（kind 只能记一个）。
-      // 本机不能自更新（deb/rpm 安装版）+ 清单给了系统包 → 走系统安装器通道。
-      const canApplyHere = env ? env.canSelfUpdate : true;
-      set({
-        status: "update",
-        latest,
-        entry,
-        // U4：deb/rpm 只能下载后交系统安装器，界面据此换按钮组
-        manualInstall: needsManualInstall(entry) || (!canApplyHere && packageSources(entry).length > 0),
-        mandatory: isMandatory(latest),
-      });
-    } else {
-      set({
-        status: "uptodate",
-        latest,
-        entry: null,
-        manualInstall: false,
-        mandatory: false,
-      });
-    }
+  check: (origin = "background") => {
+    if (origin === "manual") manualFeedback = true;
+    if (pendingCheck) return pendingCheck;
+    pendingCheck = (async () => {
+      set({ status: "checking", error: null, openError: null });
+      // 先拿平台环境：失败也继续（pickEntry 会退回顶层 installers，Windows 行为不变）
+      const env = await get().loadEnv();
+      const latest = await fetchLatest();
+      if (!latest) {
+        const error = "无法获取有效的版本信息，请稍后重试。";
+        set({ status: "error", error, latest: null, entry: null, mandatory: false });
+        if (manualFeedback) await message(error, { title: "检查更新", kind: "warning" });
+        return;
+      }
+      if (isNewer(latest.version, APP_VERSION)) {
+        const entry = pickEntry(latest, env);
+        // U6：同一次发布可能既有 AppImage 又有 deb/rpm（kind 只能记一个）。
+        // 本机不能自更新（deb/rpm 安装版）+ 清单给了系统包 → 走系统安装器通道。
+        const canApplyHere = env ? env.canSelfUpdate : true;
+        set({
+          status: "update",
+          latest,
+          entry,
+          // U4：deb/rpm 只能下载后交系统安装器，界面据此换按钮组
+          manualInstall: needsManualInstall(entry) || (!canApplyHere && packageSources(entry).length > 0),
+          mandatory: isMandatory(latest),
+        });
+      } else {
+        set({
+          status: "uptodate",
+          latest,
+          entry: null,
+          manualInstall: false,
+          mandatory: false,
+        });
+        if (manualFeedback) await message("当前已是最新版本", { title: "检查更新", kind: "info" });
+      }
+    })().finally(() => {
+      pendingCheck = null;
+      manualFeedback = false;
+    });
+    return pendingCheck;
   },
 
   download: async () => {

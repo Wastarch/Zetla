@@ -445,7 +445,7 @@ export const menuActions: Record<string, MenuActionDef> = {
       ) {
         useAppStore.getState().openSettings("about");
       } else {
-        void upd.check();
+        void upd.check("manual");
       }
     },
   },

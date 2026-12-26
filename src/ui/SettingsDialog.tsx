@@ -1726,7 +1726,7 @@ function UpdateRegion({ version }: { version: string }) {
             type="button"
             className="update-check"
             disabled={busy}
-            onClick={() => void check()}
+            onClick={() => void check("manual")}
           >
             <Icon name="refresh" size={11} />
             {status === "checking" ? "检查中…" : "检查更新"}
