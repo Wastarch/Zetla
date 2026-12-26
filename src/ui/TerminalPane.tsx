@@ -56,7 +56,10 @@ function termTheme(): ITheme {
 
 /** 终端字体栈：终端设置字体优先；空串 = 跟随编辑器字体（editorFontStack 内含去空白与兜底链） */
 function termFontStack(t: TerminalSettings, editorFamily: string): string {
-  return editorFontStack(t.fontFamily.trim() || editorFamily);
+  // Shell themes use private-use Powerline glyphs, including the Git branch symbol.
+  return editorFontStack(t.fontFamily.trim() || editorFamily, [
+    "Hack Nerd Font Mono", "Symbols Nerd Font Mono", "MesloLGS NF",
+  ]);
 }
 
 /** fire-and-forget 调用：会话可能已被回收（退出/关闭），吞掉 rejection 避免 unhandled 噪音 */
@@ -67,6 +70,7 @@ function fire(p: Promise<unknown>): void {
 /** 一个前端侧会话（xterm 实例 + 后端 id + 会话级显示态） */
 interface TermTab {
   key: string;
+  launch: number;
   /** 后端会话 id（创建中为 null） */
   id: number | null;
   /** shell 名（标题基数，如 powershell） */
@@ -74,6 +78,7 @@ interface TermTab {
   /** 展示标题（同名会话加序号，关闭后重排） */
   title: string;
   term: Terminal;
+  outputDecoder: TextDecoder;
   fit: FitAddon;
   host: HTMLDivElement;
   exited: boolean;
@@ -142,7 +147,9 @@ export function TerminalPane({
         off += c.length;
       }
       try {
-        tab.term.write(merged);
+        // A PTY read may end in the middle of a UTF-8 character.
+        const text = tab.outputDecoder.decode(merged, { stream: true });
+        if (text) tab.term.write(text);
       } catch {
         // 实例已销毁（会话刚被关闭），丢弃这一帧
       }
@@ -203,7 +210,8 @@ export function TerminalPane({
   /** 上行通道：会话未就绪时缓存（拼进最后一块避免拆散多字节序列），就绪后直写 */
   const sendInput = useCallback((tab: TermTab, data: string) => {
     const bytes = new TextEncoder().encode(data);
-    if (tab.id === null || tab.exited) {
+    if (tab.exited) return;
+    if (tab.id === null) {
       const p = tab.pending;
       const last = p[p.length - 1];
       if (last) {
@@ -223,8 +231,10 @@ export function TerminalPane({
   const startBackend = useCallback(
     (tab: TermTab) => {
       const s = useSettingsStore.getState().settings;
+      const launch = ++tab.launch;
       tab.id = null;
       tab.pending = [];
+      tab.outputDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
       writeQueuesRef.current.delete(tab.key);
       tab.exited = false;
       tab.starting = true;
@@ -239,7 +249,8 @@ export function TerminalPane({
       tab.sentCols = cols;
       // 兜底：后端万一被卡住（ConPTY/conhost 异常），别让界面一直停在「启动中」
       const guard = window.setTimeout(() => {
-        if (tab.id !== null || !tabsRef.current.includes(tab)) return;
+        if (tab.launch !== launch || tab.id !== null || !tabsRef.current.includes(tab)) return;
+        tab.launch++;
         tab.starting = false;
         tab.exited = true;
         tab.term.writeln("\x1b[33m[终端启动超时：后端 15 秒未返回，可点「重开终端」重试]\x1b[0m");
@@ -250,7 +261,7 @@ export function TerminalPane({
         .then((created) => {
           window.clearTimeout(guard);
           // 创建期间已被关闭：立刻回收后端进程
-          if (!tabsRef.current.includes(tab)) {
+          if (tab.launch !== launch || !tabsRef.current.includes(tab)) {
             fire(terminalApi.killTerminal(created.id));
             return;
           }
@@ -268,7 +279,7 @@ export function TerminalPane({
         })
         .catch((e: unknown) => {
           window.clearTimeout(guard);
-          if (!tabsRef.current.includes(tab)) return;
+          if (tab.launch !== launch || !tabsRef.current.includes(tab)) return;
           tab.starting = false;
           tab.exited = true;
           const msg = e instanceof Error ? e.message : String(e);
@@ -277,6 +288,19 @@ export function TerminalPane({
         });
     },
     [fitTab, retitle, syncMetas],
+  );
+
+  /** 重开终端（杀旧会话、清屏、起新会话） */
+  const restartTab = useCallback(
+    (key: string) => {
+      const tab = tabsRef.current.find((t) => t.key === key);
+      if (!tab || tab.starting) return;
+      if (tab.id !== null) fire(terminalApi.killTerminal(tab.id));
+      tab.term.reset();
+      startBackend(tab);
+      tab.term.focus();
+    },
+    [startBackend],
   );
 
   /** 新建一个会话（DOM 同步可见 → fit → 起后端） */
@@ -307,9 +331,11 @@ export function TerminalPane({
     const tab: TermTab = {
       key,
       id: null,
+      launch: 0,
       baseTitle: "terminal",
       title: "terminal",
       term,
+      outputDecoder: new TextDecoder("utf-8", { ignoreBOM: true }),
       fit,
       host,
       exited: false,
@@ -322,7 +348,10 @@ export function TerminalPane({
     };
 
     // 键盘输入上行
-    const dataDisposable = term.onData((d) => sendInput(tab, d));
+    const dataDisposable = term.onData((data) => {
+      if (tab.exited && data === "\r") restartTab(tab.key);
+      else sendInput(tab, data);
+    });
 
     // M1-22：选中文本自动复制
     const selDisposable = term.onSelectionChange(() => {
@@ -381,7 +410,7 @@ export function TerminalPane({
     syncMetas();
     if (activeRef.current) term.focus();
     startBackend(tab);
-  }, [fitTab, retitle, sendInput, startBackend, syncMetas]);
+  }, [fitTab, restartTab, retitle, sendInput, startBackend, syncMetas]);
 
   /** 关闭会话（kill 后端 + 销毁 xterm + 移除宿主） */
   const closeTab = useCallback(
@@ -404,19 +433,6 @@ export function TerminalPane({
       syncMetas();
     },
     [retitle, syncMetas],
-  );
-
-  /** 重开终端（杀旧会话、清屏、起新会话） */
-  const restartTab = useCallback(
-    (key: string) => {
-      const tab = tabsRef.current.find((t) => t.key === key);
-      if (!tab) return;
-      if (tab.id !== null) fire(terminalApi.killTerminal(tab.id));
-      tab.term.reset();
-      startBackend(tab);
-      tab.term.focus();
-    },
-    [startBackend],
   );
 
   const clearTab = useCallback((key: string) => {
@@ -444,11 +460,12 @@ export function TerminalPane({
     void onKernelEvent<TerminalExitEvent>(RustEvents.terminalExit, (p) => {
       const tab = tabsRef.current.find((t) => t.id === p.id);
       if (!tab) return;
+      tab.id = null;
       tab.exited = true;
       const code = p.code === null ? "未知" : p.code;
       enqueueWrite(
         tab.key,
-        new TextEncoder().encode(`\r\n\x1b[90m[进程已退出 · 代码 ${code}]\x1b[0m`),
+        new TextEncoder().encode(`\r\n\x1b[90m[进程已退出 · 代码 ${code} · 按回车重开终端]\x1b[0m`),
       );
       syncMetas();
     }).then((fn) => {
@@ -513,6 +530,17 @@ export function TerminalPane({
       }
     });
   }, [fitTab]);
+
+  // Only recreate on re-entry. Keep the exit status visible until the user returns.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const reopened = active && !wasActive.current;
+    wasActive.current = active;
+    if (!reopened) return;
+    const tabs = tabsRef.current;
+    if (!tabs.length) createTab();
+    else if (tabs.find(tab => tab.key === activeKey)?.exited) restartTab(activeKey);
+  }, [active, activeKey, createTab, restartTab]);
 
   // 活动会话切换 / 页签切回：显隐 + refit + 聚焦
   useEffect(() => {

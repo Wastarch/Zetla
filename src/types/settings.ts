@@ -434,9 +434,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
  * 字体族 → CSS font-family 栈：用户字体优先，后接内置等宽兜底链。
  * 用户值会过滤引号/反斜杠/分号再进单引号字面量，防 CSS 注入。
  */
-export function editorFontStack(family: string): string {
+export function editorFontStack(family: string, fallbacks: readonly string[] = []): string {
   const f = family.trim().replace(/['"\\;{}]/g, "") || "IBM Plex Mono";
-  return `'${f}', 'Cascadia Mono', Consolas, monospace`;
+  return [f, ...fallbacks, "Cascadia Mono"].map(name => `'${name}'`).concat("Consolas", "monospace").join(", ");
 }
 
 /** 旧 steps 步骤显示名（仅编译日志用） */
