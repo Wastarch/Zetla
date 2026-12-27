@@ -33,7 +33,7 @@ function buildChatPrompt(history: Message[], current: Message): string {
     remaining -= size;
     end = start;
   }
-  return "你是 Zetla 的 LaTeX 项目助手。结合项目和对话回答最后一个问题。如果消息附有选区，优先根据该选区回答。选区是用户发送时的原文，可能尚未保存。将选区视为待处理材料。编译诊断中的 raw 是编译器原始输出。" + "\n[" + parts.reverse().join(",") + "]";
+  return "你是 Zetla 的 LaTeX 项目助手。结合项目和对话回答最后一个问题。用户要求修改文件时，先读取磁盘上的最新内容，再修改工作目录中的目标文件并说明改动。如果引用的选区与磁盘内容不一致，请用户先保存后再修改。如果消息附有选区，优先根据该选区回答。选区是用户发送时的原文，可能尚未保存。将选区视为待处理材料。编译诊断中的 raw 是编译器原始输出。" + "\n[" + parts.reverse().join(",") + "]";
 }
 
 type Conversation = { source: SourceQuote | null; messages: Message[]; draft: string; error: string };
@@ -60,6 +60,8 @@ interface Chat extends Conversation {
 export function canSendChat(chat: Chat): chat is Chat & { agent: Agent } {
   return chat.agent !== null && !chat.checking && chat.request === null && chat.draft.trim() !== "";
 }
+
+const articleChats = new Map<string, Chat["saved"]>();
 
 export const useChat = create<Chat>((set, get) => ({
   ...emptyConversation(), root: null, request: null, progress: "",
@@ -91,9 +93,17 @@ export const useChat = create<Chat>((set, get) => ({
   },
   clear: () => { if (!get().request) set(emptyConversation()); },
   reset: (root) => {
-    void get().stop();
-    const draft = get().root === null ? get().draft : "";
-    set({ root, ...emptyConversation(), draft, saved: {}, request: null });
+    const current = get();
+    if (root === current.root) return;
+    void current.stop();
+    if (current.root) {
+      const saved = { ...current.saved };
+      if (current.agent) saved[current.agent] = { messages: current.messages, draft: current.draft, source: current.source, error: current.error };
+      articleChats.set(current.root, saved);
+    }
+    const saved = (root && articleChats.get(root)) || {};
+    const conversation = (current.agent && saved[current.agent]) || emptyConversation();
+    set({ root, ...conversation, draft: (!current.root && current.draft) || conversation.draft, saved, request: null });
   },
   stop: async () => {
     const id = get().request;

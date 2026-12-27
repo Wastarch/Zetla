@@ -55,7 +55,7 @@ export function ChatPane({ visible }: { visible: boolean }) {
       {detectionError && <div role="alert">{detectionError}</div>}
       {checked && !checking && !agent && !detectionError && <p className="ai-chat-hint" role="status">未检测到可用的 Agent。安装 Codex CLI 或 Kimi Code CLI 后，点击「重新检测」。</p>}
       {agent && !messages.length && <p className="ai-chat-hint">{root
-        ? "可以询问当前项目的 LaTeX 源码、编译问题或写作建议。"
+        ? "可以询问编译问题，也可以直接要求 AI 修改当前工作目录中的 LaTeX 文件。"
         : "可以直接提问。打开项目后，还可以询问项目中的文件。"}</p>}
       {messages.map((message, i) => <article key={i} className={message.role}>
         <strong>{message.role === "user" ? "你" : agent && agentNames[agent]}</strong>

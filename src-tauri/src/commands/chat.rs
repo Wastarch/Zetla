@@ -114,11 +114,12 @@ pub fn list_chat_agents() -> Vec<Agent> {
 }
 
 // Keep short requests on the normal CLI path. Long quotes are read from a
-// request-scoped file using the Read tool already enabled in zetla-reader.
+// request-scoped file using the Read tool already enabled in zetla-editor.
 fn configure_kimi(cmd: &mut Command, dir: &Path, prompt: &str) -> std::io::Result<()> {
-    let profile = dir.join("zetla-reader.md");
-    std::fs::write(&profile, include_str!("zetla-reader.md"))?;
-    cmd.arg("--agent-file")
+    let profile = dir.join("zetla-editor.md");
+    std::fs::write(&profile, include_str!("zetla-editor.md"))?;
+    cmd.arg("--yolo")
+        .arg("--agent-file")
         .arg(profile)
         .args(["--output-format", "text"]);
     if prompt.len() <= 8 * 1024 {
@@ -152,7 +153,7 @@ async fn reply(
             cmd.args([
                 "exec",
                 "--sandbox",
-                "read-only",
+                "workspace-write",
                 "--skip-git-repo-check",
                 "--ephemeral",
                 "--color",
