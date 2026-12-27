@@ -8,7 +8,9 @@ import { configApi } from "@/ipc/invoke";
 import { useSettingsStore } from "@/core/settings";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { useProjectStore } from "./useProject";
-import type { ProjectEntry, ProjectNode } from "@/types";
+import { workspaceAction } from "./workspace";
+import { useRecentEntries, type RecentEntry } from "./recentWorkspaces";
+import type { ProjectNode } from "@/types";
 
 /** 收集项目树中的文件路径（小写，用于过滤缓存中已删除的文件） */
 function collectFiles(nodes: ProjectNode[]): Set<string> {
@@ -48,15 +50,15 @@ export function ProjectSwitcher() {
     return () => window.clearTimeout(t);
   }, [open, setRecent]);
 
+  const active = useRecentEntries(recent, open);
   const items = useMemo(() => {
-    const active = recent.filter((e) => !e.archived);
     const kw = q.trim().toLowerCase();
     if (!kw) return active;
     return active.filter(
       (e) =>
         e.name.toLowerCase().includes(kw) || e.path.toLowerCase().includes(kw),
     );
-  }, [recent, q]);
+  }, [active, q]);
 
   // 「打开其他文件夹…」固定为最后一项
   const total = items.length + 1;
@@ -68,9 +70,11 @@ export function ProjectSwitcher() {
 
   if (!open) return null;
 
-  const switchTo = async (target: string): Promise<void> => {
+  const switchTo = async (entry: RecentEntry): Promise<void> => {
     const st = useProjectStore.getState();
     close();
+    const target = entry.path;
+    if (entry.workspace) { await workspaceAction("open", target); return; }
     if (!target || st.root === target) return; // 已打开：不自我关闭重开
     // M1-15i：旧项目的标签页由 openProject 统一捕获并持久化（此处不再维护内存缓存）
     await st.openProject(target);
@@ -101,7 +105,7 @@ export function ProjectSwitcher() {
       return;
     }
     const e = items[i];
-    if (e) void switchTo(e.path);
+    if (e) void switchTo(e);
   };
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -120,7 +124,7 @@ export function ProjectSwitcher() {
     }
   };
 
-  const row = (e: ProjectEntry, i: number) => {
+  const row = (e: RecentEntry, i: number) => {
     const isCurrent = root === e.path;
     return (
       <div
@@ -131,13 +135,14 @@ export function ProjectSwitcher() {
           (isCurrent ? " current" : "")
         }
         onMouseEnter={() => setIdx(i)}
-        onClick={() => void switchTo(e.path)}
+        onClick={() => void switchTo(e)}
         title={e.path}
       >
         <span className={e.pinned ? "switcher-star on" : "switcher-star"}>
           {e.pinned ? "★" : ""}
         </span>
         <span className="switcher-name">{e.name || "未命名项目"}</span>
+        {e.workspace && <span className="switcher-badge">工作区</span>}
         {isCurrent && <span className="switcher-badge">当前</span>}
         <span className="switcher-path">{e.path}</span>
       </div>

@@ -60,6 +60,9 @@ pub fn install(app: &App) -> tauri::Result<()> {
         "打开项目…",
         Some("CmdOrCtrl+Shift+O"),
     )?;
+    let f_workspace_new = mi(app, "file.create_workspace", "新建工作区…", None)?;
+    let f_workspace_dir = mi(app, "file.workspace_folder", "将文件夹作为工作区打开…", None)?;
+    let f_workspace_open = mi(app, "file.open_workspace", "打开工作区…", None)?;
     let f_switch = mi(app, "file.switch_project", "切换项目…", Some("CmdOrCtrl+R"))?;
     let f_media = mi(app, "file.open_media", "打开图片 / PDF…", None)?;
     let f_close_proj = mi(app, "file.close_project", "关闭项目", None)?;
@@ -81,6 +84,9 @@ pub fn install(app: &App) -> tauri::Result<()> {
         &[
             &f_new,
             &f_open,
+            &f_workspace_new,
+            &f_workspace_open,
+            &f_workspace_dir,
             &f_switch,
             &f_media,
             &f_close_proj,

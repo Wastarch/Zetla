@@ -6,6 +6,8 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { configApi } from "@/ipc/invoke";
 import { useSettingsStore } from "@/core/settings";
+import { useRecentEntries } from "./recentWorkspaces";
+import { workspaceAction } from "./workspace";
 import { notify, useProjectStore } from "@/project/useProject";
 import type { ProjectEntry } from "@/types";
 
@@ -36,6 +38,7 @@ interface MenuState {
 
 export function WelcomeScreen() {
     const recent = useSettingsStore((s) => s.settings.recentProjects);
+    const active = useRecentEntries(recent);
     const setRecent = useSettingsStore((s) => s.setRecentProjects);
     const openProject = useProjectStore((s) => s.openProject);
     const openProjectDialog = useProjectStore((s) => s.openProjectDialog);
@@ -73,13 +76,7 @@ export function WelcomeScreen() {
         };
     }, [menu]);
 
-    const { active, archived } = useMemo(
-        () => ({
-            active: recent.filter((e) => !e.archived),
-            archived: recent.filter((e) => e.archived),
-        }),
-        [recent],
-    );
+    const archived = useMemo(() => recent.filter(e => e.archived), [recent]);
 
     const togglePin = async (e: ProjectEntry) => {
         setBusy(e.path);
@@ -112,15 +109,18 @@ export function WelcomeScreen() {
         setMenu({ entry: e, x, y });
     };
 
-    const row = (e: ProjectEntry) => (
+    const openEntry = (e: ProjectEntry & { workspace?: boolean }) =>
+        e.workspace ? workspaceAction("open", e.path) : openProject(e.path);
+    const row = (e: ProjectEntry & { workspace?: boolean }) => (
         <div
             key={e.path}
             className={e.archived ? "welcome-row archived" : "welcome-row"}
             title={e.path}
-            onDoubleClick={() => void openProject(e.path)}
+            onDoubleClick={() => void openEntry(e)}
         >
             <div className="wl-name">
                 <span className="wl-title">{e.name || "未命名项目"}</span>
+                {e.workspace && <span className="wl-tag">工作区</span>}
                 {e.templateId ? (
                     <span className="wl-tag" title={`模板：${e.templateId}`}>
                         {e.templateId}
@@ -132,6 +132,7 @@ export function WelcomeScreen() {
             </div>
             <div className="wl-time">{fmtWhen(e.lastOpened)}</div>
             <div className="wl-acts">
+                {!e.workspace && <>
                 <button
                     type="button"
                     className={e.pinned ? "wl-icon on" : "wl-icon"}
@@ -154,11 +155,12 @@ export function WelcomeScreen() {
                 >
                     ⋯
                 </button>
+                </>}
                 <button
                     type="button"
                     className="btn primary"
                     disabled={busy === e.path}
-                    onClick={() => void openProject(e.path)}
+                    onClick={() => void openEntry(e)}
                 >
                     打开
                 </button>
@@ -193,7 +195,7 @@ export function WelcomeScreen() {
 
                 <section className="welcome-recent">
                     <div className="welcome-sec-head">
-                        <span className="welcome-sec-title">最近项目</span>
+                        <span className="welcome-sec-title">最近打开</span>
                         {archived.length > 0 && (
                             <button
                                 type="button"
@@ -205,9 +207,9 @@ export function WelcomeScreen() {
                         )}
                     </div>
 
-                    {recent.length === 0 ? (
+                    {active.length === 0 && archived.length === 0 ? (
                         <div className="welcome-empty">
-                            尚无最近项目。从模板新建，或打开一个文件夹开始。
+                            尚无最近打开的项目或工作区。
                         </div>
                     ) : (
                         <div className="welcome-list" role="list">

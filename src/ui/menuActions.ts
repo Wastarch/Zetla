@@ -6,6 +6,7 @@
 // zustand 订阅驱动重渲染，快照即当前值）；原生菜单为静态构建、不随状态置灰，
 // 点击时由 nativeMenuBridge 用 enabled() 兜底拦截。
 // 注意：纯逻辑测试不 import 本模块（依赖 store/@/ 别名）。
+import { workspaceAction } from "@/project/workspace";
 import { confirm, open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { redo, toggleComment, undo } from "@codemirror/commands";
@@ -102,6 +103,9 @@ export const menuActions: Record<string, MenuActionDef> = {
     sc: "Ctrl+Shift+N",
     run: () => useProjectStore.getState().openWizard(),
   },
+  "file.create_workspace": { label: "新建工作区…", run: () => void workspaceAction("create") },
+  "file.workspace_folder": { label: "将文件夹作为工作区打开…", run: () => void workspaceAction("folder") },
+  "file.open_workspace": { label: "打开工作区…", run: () => void workspaceAction("open") },
   "file.open_project": {
     label: "打开项目…",
     sc: "Ctrl+Shift+O",
@@ -506,6 +510,9 @@ export const MENU_GROUPS: MenuGroupSpec[] = [
     items: [
       "file.new_project",
       "file.open_project",
+      "file.create_workspace",
+      "file.open_workspace",
+      "file.workspace_folder",
       "file.switch_project",
       "file.open_media",
       "file.close_project",

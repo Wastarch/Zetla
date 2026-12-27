@@ -893,6 +893,56 @@ fn flag_main(nodes: &mut [ProjectNode], main_file: &str) {
 
 // ── 扫描命令 ────────────────────────────────────────────────
 
+#[derive(Serialize)]
+pub struct WorkspaceFolders {
+    manifest: String,
+    exists: bool,
+    articles: Vec<String>,
+    materials: Vec<String>,
+}
+
+#[tauri::command]
+pub fn workspace_folders(root: String) -> Result<WorkspaceFolders, String> {
+    let root = Path::new(&root);
+    let name = root.file_name().and_then(|s| s.to_str()).unwrap_or("workspace");
+    let manifest = root.join(format!("{name}.zetla-workspace"));
+    let mut result = WorkspaceFolders {
+        manifest: to_str(&manifest), exists: manifest.try_exists().map_err(|e| e.to_string())?,
+        articles: Vec::new(), materials: Vec::new(),
+    };
+    if !result.exists {
+        let mut manifests = Vec::new();
+        for entry in std::fs::read_dir(root).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if kind.is_file() && path.extension().and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zetla-workspace")) {
+                manifests.push(path);
+            }
+            if !kind.is_dir()
+                || entry.file_name().to_string_lossy().starts_with('.') { continue; }
+            let dir = entry.path();
+            if dir.join("main.tex").is_file() || dir.join(".ltex/config.json").is_file() {
+                result.articles.push(to_str(&dir));
+            } else {
+                result.materials.push(to_str(&dir));
+            }
+        }
+        match manifests.as_slice() {
+            [path] => {
+                result.manifest = to_str(path);
+                result.exists = true;
+            }
+            [] => {}
+            _ => return Err("此文件夹包含多个工作区清单，请使用「打开工作区」选择具体文件。".into()),
+        }
+        result.articles.sort();
+        result.materials.sort();
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn scan_project(path: String, show_hidden: Option<bool>) -> Result<ProjectTree, String> {
     scan_project_inner_opts(&path, show_hidden.unwrap_or(false))
@@ -1147,6 +1197,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn workspace_classifies_only_direct_visible_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        for path in ["journal", "research/.ltex", "assets", ".git"] {
+            std::fs::create_dir_all(dir.join(path)).unwrap();
+        }
+        for path in ["journal/main.tex", "research/.ltex/config.json", "assets/snippet.tex"] {
+            std::fs::write(dir.join(path), "").unwrap();
+        }
+        let found = workspace_folders(to_str(dir)).unwrap();
+        assert_eq!(found.articles, vec![to_str(&dir.join("journal")), to_str(&dir.join("research"))]);
+        assert_eq!(found.materials, vec![to_str(&dir.join("assets"))]);
+        std::fs::write(&found.manifest, "{}").unwrap();
+        assert!(workspace_folders(to_str(dir)).unwrap().exists);
+        let custom = dir.join("我的文稿.zetla-workspace");
+        std::fs::rename(&found.manifest, &custom).unwrap();
+        assert_eq!(workspace_folders(to_str(dir)).unwrap().manifest, to_str(&custom));
+        std::fs::write(dir.join("其他.zetla-workspace"), "{}").unwrap();
+        assert!(workspace_folders(to_str(dir)).is_err());
     }
 
     #[test]

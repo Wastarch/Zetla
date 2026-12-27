@@ -319,7 +319,7 @@ interface ProjectState {
   exportProject: (path: string) => Promise<void>;
 
   openProjectDialog: () => Promise<void>;
-  openProject: (root: string) => Promise<void>;
+  openProject: (root: string, options?: { keepTabs: boolean; target?: string }) => Promise<void>;
   /** M1-15a：关闭当前项目（关闭其下缓冲；脏文件取消则中止），回到欢迎页 */
   closeProject: () => Promise<void>;
   /** silent=true 时失败不弹 toast（M0-9a 监听触发的刷新用） */
@@ -417,17 +417,20 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         title: "打开项目文件夹",
       });
       if (typeof picked !== "string") return; // 取消
-      await get().openProject(picked);
+      const { workspaceAction } = await import("./workspace");
+      await workspaceAction("openFolder", picked);
     } catch (e) {
       notify(String(e), "err");
     }
   },
 
-  openProject: async (root) => {
+  openProject: async (root, options) => {
     // M0-10b 补强：产物发现是异步的，连续切项目时旧项目的迟到结果不得覆盖新项目
     const pdfSeq = ++pdfPreloadSeq;
     try {
       const tree = await projectApi.scanProject(root, treeShowHidden());
+      if (pdfSeq !== pdfPreloadSeq) return;
+      ++scanSeq;
       // M0-12：切换项目时关掉上一个项目打开的文件（非强制：脏文件弹关闭确认，取消则该文件保留）
       const oldRoot = get().root;
       if (oldRoot && oldRoot !== root) {
@@ -440,7 +443,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
               b.path.startsWith(`${oldRoot}\\`) || b.path.startsWith(`${oldRoot}/`),
           )
           .map((b) => b.path);
-        for (const p of toClose) {
+        for (const p of options?.keepTabs ? [] : toClose) {
           await useBuffersStore.getState().closeBuffer(p);
         }
       }
@@ -473,8 +476,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       // 打开项目后默认打开根目录 main.tex；不存在时保持当前空编辑区行为。
       // 使用扫描结果确认文件确实存在，避免额外文件系统调用和路径大小写差异。
       const defaultMain = findFileByPath(tree.nodes, joinPath(root, "main.tex"));
-      if (defaultMain) {
+      if (options?.target) {
+        useBuffersStore.getState().setActive(options.target);
+      } else if (options?.keepTabs && tree.mainFile) {
+        await useBuffersStore.getState().openFiles([tree.mainFile]);
+      } else if (defaultMain) {
         await useBuffersStore.getState().openFiles([defaultMain.path]);
+      } else if (options?.keepTabs) {
+        useBuffersStore.setState({ activePath: null });
       }
       // M0-10b 补强（2026-12-05 用户指令）：打开项目即检查已有编译 PDF 并直接展开预览。
       // 查找顺序：配置输出目录同名 → 主文件同目录同名 → 输出目录任一 PDF（最新优先）
@@ -533,6 +542,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         }
       }
       // M0-9a：监听项目目录（失败不阻断打开项目，手动「刷新」仍可用）
+      if (pdfSeq !== pdfPreloadSeq || get().root !== root) return;
       void projectApi.watchProject(root).catch((e) => {
         console.warn("[watch_project]", e);
       });

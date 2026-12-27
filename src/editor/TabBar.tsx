@@ -4,6 +4,8 @@
 //   （打开文件、保存入口已按需求精简：仍可 Ctrl+O / Ctrl+S，菜单亦保留）
 // - M0-9：编译按钮在运行中变为终止；M0-13：验收面板按钮已移除
 // - M2：编译按钮改为「▶ | ▾」拆分按钮 —— ▶ 编译/终止，▾ 打开流程菜单切换当前编译流程
+import { articleFor, useWorkspace, activateArticle } from "@/project/workspace";
+import { base } from "@/project/useProject";
 import { Fragment, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/ui/Icon";
 import { useAppStore } from "@/core/store";
@@ -23,6 +25,7 @@ export interface TabBarProps {
 }
 
 export function TabBar({ onFind }: TabBarProps) {
+  const ws = useWorkspace(s => s.current);
   const buffers = useBuffersStore((s) => s.buffers);
   const activePath = useBuffersStore((s) => s.activePath);
   const setActive = useBuffersStore((s) => s.setActive);
@@ -195,7 +198,9 @@ export function TabBar({ onFind }: TabBarProps) {
                 }}
                 onClick={() => {
                   if (suppressClick.current) return;
-                  setActive(b.path);
+                  const owner = articleFor(ws, b.path);
+                  if (owner) void activateArticle(owner, b.path);
+                  else setActive(b.path);
                 }}
                 onAuxClick={(e) => {
                   if (e.button === 1) void closeBuffer(b.path); // 中键关闭
@@ -216,7 +221,7 @@ export function TabBar({ onFind }: TabBarProps) {
                     opacity: 0.75,
                   }}
                 />
-                <span className="tname">{b.name}</span>
+                <span className="tname">{b.name}{ws && buffers.some(other => other !== b && other.name === b.name) && articleFor(ws, b.path) ? " · " + base(articleFor(ws, b.path)!) : ""}</span>
                 {dirty ? (
                   <button
                     type="button"

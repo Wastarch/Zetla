@@ -173,6 +173,7 @@ export const templateApi = {
 
 // ── 项目/文档 ─────────────────────────────────────────────
 export const projectApi = {
+  workspaceFolders: (root: string) => call<{ manifest: string; exists: boolean; articles: string[]; materials: string[] }>("workspace_folders", { root }),
   /** M1-38：showHidden=true 时项目树纳入点号文件/目录（.git 与重型目录仍跳过） */
   scanProject: (path: string, showHidden = false) =>
     call<ProjectTree>("scan_project", { path, showHidden }),
@@ -268,6 +269,7 @@ export const configApi = {
   /** 当前平台实际使用的全局配置文件绝对路径（设置页展示用） */
   getAppConfigPath: () => call<string>("get_app_config_path"),
   // M1-15a：项目注册表（最近/置顶/归档）；均返回更新后的完整列表，供前端同步镜像
+  recentWorkspaceManifests: () => call<[string, string | null][]>("recent_workspace_manifests"),
   listRecentProjects: () => call<ProjectEntry[]>("list_recent_projects"),
   registerRecentProject: (root: string) =>
     call<ProjectEntry[]>("register_recent_project", { root }),

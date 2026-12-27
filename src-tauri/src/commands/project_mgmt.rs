@@ -102,6 +102,40 @@ pub fn list_recent_projects(app: tauri::AppHandle) -> Result<Vec<ProjectEntry>, 
     Ok(cfg.recent_projects)
 }
 
+// Older builds registered member projects only. Check sibling manifests once per
+// parent and only recover workspaces that actually list a recent article.
+fn workspace_history(projects: &[ProjectEntry]) -> Vec<(String, Option<String>)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let recent: BTreeMap<_, _> = projects.iter().filter_map(|p|
+        Some((Path::new(&p.path).canonicalize().ok()?, p.last_opened.as_ref()))
+    ).collect();
+    let parents: BTreeSet<_> = recent.keys().filter_map(|p| p.parent()).collect();
+    let mut result = Vec::new();
+    for parent in parents {
+        let Ok(entries) = std::fs::read_dir(parent) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("zetla-workspace"))
+                || !path.is_file() { continue; }
+            let Some(doc) = std::fs::read_to_string(&path).ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { continue };
+            if !matches!(doc["version"].as_u64(), Some(1 | 2)) { continue; }
+            let Some(articles) = doc["articles"].as_array() else { continue };
+            let latest = articles.iter().filter_map(|a| parent.join(a.as_str()?).canonicalize().ok())
+                .filter_map(|p| recent.get(&p).copied()).max();
+            if let Some(date) = latest {
+                result.push((path.to_string_lossy().into_owned(), date.cloned()));
+            }
+        }
+    }
+    result
+}
+
+#[tauri::command]
+pub fn recent_workspace_manifests(app: tauri::AppHandle) -> Result<Vec<(String, Option<String>)>, String> {
+    Ok(workspace_history(&list_recent_projects(app)?))
+}
+
 /// 置顶/取消置顶；返回更新后的注册表。path 不在注册表时报错。
 #[tauri::command]
 pub fn pin_project(
@@ -142,4 +176,27 @@ pub fn archive_project(
     let cfg = crate::commands::config::normalize(cfg);
     write_config(&cfg_path, &cfg)?;
     Ok(cfg.recent_projects)
+}
+
+#[cfg(test)]
+mod recent_workspace_tests {
+    use super::*;
+
+    #[test]
+    fn recovers_one_workspace_from_two_recent_articles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let projects: Vec<_> = ["journal", "life"].iter().enumerate().map(|(i, name)| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            ProjectEntry { path: path.to_string_lossy().into_owned(), last_opened: Some(format!("2026-12-0{}", i + 1)), ..Default::default() }
+        }).collect();
+        let manifest = root.join("CollectedWorks.zetla-workspace");
+        std::fs::write(&manifest, r#"{"version":2,"articles":["journal","life"]}"#).unwrap();
+        std::fs::write(root.join("Other.zetla-workspace"), r#"{"version":2,"articles":["other"]}"#).unwrap();
+        let rows = workspace_history(&projects);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(Path::new(&rows[0].0).file_name(), manifest.file_name());
+        assert_eq!(rows[0].1.as_deref(), Some("2026-12-02"));
+    }
 }

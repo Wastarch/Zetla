@@ -30,6 +30,7 @@ import { SettingsDialog } from "@/ui/SettingsDialog";
 import { EnvGuideDialog } from "@/ui/EnvGuideDialog";
 import { EnvSetupWizard } from "@/env/EnvSetupWizard";
 // Git 工作台 · U0：右栏由固定 PDF 预览改为上下文面板（PDF 审阅 / 详情 双页签，PDF 保活）
+import { activateArticle, articleFor, useWorkspace } from "@/project/workspace";
 import { useChat } from "@/modules/chat/useChat";
 import { ContextPane } from "@/modules/git/workbench/ContextPane";
 import { useCompileBridge } from "@/compile/useCompile";
@@ -73,14 +74,22 @@ function App() {
     const end = Math.max(s.activePath.lastIndexOf("/"), s.activePath.lastIndexOf("\\"));
     return end < 0 ? null : s.activePath.slice(0, end + 1);
   });
-  const chatRoot = root ?? standaloneDir;
+  const ws = useWorkspace(s => s.current);
+  const activeFile = useBuffersStore(s => s.activePath);
+  const owner = articleFor(ws, activeFile);
+  useEffect(() => {
+    if (owner && owner !== useProjectStore.getState().root && !useProjectStore.getState().restoring && !useWorkspace.getState().busy) {
+      void activateArticle(owner, activeFile ?? undefined);
+    }
+  }, [owner, activeFile]);
+  const chatRoot = owner ?? root ?? standaloneDir;
   useEffect(() => { useChat.getState().reset(chatRoot); }, [chatRoot]);
   useEffect(() => {
     useAppStore.setState({ logVisible: root !== null });
   }, [root]);
   const restoring = useProjectStore((s) => s.restoring);
   const bufferCount = useBuffersStore((s) => s.buffers.length);
-  const showWelcome = loaded && !restoring && root === null && bufferCount === 0;
+  const showWelcome = loaded && !restoring && !ws && root === null && bufferCount === 0;
 
   // 拖拽中读 avail 不批最新值，用 ref
   const wsRef = useRef<HTMLDivElement | null>(null);
@@ -231,6 +240,8 @@ function App() {
         <div className="main-col">
           {showWelcome ? (
             <WelcomeScreen />
+          ) : ws && !activeFile ? (
+            <div className="main-row" aria-label="工作区编辑区" />
           ) : (
             <div className="main-row">
               <EditorWorkspace />

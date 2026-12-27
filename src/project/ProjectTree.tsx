@@ -75,7 +75,7 @@ function isFileDrag(dt: DataTransfer | null): boolean {
   return Array.from(dt.types).some((t) => t === "Files" || /file|public\./i.test(t));
 }
 
-export function ProjectTree() {
+export function ProjectTree({ embedded = false }: { embedded?: boolean } = {}) {
   const root = useProjectStore((s) => s.root);
   const nodes = useProjectStore((s) => s.tree?.nodes);
   const openDirs = useProjectStore((s) => s.openDirs);
@@ -643,7 +643,7 @@ export function ProjectTree() {
       ) : (
         <>
           {/* 根目录行：树的第一层（所有节点的父行），图标组始终显示 */}
-          <TreeRow
+          {!embedded && <TreeRow
             className={[
               "tnode",
               "tree-root",
@@ -731,9 +731,9 @@ export function ProjectTree() {
                 <Icon name="collapse-all" size={14} />
               </button>
             </span>
-          </TreeRow>
+          </TreeRow>}
 
-          {openDirs.has(root) &&
+          {(embedded || openDirs.has(root)) &&
             (!nodes || nodes.length === 0 ? (
               <div className="tree-empty">
                 项目为空

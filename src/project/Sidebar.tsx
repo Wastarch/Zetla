@@ -11,6 +11,8 @@ import { Suspense, lazy, useEffect, type CSSProperties, type ComponentType, type
 import { BUILTIN_SIDEBAR_VIEWS, useAppStore } from "@/core/store";
 import { useModuleViews } from "@/modules/useModuleList";
 import type { LatexModule, ModuleViewDecl } from "@/types/module";
+import { useWorkspace } from "./workspaceModel";
+import { WorkspacePanel } from "./WorkspacePanel";
 import { ProjectTree } from "./ProjectTree";
 import { OutlinePanel } from "@/outline/OutlinePanel";
 import { BuildFilesPanel } from "@/outline/BuildFilesPanel";
@@ -46,6 +48,7 @@ function ModuleViewHost({
 
 export function Sidebar({ style }: SidebarProps) {
   const view = useAppStore((s) => s.sidebarView);
+  const workspace = useWorkspace(s => s.current);
   const moduleViews = useModuleViews();
   const modEntry = moduleViews.find((mv) => mv.view.id === view) as
     | { module: LatexModule; view: ModuleViewDecl }
@@ -65,7 +68,7 @@ export function Sidebar({ style }: SidebarProps) {
             <div className="side-title">资源管理器</div>
           </div>
 
-          <ProjectTree />
+          {workspace ? <WorkspacePanel key={workspace.path} /> : <ProjectTree />}
           {/* M1-39：构建文件折叠面板，位于大纲上方（复用大纲 section 样式） */}
           <BuildFilesPanel />
           {/* M1-28：大纲常驻资源管理器底部（可折叠 / 拖拽调高），不再是独立视图 */}

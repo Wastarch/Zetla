@@ -109,6 +109,7 @@ pub fn run() {
             commands::template::analyze_project,
             commands::template::make_template,
             // 项目管理（M0-6）
+            commands::project::workspace_folders,
             commands::project::scan_project,
             // M1-39：构建产物列表（资源管理器底部折叠面板）
             commands::project::list_build_artifacts,
@@ -133,6 +134,7 @@ pub fn run() {
             // M1-15a：项目注册表（最近/置顶/归档）
             commands::project_mgmt::register_recent_project,
             commands::project_mgmt::list_recent_projects,
+            commands::project_mgmt::recent_workspace_manifests,
             commands::project_mgmt::pin_project,
             commands::project_mgmt::archive_project,
             // M2-5a：用户自定义快捷输入片段（独立 snippets.json）

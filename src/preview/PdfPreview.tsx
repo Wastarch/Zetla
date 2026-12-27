@@ -47,6 +47,8 @@ const SIDE_PDF_MIN = 160;
 type Zoom = { kind: "fit-width" } | { kind: "fit-page" } | { kind: "custom"; scale: number };
 type Layout = "single" | "double";
 
+const previewPages = new Map<string, number>();
+
 export function PdfPreview({
   style,
   path,
@@ -230,6 +232,19 @@ export function PdfPreview({
     },
     [doc, paged, layout, scrollEl],
   );
+
+  const restoredPath = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pdfPath) { restoredPath.current = null; return; }
+    if (!doc || !baseSize || !scrollEl || loading || restoredPath.current === pdfPath) return;
+    restoredPath.current = pdfPath;
+    jumpTo(previewPages.get(pdfPath) ?? 1);
+  }, [pdfPath, doc, baseSize, scrollEl, loading, jumpTo]);
+  useEffect(() => {
+    if (pdfPath && doc && !loading && restoredPath.current === pdfPath) {
+      return () => { previewPages.set(pdfPath, page); };
+    }
+  }, [pdfPath, doc, loading, page]);
 
   // 连续模式下滚动时同步当前页
   const onScroll = () => {

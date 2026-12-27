@@ -13,6 +13,8 @@
 //   - onCloseRequested：关闭前补一次 flush（窗口几何 + 会话记忆；防抖尾巴可能没来得及写）
 // 旁路写盘一律走 useSettingsStore.persist（以 persisted 为基底，避免串写设置页预览草稿）；
 // 注意 persist 是顶层浅合并，session 为整对象替换——三字段必须始终一起写
+import { memberFor } from "@/project/workspaceModel";
+import { openWorkspaceArticle, restoreWorkspace, useWorkspace } from "@/project/workspace";
 import { useEffect } from "react";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { availableMonitors, getCurrentWindow } from "@tauri-apps/api/window";
@@ -241,17 +243,26 @@ export function useWindowMemory(): void {
     const restoreSession = async () => {
       const cur = useSettingsStore.getState();
       if (!cur.settings.general.restoreLastProject) return;
+      await restoreWorkspace();
+      const ws = useWorkspace.getState().current;
       const root = cur.settings.session.lastProject;
-      if (!root) return;
+      if (!root && !ws) return;
       // M1-15a：恢复期间抑制欢迎页（App 依此延后渲染），结束（含失败）务必复位
       useProjectStore.setState({ restoring: true });
       try {
+        if (ws) {
+          const { openFiles, activeFile } = cur.settings.session;
+          const files = [...new Set(openFiles)].filter(p => memberFor(ws, p));
+          if (files.length) await useBuffersStore.getState().openFiles(files);
+          await openWorkspaceArticle(ws, activeFile && files.includes(activeFile) ? activeFile : null);
+          return;
+        }
         try {
-          await useProjectStore.getState().openProject(root);
+          if (root) await useProjectStore.getState().openProject(root);
         } catch (e) {
           console.warn("[window-memory] 恢复上次项目失败", e);
         }
-        if (useProjectStore.getState().root !== root) {
+        if (root && useProjectStore.getState().root !== root) {
           // 打开失败：清除坏记忆（subscription 已可能写过，这里强制置空；
           // M1-15i：projectSessions 保留——其它项目的标签记忆不受影响）
           void useSettingsStore.getState().persist({
@@ -270,7 +281,7 @@ export function useWindowMemory(): void {
         // 跨项目残留/已删除的文件自然被过滤或在打开时给出提示）
         const { openFiles, activeFile } = cur.settings.session;
         const under = [...new Set(openFiles)].filter(
-          (p) => p.startsWith(`${root}\\`) || p.startsWith(`${root}/`),
+          (p) => !!root && (p.startsWith(`${root}\\`) || p.startsWith(`${root}/`)),
         );
         if (under.length > 0) {
           await useBuffersStore.getState().openFiles(under);

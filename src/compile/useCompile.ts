@@ -1,3 +1,4 @@
+import { articleFor, useWorkspace } from "@/project/workspaceModel";
 // M0-9 · 编译桥接 —— 前端唯一订阅内核编译事件的地方
 // M2：新增 compile_step → 写 compileStep（状态栏进度条旁展示当前 Recipe 步骤）
 // 职责：listen compile_progress / compile_step / compile_finished → 写全局 store；
@@ -79,6 +80,8 @@ function currentCursor(): { file: string; line: number; col: number } | null {
  * M1-18c：`opts.live` 标记「实时预览触发的编译」——不展开/不清空日志面板、失败不弹窗，
  * 成功后按光标行做 PDF 静默锚定（见 `anchorPdfToSource`）。
  */
+let compilingRoot: string | null = null;
+
 export async function startCompile(opts?: {
   live?: boolean;
   /** 显式指定 Recipe 名；null = 强制按设置页默认；缺省 = 当前流程（lastUsed）?? 默认 */
@@ -92,6 +95,10 @@ export async function startCompile(opts?: {
     notify("请先打开项目", "err");
     return;
   }
+  if (useWorkspace.getState().current?.materials?.includes(root)) {
+    if (!live) notify("请选择工作区中的文章进行编译", "err");
+    return;
+  }
   if (!tree.mainFile) {
     notify("未识别主文件，请在 .ltex/config.json 指定 mainFile", "err");
     return;
@@ -103,12 +110,16 @@ export async function startCompile(opts?: {
   // M0-9b：编译前先把脏缓冲落盘，避免编译磁盘上的旧内容
   // M0-14a：受偏好设置「编译前自动保存」控制；关闭时仍可编译，但提示使用的是磁盘旧内容
   const buffers = useBuffersStore.getState();
-  const dirtyBefore = buffers.dirtyCount();
+  const ws = useWorkspace.getState().current;
+  const include = ws?.articles.includes(root) ? (p: string) => articleFor(ws, p) === root : undefined;
+  const dirtyCount = () => useBuffersStore.getState().buffers.filter(b =>
+    b.kind === "text" && b.content !== b.savedContent && (!include || include(b.path))).length;
+  const dirtyBefore = dirtyCount();
   if (dirtyBefore > 0 && useSettingsStore.getState().settings.build.saveBeforeCompile) {
     // live 触发走静默保存：不弹「已保存」toast、不触发「保存即编译」（避免每次防抖双重编译）
-    await buffers.saveAllBuffers(live ? { silent: true } : undefined);
+    await buffers.saveAllBuffers({ silent: live, include });
     // saveBuffer 内部吞异常只弹 toast，用「保存后是否仍脏」判定失败
-    if (useBuffersStore.getState().dirtyCount() > 0) {
+    if (dirtyCount() > 0) {
       // live 触发不弹窗（否则每次防抖都会弹），仅静默中止
       if (!live) notify("有文件保存失败，已中止编译", "err");
       return;
@@ -143,6 +154,8 @@ export async function startCompile(opts?: {
     : steps.length > 0
       ? `旧配置流程 ${stepsLabel(steps)}`
       : "内置 latexmk（默认）";
+  if (useProjectStore.getState().root !== root) return;
+  compilingRoot = root;
   st.appendLog([`$ ${engineLabel(engine)} · ${base(tree.mainFile)} · ${flowLabel}`]);
   // M2：新一轮编译先清掉上一轮的步骤 chip（保留已见任务代号，防旧任务迟到事件回填）
   st.setCompileStep(null);
@@ -191,7 +204,7 @@ export function useCompileBridge(): void {
 
     // 事件可能在 listen 注册完成前到达（用户开面板即刻编译），alive 防止卸载后写入
     void onKernelEvent<CompileProgress>(RustEvents.compileProgress, (p) => {
-      if (!alive) return;
+      if (!alive || (compilingRoot && compilingRoot !== useProjectStore.getState().root)) return;
       const st = useAppStore.getState();
       st.setCompiling(p.pct, p.current);
       if (p.current.trim()) st.appendLog([p.current]);
@@ -203,7 +216,7 @@ export function useCompileBridge(): void {
     // M2：当前 Recipe 步骤（每个 Tool 开跑前推一条）。只写 store，不进日志面板；
     // 旧任务的迟到事件由 store.setCompileStep 按任务代号丢弃。
     void onKernelEvent<CompileStepProgress>(RustEvents.compileStep, (s) => {
-      if (!alive) return;
+      if (!alive || (compilingRoot && compilingRoot !== useProjectStore.getState().root)) return;
       useAppStore.getState().setCompileStep(s);
     }).then((un) => {
       if (alive) unlisteners.push(un);
@@ -211,7 +224,7 @@ export function useCompileBridge(): void {
     });
 
     void onKernelEvent<CompileResult>(RustEvents.compileFinished, (r) => {
-      if (!alive) return;
+      if (!alive || (compilingRoot && compilingRoot !== useProjectStore.getState().root)) return;
       const st = useAppStore.getState();
       // M1-18c：本次结果是否来自实时预览触发（标记在 startCompile 里写入）
       const isLive = liveCompile;

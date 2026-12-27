@@ -177,7 +177,7 @@ export interface BuffersState {
   /** 保存指定缓冲：write_file → 回读校验 → markSaved；silent 不弹「已保存」toast（自动保存用），失败仍弹 */
   saveBuffer: (path: string, options?: { silent?: boolean }) => Promise<boolean>;
   /** 保存全部脏缓冲（侧栏/菜单栏共用）；返回保存个数 */
-  saveAllBuffers: (opts?: { silent?: boolean }) => Promise<number>;
+  saveAllBuffers: (opts?: { silent?: boolean; include?: (path: string) => boolean }) => Promise<number>;
   /** M0-14a · 自动保存全部脏缓冲（静默成功；失败汇总一条 toast），返回是否全部成功 */
   autosaveDirty: () => Promise<boolean>;
   /** 脏缓冲数量（退出确认等用） */
@@ -486,9 +486,9 @@ export const useBuffersStore = create<BuffersState>((set, get) => ({
     }
   },
 
-  saveAllBuffers: async (opts?: { silent?: boolean }) => {
+  saveAllBuffers: async (opts) => {
     const silent = !!opts?.silent;
-    const dirty = get().buffers.filter((b) => b.kind === "text" && b.content !== b.savedContent);
+    const dirty = get().buffers.filter((b) => b.kind === "text" && b.content !== b.savedContent && (!opts?.include || opts.include(b.path)));
     for (const b of dirty) {
       await get().saveBuffer(b.path, silent ? { silent: true } : undefined);
     }

@@ -1,0 +1,10 @@
+.ws-tree { flex: 1 1 0; min-height: 0; overflow: auto; padding: 6px; }
+.ws-tree .tree { overflow: visible; padding: 0 0 0 12px; }
+.ws-row, .ws-tree summary { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 25px; padding: 2px 5px; background: transparent; color: inherit; font: inherit; text-align: left; border: 0; border-radius: 3px; cursor: pointer; }
+.ws-row:hover, .ws-tree summary:hover { background: var(--bg-3); }
+.ws-row.is-current { background: var(--accent-soft); }
+.ws-root { font-weight: 600; }
+.ws-children { padding-left: 12px; }
+.ws-article .ws-folder { color: var(--accent); }
+.ws-material .ws-folder, .ws-tree summary .ic { color: var(--warn); }
+.ws-row[aria-expanded="true"] > .ic:first-child { transform: rotate(90deg); }
