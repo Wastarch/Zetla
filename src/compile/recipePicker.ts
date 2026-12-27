@@ -1,7 +1,8 @@
 // M2 · 编译流程选择的状态与数据加载
 // 当前流程（lastUsed）存 localStorage，不进 AppSettings —— 避免污染 Rust 配置协议（仅全局配置为准）。
 // 每次打开菜单都重新查 list_recipes，保证设置页新增/删除流程后立即反映（无缓存 stale）。
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { useProjectStore } from "@/project/useProject";
 import { compileApi } from "@/ipc/invoke";
 import type { RecipeInfo } from "@/types";
 import { BUILTIN_FALLBACK } from "@/compile/recipeUtils";
@@ -10,9 +11,14 @@ const LAST_USED_KEY = "zetla.build.lastUsedRecipe";
 /** 当前流程变化时广播，供两个入口的 tooltip / 高亮同步刷新 */
 export const RECIPE_CHANGED_EVENT = "zetla:recipe-changed";
 
+function storageKey(): string {
+  const tree = useProjectStore.getState().tree;
+  return tree?.hasLatexmkrc ? LAST_USED_KEY + ":" + tree.root : LAST_USED_KEY;
+}
+
 export function getLastUsedRecipe(): string | null {
   try {
-    return window.localStorage.getItem(LAST_USED_KEY);
+    return window.localStorage.getItem(storageKey());
   } catch {
     return null;
   }
@@ -20,8 +26,8 @@ export function getLastUsedRecipe(): string | null {
 
 export function setLastUsedRecipe(name: string | null): void {
   try {
-    if (name) window.localStorage.setItem(LAST_USED_KEY, name);
-    else window.localStorage.removeItem(LAST_USED_KEY);
+    if (name) window.localStorage.setItem(storageKey(), name);
+    else window.localStorage.removeItem(storageKey());
     window.dispatchEvent(new Event(RECIPE_CHANGED_EVENT));
   } catch {
     // 隐私模式 / 存储被禁用时静默降级为「本次会话不记忆」
@@ -37,18 +43,22 @@ export function resolveRecipeSelection(
   explicit: string | null | undefined,
   defaultRecipe: string | null | undefined,
 ): string | null {
-  return explicit !== undefined ? explicit : (getLastUsedRecipe() ?? defaultRecipe ?? null);
+  const projectDefault = useProjectStore.getState().tree?.hasLatexmkrc ? "latexmk" : defaultRecipe;
+  if (explicit !== undefined) return explicit ?? projectDefault ?? null;
+  return getLastUsedRecipe() ?? projectDefault ?? null;
 }
 
-/** 响应式读取当前流程（标签栏 / 状态栏 tooltip 共用） */
+function subscribe(listener: () => void) {
+  window.addEventListener(RECIPE_CHANGED_EVENT, listener);
+  const unsubscribe = useProjectStore.subscribe(listener);
+  return () => {
+    unsubscribe();
+    window.removeEventListener(RECIPE_CHANGED_EVENT, listener);
+  };
+}
+
 export function useCurrentRecipe(): string | null {
-  const [name, setName] = useState<string | null>(getLastUsedRecipe);
-  useEffect(() => {
-    const sync = () => setName(getLastUsedRecipe());
-    window.addEventListener(RECIPE_CHANGED_EVENT, sync);
-    return () => window.removeEventListener(RECIPE_CHANGED_EVENT, sync);
-  }, []);
-  return name;
+  return useSyncExternalStore(subscribe, () => resolveRecipeSelection(undefined, null));
 }
 
 /** 拉取可用流程；IPC 失败时回退内置清单，菜单始终可用 */

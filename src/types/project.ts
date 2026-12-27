@@ -48,6 +48,7 @@ export interface ProjectTree {
   root: string;
   /** 主文件绝对路径（读 .ltex/config.json，回退启发式） */
   mainFile: string;
+  hasLatexmkrc?: boolean;
   /** 编译引擎（.ltex/config.json 的 engine，缺省 xelatex） */
   engine: string;
   /** 图片目录（R5 拖拽导入；.ltex/config.json 的 imageDir，缺省 "figures"；相对项目根） */

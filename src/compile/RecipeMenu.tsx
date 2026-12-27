@@ -42,9 +42,7 @@ export function RecipeMenu({ x, y, engine, onClose }: RecipeMenuProps) {
   const actions: CtxAction[] = [
     {
       label: "按默认流程编译",
-      hint: lastUsed
-        ? `清除当前流程「${lastUsed}」，后续编译都用设置 → 编译设置中的默认流程`
-        : "使用设置 → 编译设置中的默认流程",
+      hint: "使用文章自带的 latexmk 配置，或使用编译设置中的默认流程",
       primary: !lastUsed,
       onClick: () => {
         setLastUsedRecipe(null);

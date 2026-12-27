@@ -35,6 +35,7 @@ pub struct ProjectTree {
     pub root: String,
     /// 主文件绝对路径（无 .tex 时为空串）
     pub main_file: String,
+    pub has_latexmkrc: bool,
     /// 编译引擎（.ltex/config.json 的 engine，缺省 xelatex）—— M0-9 状态栏展示
     pub engine: String,
     /// 图片目录（R5 拖拽导入；.ltex/config.json 的 imageDir，缺省 "figures"；相对项目根）
@@ -186,6 +187,8 @@ fn scan_project_inner_opts(root: &str, show_hidden: bool) -> Result<ProjectTree,
 
     Ok(ProjectTree {
         root: to_str(root_path),
+        has_latexmkrc: Path::new(&main_file).parent().is_some_and(|dir|
+            ["latexmkrc", ".latexmkrc"].iter().any(|name| dir.join(name).is_file())),
         main_file,
         engine: config_engine(root_path),
         image_dir: config_image_dir(root_path),
@@ -1555,6 +1558,24 @@ mod tests {
         std::fs::write(ltex.join("config.json"), r#"{"mainFile":"C:/evil.tex"}"#).unwrap();
         let tree = scan_project_inner(root.to_str().unwrap()).unwrap();
         assert!(tree.main_file.ends_with("realmain.tex"));
+    }
+
+    #[test]
+    fn detects_latexmkrc_in_compile_working_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let book = root.join("book");
+        std::fs::create_dir(&book).unwrap();
+        std::fs::write(book.join("main.tex"), r"\documentclass{book}").unwrap();
+        let scan = || scan_project_inner(root.to_str().unwrap()).unwrap().has_latexmkrc;
+        std::fs::write(root.join(".latexmkrc"), "").unwrap();
+        assert!(!scan());
+        for name in [".latexmkrc", "latexmkrc"] {
+            let rc = book.join(name);
+            std::fs::write(&rc, "").unwrap();
+            assert!(scan());
+            std::fs::remove_file(rc).unwrap();
+        }
     }
 
     #[test]
