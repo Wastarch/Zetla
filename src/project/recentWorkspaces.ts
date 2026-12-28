@@ -8,7 +8,7 @@ import { workspacePathKey } from "./workspaceModel";
 interface RecentWorkspace { path: string; lastOpened: string | null }
 interface History {
   entries: RecentWorkspace[];
-  record: (path: string) => void;
+  record: (path: string, previousPath?: string) => void;
 }
 
 export const useRecentWorkspaces = create<History>()(persist((set) => {
@@ -16,9 +16,9 @@ export const useRecentWorkspaces = create<History>()(persist((set) => {
   const last = localStorage.getItem("zetla.workspace.last");
   return {
     entries: last ? [{ path: last, lastOpened: null }] : [],
-    record: path => set(state => ({
+    record: (path, previousPath) => set(state => ({
       entries: [{ path, lastOpened: new Date().toISOString() },
-        ...state.entries.filter(e => workspacePathKey(e.path) !== workspacePathKey(path))].slice(0, 40),
+        ...state.entries.filter(e => workspacePathKey(e.path) !== workspacePathKey(path) && (!previousPath || workspacePathKey(e.path) !== workspacePathKey(previousPath)))].slice(0, 40),
     })),
   };
 }, { name: "zetla.workspace.history", partialize: state => ({ entries: state.entries }) }));
@@ -35,7 +35,7 @@ export function useRecentEntries(projects: ProjectEntry[], visible = true) {
       if (active) setRecovered(rows);
     }).catch(e => console.warn("[recent_workspace_manifests]", e));
     return () => { active = false; };
-  }, [visible, projects]);
+  }, [visible, projects, history]);
   return useMemo(() => {
     const unique = new Map<string, RecentWorkspace>();
     for (const entry of [...history, ...recovered.map(([path, lastOpened]) => ({ path, lastOpened }))]) {

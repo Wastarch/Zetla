@@ -1,11 +1,10 @@
 import { Fragment, useState, type MouseEvent } from "react";
-import { Menu } from "@tauri-apps/api/menu";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { projectApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import type { ProjectNode } from "@/types/project";
 import { ProjectTree } from "./ProjectTree";
-import { activateArticle, useWorkspace, workspaceAction, workspaceName } from "./workspace";
+import { activateArticle, useWorkspace, workspaceName } from "./workspace";
 import { base, notify, useProjectStore } from "./useProject";
 import "./workspaceTree.css";
 
@@ -26,7 +25,8 @@ function MaterialFiles({ nodes }: { nodes: ProjectNode[] }) {
 }
 
 export function WorkspacePanel() {
-  const { current, busy } = useWorkspace();
+  const current = useWorkspace(s => s.current);
+  const selectedArticle = useWorkspace(s => s.selectedArticle);
   const root = useProjectStore(s => s.root);
   const [folded, setFolded] = useState(false);
   const [hiddenArticle, setHiddenArticle] = useState<string | null>(null);
@@ -35,20 +35,12 @@ export function WorkspacePanel() {
   const ws = current;
   const entries = [...ws.articles, ...(ws.materials ?? [])].sort((a,b) => base(a).localeCompare(base(b)));
 
-  async function contextMenu(e: MouseEvent, path?: string) {
+  function contextMenu(e: MouseEvent, path?: string) {
     e.preventDefault();
-    if (busy) return;
-    try {
-      const menu = await Menu.new({ items: path ? [
-        { text: ws.articles.includes(path) ? "转为素材" : "转为文章", action: () => void workspaceAction("role", path) },
-        { text: "从工作区移除", action: () => void workspaceAction("remove", path) },
-      ] : [
-        { text: "添加文章…", action: () => void workspaceAction("add") },
-        { text: "添加素材…", action: () => void workspaceAction("addMaterial") },
-        { text: "关闭工作区", action: () => void workspaceAction("close") },
-      ] });
-      try { await menu.popup(); } finally { await menu.close(); }
-    } catch (error) { notify(String(error), "err"); }
+    e.stopPropagation();
+    useProjectStore.getState().openCtx({
+      kind: path ? "member" : "workspace", path: path ?? null, x: e.clientX, y: e.clientY,
+    });
   }
 
   async function toggleMaterial(path: string) {
@@ -62,9 +54,12 @@ export function WorkspacePanel() {
     } catch (error) { notify(String(error), "err"); }
   }
 
-  return <div className="ws-tree" aria-label="工作区资源管理器">
-    <button className="ws-row ws-root" aria-expanded={!folded} onClick={() => setFolded(!folded)}
-      title={ws.path} onContextMenu={e => void contextMenu(e)}>
+  return <div className="ws-tree" aria-label="工作区资源管理器" onContextMenu={contextMenu}>
+    <button className={`ws-row ws-root${selectedArticle ? "" : " is-current"}`} aria-expanded={!folded} onClick={() => {
+        if (!selectedArticle || folded) setFolded(!folded);
+        useWorkspace.setState({ selectedArticle: null });
+      }}
+      title={ws.path}>
       <Icon name="chev" size={12} /><Icon name="folder" />{workspaceName(ws)}
     </button>
     {!folded && <div className="ws-children">{entries.map(p => {
@@ -73,17 +68,18 @@ export function WorkspacePanel() {
       const expanded = article ? active && hiddenArticle !== p : !!materials[p];
       const label = article ? "文章项目" : "素材目录";
       return <Fragment key={p}>
-        <button className={`ws-row ws-member ${article ? "ws-article" : "ws-material"}${active ? " is-current" : ""}`}
+        <button className={`ws-row ws-member ${article ? "ws-article" : "ws-material"}${selectedArticle === p ? " is-current" : ""}`}
           aria-label={`${label} · ${base(p)}`} aria-expanded={expanded} title={`${label} · ${p}`}
           onContextMenu={e => void contextMenu(e,p)}
           onClick={() => {
-            if (!article) { void toggleMaterial(p); return; }
-            setHiddenArticle(expanded ? p : null);
+            if (!article) { useWorkspace.setState({ selectedArticle: null }); void toggleMaterial(p); return; }
+            setHiddenArticle(expanded && selectedArticle === p ? p : null);
             if (!active) void activateArticle(p);
+            else useWorkspace.setState({ selectedArticle: p });
           }}>
           <Icon name="chev" size={12} /><Icon name="folder" className="ic ws-folder" />{base(p)}
         </button>
-        {expanded && (article ? <ProjectTree embedded /> : <MaterialFiles nodes={materials[p]} />)}
+        {expanded && (<div onClickCapture={() => useWorkspace.setState({ selectedArticle: article ? p : null })}>{article ? <ProjectTree embedded /> : <MaterialFiles nodes={materials[p]} />}</div>)}
       </Fragment>;
     })}</div>}
   </div>;

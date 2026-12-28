@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 export interface Workspace { path: string; articles: string[]; materials?: string[] }
-export const useWorkspace = create<{ current: Workspace | null; busy: boolean }>(() => ({ current: null, busy: false }));
+export const useWorkspace = create<{ current: Workspace | null; selectedArticle: string | null; busy: boolean }>(() => ({ current: null, selectedArticle: null, busy: false }));
 export function workspacePathKey(path: string) {
   const clean = path.replace(/\\/g, "/").replace(/\/$/, "");
   return __TAURI_PLATFORM__ === "win32" ? clean.toLowerCase() : clean;

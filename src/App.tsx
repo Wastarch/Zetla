@@ -79,7 +79,7 @@ function App() {
   const owner = articleFor(ws, activeFile);
   useEffect(() => {
     if (owner && owner !== useProjectStore.getState().root && !useProjectStore.getState().restoring && !useWorkspace.getState().busy) {
-      void activateArticle(owner, activeFile ?? undefined);
+      void activateArticle(owner, activeFile ?? undefined, false);
     }
   }, [owner, activeFile]);
   const chatRoot = owner ?? root ?? standaloneDir;

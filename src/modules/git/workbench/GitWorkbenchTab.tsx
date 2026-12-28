@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { gitApi } from "@/ipc/invoke";
-import { notify, useProjectStore } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
@@ -68,7 +68,7 @@ function useElapsed(startedAt: number | null, busy: boolean): number {
 }
 
 export default function GitWorkbenchTab({ page }: { page: GitPage }) {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const detecting = useGitRepoStore((s) => s.detecting);
   const statusSlot = useGitRepoStore((s) => s.status);

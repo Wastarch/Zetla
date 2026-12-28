@@ -1,8 +1,9 @@
+import { useGitRepoStore } from "./gitRepoStore";
 // Git 工作台 · U4：文件历史入口与「恢复历史版本」动作（非纯函数：含 IPC / 缓冲 / 确认框）。
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { gitApi } from "@/ipc/invoke";
-import { notify, useProjectStore } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { gitErrorText } from "../gitClient";
 import { publishGitMutation } from "../gitMutations";
 import { restoreConfirmText, relativeToRoot, type HistoryMode } from "../historyModel";
@@ -14,7 +15,7 @@ import { useGitWorkbenchStore } from "./gitWorkbenchStore";
  * 页签是单例 git-page：已打开则只换目标并切到 history 页，不新开标签。
  */
 export function openFileHistory(absPath: string, mode: HistoryMode = "log"): void {
-  const root = useProjectStore.getState().root;
+  const root = useGitRepoStore.getState().root;
   if (!root) {
     notify("请先打开一个项目", "err");
     return;

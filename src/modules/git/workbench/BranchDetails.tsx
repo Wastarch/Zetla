@@ -2,7 +2,6 @@
 // 选中态读 gitWorkbenchStore.selection；分支数据仍在 gitRepoStore.branchList（单源）。
 import { useEffect, useState } from "react";
 import { gitApi } from "@/ipc/invoke";
-import { useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { parseLog } from "../logModel";
 import {
@@ -30,7 +29,7 @@ import type { GitLogEntry } from "@/types/git";
 type Dialog = { kind: "rename" } | { kind: "from" } | null;
 
 export default function BranchDetails() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const selection = useGitWorkbenchStore((s) => s.selection);
   const rows = useGitRepoStore((s) => s.branchList.data) ?? [];
   const row = selection?.kind === "branch" ? rows.find((r) => r.name === selection.id) : undefined;

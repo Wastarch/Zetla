@@ -626,8 +626,8 @@ export function ProjectTree({ embedded = false }: { embedded?: boolean } = {}) {
       }}      onContextMenu={(e) => {
         // 空白区右键（节点已 stopPropagation）
         e.preventDefault();
-        if (!root) return;
-        openCtx({ x: e.clientX, y: e.clientY, kind: "blank", path: root });
+        e.stopPropagation();
+        openCtx({ x: e.clientX, y: e.clientY, kind: root ? "blank" : "workspace", path: root });
       }}
     >
       {!root ? (

@@ -9,6 +9,8 @@
 import { create } from "zustand";
 import { bus } from "@/core/bus";
 import { BusEvents } from "@/ipc/events";
+import { useWorkspace } from "@/project/workspaceModel";
+import { useGitWorkbenchStore } from "./gitWorkbenchStore";
 import { useProjectStore } from "@/project/useProject";
 import { detectGit, gitApi, gitErrorText } from "../gitClient";
 import { publishGitMutation } from "../gitMutations";
@@ -233,10 +235,28 @@ export function initGitRepoBridge(): void {
   if (bridgeStarted) return;
   bridgeStarted = true;
 
-  const applyRoot = (root: string | null) => useGitRepoStore.getState().setRoot(root);
-  applyRoot(useProjectStore.getState().root);
-  useProjectStore.subscribe((s, prev) => {
-    if (s.root !== prev.root) applyRoot(s.root);
+  let candidate: string | null = null;
+  let generation = 0;
+  const update = () => {
+    const { current, selectedArticle } = useWorkspace.getState();
+    const directory = current
+      ? selectedArticle ?? current.path.slice(0, Math.max(current.path.lastIndexOf("/"), current.path.lastIndexOf("\\")) + 1)
+      : useProjectStore.getState().root;
+    if (directory === candidate) return;
+    candidate = directory;
+    const version = ++generation;
+    useGitRepoStore.getState().setRoot(null);
+    useGitWorkbenchStore.setState({ selection: null, historyTarget: null });
+    if (!directory) return;
+    // Outside a repository, status and initialization operate on the selected directory.
+    void gitApi.repositoryRoot(directory).catch(() => directory).then(root => {
+      if (version === generation) useGitRepoStore.getState().setRoot(root);
+    });
+  };
+  update();
+  useProjectStore.subscribe((s, prev) => { if (s.root !== prev.root) update(); });
+  useWorkspace.subscribe((s, prev) => {
+    if (s.current !== prev.current || s.selectedArticle !== prev.selectedArticle) update();
   });
 
   bus.on(BusEvents.gitMutated, (raw) => {

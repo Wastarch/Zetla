@@ -14,6 +14,8 @@ import { useGitWorkbenchStore } from "./gitWorkbenchStore";
 import type { GitStatusEntry } from "@/types/git";
 
 const UI_KEY = "zetla.git.commitdock.ui.v2";
+const commitShortcut = __TAURI_PLATFORM__ === "darwin" ? "⌘ Return" : "Ctrl+Enter";
+const pushShortcut = __TAURI_PLATFORM__ === "darwin" ? "⌘ ⇧ Return" : "Ctrl+Shift+Enter";
 const MIN_HEIGHT = 132;
 const MAX_HEIGHT = 380;
 
@@ -137,7 +139,7 @@ export default function CommitDock({
         >
           <Icon name="commit" size={13} />
           <span>{staged.length > 0 ? summary : "暂存文件后可提交"}</span>
-          <span className="gw-dock-collapsed-hint">Ctrl+Enter 提交</span>
+          <span className="gw-dock-collapsed-hint">{commitShortcut} 提交</span>
           <Icon name="chev-down" size={12} />
         </button>
       </div>
@@ -269,24 +271,24 @@ export default function CommitDock({
               disabled={!canCommit}
               title={
                 missingIdentity
-                  ? "请先配置 user.name / user.email"
+                  ? `请先配置 user.name / user.email（${commitShortcut}）`
                   : blocked
-                    ? "先解决冲突"
-                    : "提交已暂存的变更（Ctrl+Enter）"
+                    ? `先解决冲突（${commitShortcut}）`
+                    : `提交已暂存的变更（${commitShortcut}）`
               }
               onClick={() => void commit()}
             >
-              {busy ? "处理中…" : "提交"} <span className="kbd">Ctrl+Enter</span>
+              {busy ? "处理中…" : "提交"}
             </button>
           </div>
           <button
             type="button"
             className="btn"
             disabled={!canCommit}
-            title="提交成功后立即推送（Ctrl+Shift+Enter）"
+            title={`提交成功后立即推送（${pushShortcut}）`}
             onClick={() => void commitAndPush()}
           >
-            提交并推送 <span className="kbd">Ctrl+Shift+Enter</span>
+            提交并推送
           </button>
         </div>
       </div>

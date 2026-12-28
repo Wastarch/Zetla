@@ -493,6 +493,13 @@ pub async fn git_detect(app: AppHandle) -> GitDetect {
 }
 
 #[tauri::command(async)]
+pub async fn git_repository_root(app: AppHandle, root: String) -> Result<String, GitError> {
+    let path = exec(&app, Path::new(&root), &["rev-parse", "--show-toplevel"], None)?;
+    let path = path.strip_suffix('\n').unwrap_or(&path);
+    Ok(path.strip_suffix('\r').unwrap_or(path).to_owned())
+}
+
+#[tauri::command(async)]
 pub async fn git_status(app: AppHandle, root: String) -> Result<GitStatusRaw, GitError> {
     let raw = exec(
         &app,

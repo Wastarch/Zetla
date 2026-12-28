@@ -28,7 +28,7 @@ export function notify(text: string, kind: "ok" | "err" = "ok"): void {
 export interface CtxState {
   x: number;
   y: number;
-  kind: "file" | "dir" | "blank";
+  kind: "file" | "dir" | "blank" | "workspace" | "member";
   /** 文件/目录绝对路径；blank 时为项目根 */
   path: string | null;
 }
@@ -43,6 +43,9 @@ export type EntryDialog =
       /** M0-6b：新建文件的后缀（".tex" / ".bib" / "" 表无后缀）；缺省视为 ".tex" */
       ext?: string;
     }
+  | { mode: "article"; path: string; initial: string }
+  | { mode: "renameWorkspace"; path: string; initial: string }
+  | { mode: "workspace"; dir: string; initial: string }
   | { mode: "rename"; from: string; initial: string };
 
 /** M1-43：引入文件跳转未找到时的「创建文件」确认（应用内自建 modal，CreateFileAskDialog 消费） */
@@ -220,7 +223,7 @@ function treeShowHidden(): boolean {
 }
 
 /** Windows 文件名合法性（名称级校验，路径级由 Rust 兜底） */
-function validateName(name: string): string | null {
+export function validateName(name: string): string | null {
   if (name === "") return "名称不能为空";
   if (name === "." || name === "..") return "名称不合法";
   if (/[\\/:*?"<>|]/.test(name)) return '名称不能包含 \\ / : * ? " < > |';
@@ -659,7 +662,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   // 打开右键菜单时顺带探测系统剪贴板：菜单里的「粘贴」要能反映「刚在资源管理器复制过」
   openCtx: (ctx) => {
     set({ ctx });
-    void get().probeOsClipboard();
+    if (ctx.kind !== "workspace" && ctx.kind !== "member") void get().probeOsClipboard();
   },
   closeCtx: () => set({ ctx: null }),
   openEntryDialog: (d) => set({ entryDialog: d, ctx: null }),

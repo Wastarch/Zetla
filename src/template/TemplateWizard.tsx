@@ -7,7 +7,8 @@ import { templateApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { base, notify, useProjectStore } from "@/project/useProject";
-import type { TemplateManifest, TemplateVar } from "@/types";
+import { createWorkspaceArticle } from "@/project/workspace";
+import type { TemplateManifest, TemplateMeta, TemplateVar } from "@/types";
 import { Button, DialogShell } from "@/ui/kit";
 
 /** 变量默认值（按类型 + manifest default 初始化） */
@@ -60,42 +61,52 @@ function missingRequired(vars: TemplateVar[], values: Record<string, unknown>): 
 export function TemplateWizard() {
   const open = useProjectStore((s) => s.wizardOpen);
   const closeWizard = useProjectStore((s) => s.closeWizard);
-  const openLibrary = useProjectStore((s) => s.openLibrary);
   const wizardDir = useProjectStore((s) => s.wizardDir);
   const wizardTemplateId = useProjectStore((s) => s.wizardTemplateId);
 
+  if (!open) return null;
+  return <TemplateWizardForm initialTarget={wizardDir ?? ""} initialTemplate={wizardTemplateId} closeWizard={closeWizard} />;
+}
+
+interface WizardProps {
+  workspacePath?: string;
+  initialTarget: string;
+  initialTemplate?: string | null;
+  closeWizard: () => void;
+}
+
+export function TemplateWizardForm({ workspacePath, initialTarget, initialTemplate, closeWizard }: WizardProps) {
+  const openLibrary = useProjectStore((s) => s.openLibrary);
+  const [templates, setTemplates] = useState<TemplateMeta[]>([]);
   const [selected, setSelected] = useState("");
   const [manifest, setManifest] = useState<TemplateManifest | null>(null);
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const [target, setTarget] = useState("");
+  const [target, setTarget] = useState(initialTarget);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   // 打开时拉模板列表（仅用于确定当前选中的模板）+ 默认位置
   useEffect(() => {
-    if (!open) return;
-    setErr(null);
-    templateApi
-      .listTemplates()
-      .then((ms) => {
-        setSelected((s) => {
-          // M1-15e：模板库「用此模板新建」优先生效
-          if (wizardTemplateId && ms.some((m) => m.id === wizardTemplateId)) {
-            return wizardTemplateId;
-          }
-          return s && ms.some((m) => m.id === s) ? s : (ms[0]?.id ?? "");
-        });
-      })
-      .catch((e) => setErr(String(e)));
-    setTarget((t) => t || wizardDir || "");
-  }, [open, wizardDir, wizardTemplateId]);
+    let active = true;
+    templateApi.listTemplates().then((items) => {
+      if (!active) return;
+      setTemplates(items);
+      setSelected(items.find(t => t.id === initialTemplate)?.id ?? items[0]?.id ?? "");
+      if (!items.length) setErr("模板库为空，请先导入模板。");
+    }).catch(e => { if (active) setErr(String(e)); });
+    return () => { active = false; };
+  }, [initialTemplate]);
 
   // 选中模板 → 拉清单并按默认值初始化表单
   useEffect(() => {
-    if (!open || !selected) return;
+    if (!selected) return;
+    let active = true;
+    setManifest(null);
+    setErr(null);
     templateApi
       .getTemplate(selected)
       .then((m) => {
+        if (!active) return;
         setManifest(m);
         const init: Record<string, unknown> = {};
         for (const v of m.variables ?? []) {
@@ -103,18 +114,19 @@ export function TemplateWizard() {
         }
         setValues(init);
       })
-      .catch((e) => setErr(String(e)));
-  }, [selected, open]);
+      .catch((e) => { if (active) setErr(String(e)); });
+    return () => { active = false; };
+  }, [selected]);
 
   // Esc 关闭
   useEffect(() => {
-    if (!open) return;
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeWizard();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, closeWizard]);
+  }, [closeWizard]);
 
   const groups = useMemo(
     () => groupVars(manifest?.variables ?? []),
@@ -138,7 +150,7 @@ export function TemplateWizard() {
   }
 
   async function submit() {
-    if (!manifest || !target.trim()) return;
+    if (busy || !manifest || manifest.id !== selected || !target.trim()) return;
     const miss = missingRequired(manifest.variables ?? [], values);
     if (miss.length > 0) {
       setErr(`请填写必填项：${miss.join("、")}`);
@@ -147,6 +159,11 @@ export function TemplateWizard() {
     setBusy(true);
     setErr(null);
     try {
+      if (workspacePath) {
+        await createWorkspaceArticle(workspacePath, target.trim(), manifest.id, values);
+        closeWizard();
+        return;
+      }
       const info = await templateApi.createProject(manifest.id, values, target.trim());
       closeWizard();
       await useProjectStore.getState().openProject(info.path);
@@ -159,7 +176,7 @@ export function TemplateWizard() {
     }
   }
 
-  if (!open) return null;
+  const title = workspacePath ? "新建文章" : "从模板新建";
 
   /** 退回模板库（带回当前模板，保持选中态） */
   const backToLibrary = () => {
@@ -174,12 +191,12 @@ export function TemplateWizard() {
       headClassName="modal-head"
       bodyClassName="modal-body"
       footerClassName="modal-foot"
-      label="从模板新建"
+      label={title}
       onBackdropDown={closeWizard}
       onPanelDown={(e) => e.stopPropagation()}
       head={
         <>
-          <Button
+          {!workspacePath && <Button
             type="button"
             variant="icon"
             className="wiz-back"
@@ -188,12 +205,12 @@ export function TemplateWizard() {
             onClick={backToLibrary}
           >
             <Icon name="chev" />
-          </Button>
-          <h2>从模板新建</h2>
-          <span className="wiz-tpl" title="当前选择的模板">
+          </Button>}
+          <h2>{title}</h2>
+          {!workspacePath && <span className="wiz-tpl" title="当前选择的模板">
             <Icon name="book" size={13} />
             {manifest?.name ?? (selected ? "加载中…" : "未选择模板")}
-          </span>
+          </span>}
           <Button
             type="button"
             variant="icon"
@@ -205,10 +222,35 @@ export function TemplateWizard() {
           </Button>
         </>
       }
+      footer={
+        <>
+          {!workspacePath && <Button type="button" variant="default" className="wiz-foot-back" onClick={backToLibrary}>
+            返回模板库
+          </Button>}
+          <Button type="button" variant="default" onClick={closeWizard}>
+            取消
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={busy || manifest?.id !== selected || !target.trim()}
+            onClick={() => void submit()}
+          >
+            {busy ? "创建中…" : "创建并打开"}
+          </Button>
+        </>
+      }
     >
           {err && <p className="error">{err}</p>}
 
           <div className="wiz-form">
+            {workspacePath && <div className="fw-field wiz-col-full">
+              <label className="entry-label" htmlFor="article-template">模板</label>
+              <select id="article-template" className="entry-input" value={selected}
+                disabled={busy || !templates.length} onChange={e => setSelected(e.target.value)}>
+                {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </div>}
             {/* 动态变量表单（全类型 + 分组，宽屏两列） */}
             {groups.map((g) => (
               <fieldset className="fw-group" key={g.group}>
@@ -311,44 +353,29 @@ export function TemplateWizard() {
 
             <div className="fw-field wiz-col-full">
               <label className="entry-label" htmlFor="tpl-target">
-                位置（项目文件夹）
+                {workspacePath ? "文章文件夹名" : "位置（项目文件夹）"}
               </label>
               <div className="fw-row">
                 <input
                   id="tpl-target"
                   className="entry-input"
                   value={target}
-                  placeholder="选择或输入一个空文件夹路径…"
+                  placeholder={workspacePath ? "新文章" : "选择或输入一个空文件夹路径…"}
+                  onKeyDown={e => {
+                    if (workspacePath && e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) void submit();
+                  }}
                   spellCheck={false}
                   onChange={(e) => setTarget(e.target.value)}
                 />
-                <Button type="button" variant="default" onClick={() => void pickDir()}>
+                {!workspacePath && <Button type="button" variant="default" onClick={() => void pickDir()}>
                   选择…
-                </Button>
+                </Button>}
               </div>
               <p className="entry-hint">
                 将生成主文件与配套结构，并自动打开项目、把主文件开到编辑器
               </p>
             </div>
           </div>
-      footer={
-        <>
-          <Button type="button" variant="default" className="wiz-foot-back" onClick={backToLibrary}>
-            返回模板库
-          </Button>
-          <Button type="button" variant="default" onClick={closeWizard}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            disabled={busy || !selected || !target.trim()}
-            onClick={() => void submit()}
-          >
-            {busy ? "创建中…" : "创建并打开"}
-          </Button>
-        </>
-      }
     </DialogShell>
   );
 }

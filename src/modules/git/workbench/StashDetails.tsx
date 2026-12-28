@@ -2,7 +2,6 @@
 // 选中态来自 gitWorkbenchStore（id = stash@{n}）；文件列表懒拉 git stash show --numstat。
 import { useEffect, useState } from "react";
 import { Icon } from "@/ui/Icon";
-import { useProjectStore } from "@/project/useProject";
 import { gitApi } from "@/ipc/invoke";
 import { gitErrorText } from "../gitClient";
 import { stashTimeLabel, stashTitle, type GitStashRow } from "../stashModel.ts";
@@ -21,7 +20,7 @@ interface NumstatFile {
 }
 
 export default function StashDetails() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const selection = useGitWorkbenchStore((s) => s.selection);
   const stashes = useGitRepoStore((s) => s.stashes.data) ?? [];
   const ref = selection?.kind === "stash" ? selection.id : null;

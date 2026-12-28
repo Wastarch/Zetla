@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MenuItem } from "@/ui/kit";
 import { useModuleList } from "@/modules/useModuleList";
 import { openFileHistory } from "@/modules/git/workbench/historyActions.ts";
+import { workspaceAction, workspaceName, useWorkspace } from "./workspace";
 import { base, useProjectStore } from "./useProject";
 import { filterTopLevel } from "./treeDrop";
 
@@ -22,6 +23,7 @@ interface CtxItem {
 }
 
 export function CtxMenu() {
+  const { current: workspace, busy } = useWorkspace();
   const ctx = useProjectStore((s) => s.ctx);
   const closeCtx = useProjectStore((s) => s.closeCtx);
   const openEntryDialog = useProjectStore((s) => s.openEntryDialog);
@@ -196,7 +198,7 @@ export function CtxMenu() {
         onClick: () => void removeEntries(targets),
       },
     ];
-  } else if (root) {
+  } else if (ctx.kind === "blank" && root) {
     items = [
       {
         label: "新建文件",
@@ -231,6 +233,27 @@ export function CtxMenu() {
         onClick: () => void useProjectStore.getState().exportProject(root),
       },
     ];
+  }
+
+  if (ctx.kind === "workspace" || ctx.kind === "blank" || ctx.kind === "member") {
+    const action = (label: string, icon: string, op: Parameters<typeof workspaceAction>[0], path?: string): CtxItem =>
+      ({ label, icon, disabled: busy, onClick: () => void workspaceAction(op, path) });
+    if (ctx.kind === "member" && workspace && ctx.path) {
+      items.push(action(workspace.articles.includes(ctx.path) ? "转为素材" : "转为文章", "folder", "role", ctx.path),
+        action("从工作区移除", "x", "remove", ctx.path));
+    }
+    if (workspace && ctx.kind !== "member") items.push({
+      label: "新建文章…", icon: "file-plus", disabled: busy,
+      onClick: () => openEntryDialog({ mode: "article", path: workspace.path, initial: "新文章" }),
+    });
+    if (items.length) items.push({ label: "", icon: "", onClick: () => {} });
+    items.push(action("新建工作区…", "folder-plus", "create"), action("打开工作区…", "folder", "open"),
+      action("将文件夹作为工作区打开…", "folder", "folder"));
+    if (workspace) items.push({
+      label: "重命名工作区…", icon: "edit", disabled: busy,
+      onClick: () => openEntryDialog({ mode: "renameWorkspace", path: workspace.path, initial: workspaceName(workspace) }),
+    }, action("添加已有文章…", "file-plus", "add"),
+      action("添加素材文件夹…", "folder-plus", "addMaterial"), action("关闭工作区", "x", "close"));
   }
 
   return (

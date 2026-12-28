@@ -2,7 +2,6 @@
 // 目标文件来自 gitWorkbenchStore.historyTarget（项目树 / 标签页右键写入），页签是单例 git-page。
 // 历史行选中写 selection(kind=history)，右栏 HistoryDetails 读同一份；Blame 行点击跳 Graph。
 import { useEffect, useMemo, useState } from "react";
-import { useProjectStore } from "@/project/useProject";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { gitApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
@@ -35,7 +34,7 @@ import { openCommitInGraph } from "./historyActions.ts";
 import type { GitBlameRaw, GitLogEntry } from "@/types/git";
 
 export default function HistoryPage() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const statusSlot = useGitRepoStore((s) => s.status);
   const target = useGitWorkbenchStore((s) => s.historyTarget);

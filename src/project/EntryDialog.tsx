@@ -3,6 +3,8 @@
 // M0-6b：新建不再局限于 .tex——文件名可带任意后缀，并提供类型快选（.tex/.bib/.cls/.sty/.md/.txt/无后缀）；
 //         输入含后缀时以输入为准，否则拼接所选类型；类型选择会话级记忆（lastExt，不落盘）。
 import { useEffect, useRef, useState } from "react";
+import { TemplateWizardForm } from "@/template/TemplateWizard";
+import { initializeWorkspace, renameWorkspace } from "./workspace";
 import { Icon } from "@/ui/Icon";
 import { useProjectStore } from "./useProject";
 import { Button, DialogShell } from "@/ui/kit";
@@ -35,11 +37,16 @@ export function EntryDialog() {
 
   const [value, setValue] = useState("");
   const [ext, setExt] = useState(lastExt);
+  const submitting = useRef(false);
+  const [renameFolder, setRenameFolder] = useState(true);
+  const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (d) {
+    if (d && d.mode !== "article") {
       setValue(d.initial);
+      setError("");
+      setRenameFolder(true);
       if (d.mode === "create" && d.kind !== "dir") setExt(d.ext ?? lastExt);
       // 聚焦并选中主体名（便于直接打字覆盖）
       requestAnimationFrame(() => {
@@ -51,7 +58,7 @@ export function EntryDialog() {
 
   // Esc 关闭（在输入框上按键时由 onKeyDown 处理，这里兜底）
   useEffect(() => {
-    if (!d) return;
+    if (!d || d.mode === "article") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
@@ -61,11 +68,13 @@ export function EntryDialog() {
 
   if (!d) return null;
 
+  if (d.mode === "article") return <TemplateWizardForm workspacePath={d.path} initialTarget={d.initial} initialTemplate="ctex-cn" closeWizard={close} />;
+
   const isCreate = d.mode === "create";
   const isDir = isCreate && d.kind === "dir";
   const isFile = isCreate && !isDir;
-  const title = isCreate ? (isDir ? "新建文件夹" : "新建文件") : "重命名";
-  const label = isCreate ? (isDir ? "文件夹名" : "文件名") : "新名称";
+  const title = d.mode === "renameWorkspace" ? "重命名工作区" : d.mode === "workspace" ? "创建工作区文件夹" : isCreate ? (isDir ? "新建文件夹" : "新建文件") : "重命名";
+  const label = d.mode === "workspace" ? "工作区文件夹名称" : isCreate ? (isDir ? "文件夹名" : "文件名") : "新名称";
   const placeholder = isCreate ? (isDir ? "新建文件夹" : "untitled") : "";
 
   // 后缀：输入里带了以输入为准（chip 跟随），否则用所选类型
@@ -74,8 +83,18 @@ export function EntryDialog() {
   const finalName = isFile && !inputExt ? `${value}${ext}` : value;
   const previewName = value.trim() ? finalName : "";
 
-  function submit() {
-    if (!d) return;
+  async function submit() {
+    if (!d || d.mode === "article" || submitting.current) return;
+    if (d.mode === "workspace" || d.mode === "renameWorkspace") {
+      submitting.current = true;
+      try {
+        if (d.mode === "renameWorkspace") await renameWorkspace(d.path, value.trim(), renameFolder);
+        else await initializeWorkspace(d.dir, value.trim());
+        if (useProjectStore.getState().entryDialog === d) close();
+      } catch (e) { setError(String(e)); }
+      finally { submitting.current = false; }
+      return;
+    }
     if (d.mode === "create") {
       if (isFile) lastExt = ext;
       void createEntry(d.dir, d.kind, value, isFile ? ext : undefined);
@@ -125,7 +144,7 @@ export function EntryDialog() {
             autoComplete="off"
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
                 submit();
               } else if (e.key === "Escape") {
@@ -134,6 +153,13 @@ export function EntryDialog() {
               }
             }}
           />
+          {d.mode === "renameWorkspace" && <label className="entry-hint">
+            <input type="checkbox" checked={renameFolder} onChange={e => setRenameFolder(e.target.checked)} />
+            同时重命名所在文件夹
+            <span style={{ display: "block" }}>{d.path.slice(0, Math.max(d.path.lastIndexOf("/"), d.path.lastIndexOf("\\")))}</span>
+          </label>}
+          {d.mode === "workspace" && <p className="entry-hint">所选目录已有内容，将在 {d.dir} 下创建独立的工作区文件夹。</p>}
+          {error && <p role="alert">{error}</p>}
           {isFile && (
             <>
               <div className="entry-chips" role="group" aria-label="文件类型">

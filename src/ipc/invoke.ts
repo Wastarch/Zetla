@@ -173,6 +173,8 @@ export const templateApi = {
 
 // ── 项目/文档 ─────────────────────────────────────────────
 export const projectApi = {
+  initializeWorkspace: (parent: string, name: string | null, article: string | null) =>
+    call<string | null>("initialize_workspace", { parent, name, article }),
   workspaceFolders: (root: string) => call<{ manifest: string; exists: boolean; articles: string[]; materials: string[] }>("workspace_folders", { root }),
   /** M1-38：showHidden=true 时项目树纳入点号文件/目录（.git 与重型目录仍跳过） */
   scanProject: (path: string, showHidden = false) =>
@@ -473,6 +475,7 @@ export const gitApi = {
   /** 能力探测；未安装 git 返回 available=false（不抛异常） */
   detect: () => call<GitDetect>("git_detect"),
   /** porcelain v2 -z 原文（解析交给 statusModel.ts 纯函数） */
+  repositoryRoot: (root: string) => call<string>("git_repository_root", { root }),
   status: (root: string) => call<GitStatusRaw>("git_status", { root }),
   /** E1：在项目根初始化仓库（仅创建 .git，不改工作区、不建提交） */
   init: (root: string) => call<GitMutation>("git_init", { root }),

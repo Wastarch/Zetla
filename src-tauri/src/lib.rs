@@ -109,6 +109,7 @@ pub fn run() {
             commands::template::analyze_project,
             commands::template::make_template,
             // 项目管理（M0-6）
+            commands::project::initialize_workspace,
             commands::project::workspace_folders,
             commands::project::scan_project,
             // M1-39：构建产物列表（资源管理器底部折叠面板）
@@ -195,6 +196,7 @@ pub fn run() {
             commands::updater::open_downloaded_package,
             // Git 客户端集成 · G0：能力探测 / porcelain v2 状态 / 暂存 / 丢弃 / 提交
             commands::git::git_detect,
+            commands::git::git_repository_root,
             commands::git::git_status,
             commands::git::git_numstat,
             commands::git::git_gitignore_append,

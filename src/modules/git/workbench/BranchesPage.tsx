@@ -1,7 +1,6 @@
 // Git 工作台 · U3：分支页（本地 / 最近使用 / 远程三组 + 右键动作 + 新建/重命名弹窗）。
 // 选中态写 gitWorkbenchStore.selection，右栏 BranchDetails 读同一份；不复制第二份数据。
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import GitSection from "./GitSection";
@@ -41,7 +40,7 @@ interface CtxState {
 }
 
 export default function BranchesPage() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const slot = useGitRepoStore((s) => s.branchList);
   const selection = useGitWorkbenchStore((s) => s.selection);

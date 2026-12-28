@@ -12,7 +12,7 @@ import { bus } from "@/core/bus";
 import { useSettingsStore } from "@/core/settings";
 import { BusEvents } from "@/ipc/events";
 import { gitApi } from "@/ipc/invoke";
-import { useProjectStore, notify } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu } from "@/ui/InsertCtxMenu";
 import { gitErrorText } from "../gitClient";
@@ -78,7 +78,7 @@ function badgeTitle(badge: GitRefBadge): string {
 }
 
 export default function GraphPage() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const [scope, setScope] = useState<"head" | "all">("all");
   const [showRemote, setShowRemote] = useState(() => {

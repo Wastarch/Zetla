@@ -12,6 +12,7 @@ import { BUILTIN_SIDEBAR_VIEWS, useAppStore } from "@/core/store";
 import { useModuleViews } from "@/modules/useModuleList";
 import type { LatexModule, ModuleViewDecl } from "@/types/module";
 import { useWorkspace } from "./workspaceModel";
+import { useProjectStore } from "./useProject";
 import { WorkspacePanel } from "./WorkspacePanel";
 import { ProjectTree } from "./ProjectTree";
 import { OutlinePanel } from "@/outline/OutlinePanel";
@@ -64,7 +65,10 @@ export function Sidebar({ style }: SidebarProps) {
     <aside className="sidebar" style={style}>
       {view === "explorer" ? (
         <>
-          <div className="side-head">
+          <div className="side-head" onContextMenu={e => {
+            e.preventDefault();
+            useProjectStore.getState().openCtx({ kind: "workspace", path: null, x: e.clientX, y: e.clientY });
+          }}>
             <div className="side-title">资源管理器</div>
           </div>
 

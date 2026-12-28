@@ -3,7 +3,6 @@
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
-import { useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { parseLog } from "../logModel";
 import GitSection, { type GitBatchAction } from "./GitSection";
@@ -45,7 +44,7 @@ const STATUS_CHIPS: Array<{ value: "all" | GroupKind; label: string }> = [
 ];
 
 export default function ChangesPage() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const slot = useGitRepoStore((s) => s.status);
   const numstatSlot = useGitRepoStore((s) => s.numstat);

@@ -2,7 +2,7 @@
 // 设计真源：docs/dev/Git客户端集成/远程页接入-精简设计稿.html —— 页头删除（计数并入页签栏）、
 // 同步动作只在顶栏（同一动作同屏只出现一次）、无远程时空态垂直居中且「关联已有」为真内联表单。
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { useProjectStore, notify } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import GitSection from "./GitSection";
@@ -58,7 +58,7 @@ export function nextRemoteName(taken: string[]): string {
 }
 
 export default function RemotesPage() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const remotesSlot = useGitRepoStore((s) => s.remotes);
   const snapshot = useGitRepoStore((s) => s.status.data);

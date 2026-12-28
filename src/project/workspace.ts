@@ -1,12 +1,13 @@
 import { useRecentWorkspaces } from "./recentWorkspaces";
 import { memberFor, articleFor, useWorkspace, workspacePathKey as key, type Workspace } from "./workspaceModel";
 export { articleFor, useWorkspace } from "./workspaceModel";
-import { message, open, save } from "@tauri-apps/plugin-dialog";
+import { message, open } from "@tauri-apps/plugin-dialog";
 import { dirname, resolve } from "@tauri-apps/api/path";
-import { projectApi } from "@/ipc/invoke";
+import { projectApi, templateApi } from "@/ipc/invoke";
+import { useSettingsStore } from "@/core/settings";
 import { useAppStore } from "@/core/store";
 import { useBuffersStore } from "@/editor/useBuffers";
-import { base, notify, useProjectStore } from "./useProject";
+import { base, notify, useProjectStore, validateName } from "./useProject";
 
 const filters = [{ name: "Zetla 工作区", extensions: ["zetla-workspace"] }];
 const lastFiles = new Map<string, string>();
@@ -23,18 +24,23 @@ function rememberWorkspace(ws: Workspace) {
 function select(ws: Workspace | null) {
   const previous = useWorkspace.getState().current;
   if (previous && previous.path !== ws?.path) rememberWorkspace(previous);
-  useWorkspace.setState({ current: ws });
+  const selected = useWorkspace.getState().selectedArticle;
+  useWorkspace.setState({ current: ws, selectedArticle: previous?.path === ws?.path && selected && ws?.articles.includes(selected) ? selected : null });
   if (ws) {
     localStorage.setItem(lastKey, ws.path);
     useAppStore.getState().setSidebarView("explorer");
   } else localStorage.removeItem(lastKey);
 }
 
-async function write(ws: Workspace) {
+async function writeManifest(ws: Workspace) {
   const dir = await dirname(ws.path);
   const paths = (roots: string[]) => roots.map(root => key(root) === key(dir) ? "." :
     key(root).startsWith(key(dir) + "/") ? root.slice(dir.replace(/[\\/]$/, "").length + 1).replace(/\\/g, "/") : root);
   await projectApi.writeFile(ws.path, JSON.stringify({ version: 2, articles: paths(ws.articles), materials: paths(ws.materials ?? []) }, null, 2) + "\n");
+}
+
+async function write(ws: Workspace) {
+  await writeManifest(ws);
   select(ws);
 }
 
@@ -56,12 +62,12 @@ export async function openWorkspaceArticle(ws: Workspace, previousFile?: string 
   const buffers = useBuffersStore.getState();
   const source = previousFile && /\.tex$/i.test(previousFile) &&
     buffers.buffers.some(b => b.path === previousFile) ? previousFile : undefined;
-  const preferred = articleFor(ws, source ?? null);
+  const tabOwner = articleFor(ws, source ?? null);
   const remembered = localStorage.getItem("zetla.article:" + ws.path);
-  const candidates = new Set([preferred, remembered, ...ws.articles]);
+  const candidates = new Set([remembered, tabOwner, ...ws.articles]);
   for (const root of candidates) {
     if (!root || !ws.articles.includes(root)) continue;
-    await activateArticle(root, preferred === root ? source : undefined);
+    await activateArticle(root, tabOwner === root ? source : undefined, false);
     const project = useProjectStore.getState();
     if (project.root !== root) continue;
     const active = useBuffersStore.getState().activePath;
@@ -69,6 +75,12 @@ export async function openWorkspaceArticle(ws: Workspace, previousFile?: string 
     if (project.tree?.mainFile) {
       await useBuffersStore.getState().openFiles([project.tree.mainFile]);
       if (useBuffersStore.getState().activePath === project.tree.mainFile) return;
+    }
+    if (root === remembered) {
+      if (articleFor(ws, useBuffersStore.getState().activePath) !== root) {
+        useBuffersStore.setState({ activePath: null });
+      }
+      return;
     }
   }
   if (!ws.articles.length && previousFile && buffers.buffers.some(b => b.path === previousFile)) {
@@ -86,6 +98,120 @@ export async function restoreWorkspace() {
   }
 }
 
+export async function renameWorkspace(from: string, name: string, renameFolder = true) {
+  const { current, busy } = useWorkspace.getState();
+  if (busy || current?.path !== from) throw Error("当前工作区已变化，请重新打开重命名菜单");
+  const invalid = validateName(name);
+  if (invalid || /[\x00-\x1f]/.test(name)) throw Error(invalid ?? "名称不能包含控制字符");
+  useWorkspace.setState({ busy: true });
+  try {
+    const oldDir = await dirname(from);
+    const parent = await dirname(oldDir);
+    if (renameFolder && parent === oldDir) throw Error("无法重命名磁盘根目录");
+    const newDir = renameFolder ? await resolve(parent, name) : oldDir;
+    const moving = newDir !== oldDir;
+    const destination = await resolve(newDir, name + ".zetla-workspace");
+    if (from === destination) return;
+    const remap = (p: string) => {
+      if (!moving) return p;
+      if (key(p) === key(oldDir)) return newDir;
+      return key(p).startsWith(key(oldDir) + "/") ? newDir + p.slice(oldDir.length) : p;
+    };
+    const next = { path: destination, articles: current.articles.map(remap), materials: current.materials?.map(remap) };
+    const movedManifest = remap(from);
+    if (moving) await projectApi.renameEntry(oldDir, newDir);
+    let renamed = false;
+    try {
+      if (movedManifest !== destination) {
+        await projectApi.renameEntry(movedManifest, destination);
+        renamed = true;
+      }
+      if (moving) await writeManifest(next);
+    } catch (error) {
+      if (renamed) await projectApi.renameEntry(destination, movedManifest);
+      if (moving) await projectApi.renameEntry(newDir, oldDir);
+      throw error;
+    }
+
+    const selected = useWorkspace.getState().selectedArticle;
+    select(next);
+    if (selected) useWorkspace.setState({ selectedArticle: remap(selected) });
+    const buffers = useBuffersStore.getState();
+    const activePath = buffers.activePath && remap(buffers.activePath);
+    if (moving) {
+      useBuffersStore.setState({ activePath, buffers: buffers.buffers.map(b =>
+        remap(b.path) === b.path ? b : { ...b, path: remap(b.path) }) });
+      for (const [root, file] of [...lastFiles]) {
+        lastFiles.delete(root);
+        lastFiles.set(remap(root), remap(file));
+      }
+    }
+    rememberWorkspace(next);
+    const remembered = localStorage.getItem("zetla.article:" + from);
+    if (remembered) localStorage.setItem("zetla.article:" + destination, remap(remembered));
+    localStorage.removeItem("zetla.article:" + from);
+    localStorage.removeItem("zetla.tabs:" + from);
+    useRecentWorkspaces.getState().record(destination, from);
+
+    if (moving) {
+      const settings = useSettingsStore.getState();
+      const session = settings.persisted.session;
+      settings.setRecentProjects(settings.persisted.recentProjects.map(p => ({ ...p, path: remap(p.path) })));
+      await settings.persist({ session: {
+        ...session, lastProject: session.lastProject && remap(session.lastProject),
+        activeFile: session.activeFile && remap(session.activeFile), openFiles: session.openFiles.map(remap),
+        projectSessions: session.projectSessions.map(s => ({ ...s, project: remap(s.project),
+          activeFile: s.activeFile && remap(s.activeFile), openFiles: s.openFiles.map(remap) })),
+      } });
+      const project = useProjectStore.getState();
+      if (project.root && remap(project.root) !== project.root) {
+        const root = remap(project.root);
+        // The directory already moved. Avoid capturing a session under its former name.
+        useProjectStore.setState({ root });
+        await project.openProject(root, { keepTabs: true, target: activePath ?? undefined });
+      }
+    }
+  } finally {
+    useWorkspace.setState({ busy: false });
+  }
+}
+
+export async function createWorkspaceArticle(workspacePath: string, name: string, templateId: string, values: Record<string, unknown>) {
+  const { current, busy } = useWorkspace.getState();
+  if (busy || current?.path !== workspacePath) throw Error("工作区已变化或正忙，请重新打开新建文章菜单");
+  const invalid = validateName(name);
+  if (invalid) throw Error(invalid);
+  useWorkspace.setState({ busy: true });
+  try {
+    const root = await resolve(await dirname(workspacePath), name);
+    // Reserve a new directory before the template writes any files.
+    await projectApi.createEntry(root, "dir");
+    let mainFile: string;
+    try {
+      const info = await templateApi.createProject(templateId, values, root);
+      mainFile = info.mainFile;
+      await write({ ...current, articles: [...current.articles.filter(p => key(p) !== key(root)), root],
+        materials: current.materials?.filter(p => key(p) !== key(root)) });
+    } catch (e) {
+      throw Error(`文章文件夹已创建于 ${root}。请检查其中的文件。
+${e}`);
+    }
+    await activateArticle(root, mainFile);
+  } finally {
+    useWorkspace.setState({ busy: false });
+  }
+}
+
+export async function initializeWorkspace(parent: string, name: string | null) {
+  const article = useProjectStore.getState().root;
+  const path = await projectApi.initializeWorkspace(parent, name, article);
+  if (path) {
+    select({ path, articles: article ? [article] : [] });
+    useRecentWorkspaces.getState().record(path);
+  }
+  return path;
+}
+
 export async function workspaceAction(action: "create" | "open" | "add" | "openFolder" | "folder" | "role" | "addMaterial" | "remove" | "close", article?: string) {
   if (useWorkspace.getState().busy) return;
   useWorkspace.setState({ busy: true });
@@ -93,10 +219,9 @@ export async function workspaceAction(action: "create" | "open" | "add" | "openF
     const ws = useWorkspace.getState().current;
     const project = useProjectStore.getState();
     if (action === "create") {
-      const path = await save({ title: "新建工作区", defaultPath: "文章.zetla-workspace", filters });
-      if (path) {
-        await write({ path, articles: project.root ? [project.root] : [] });
-        useRecentWorkspaces.getState().record(path);
+      const parent = await open({ title: "选择工作区所在文件夹", directory: true });
+      if (parent && !await initializeWorkspace(parent, null)) {
+        project.openEntryDialog({ mode: "workspace", dir: parent, initial: "新工作区" });
       }
     } else if (action === "open" || action === "folder" || action === "openFolder") {
       let path: string | null;
@@ -157,9 +282,10 @@ export async function workspaceAction(action: "create" | "open" | "add" | "openF
   finally { useWorkspace.setState({ busy: false }); }
 }
 
-export async function activateArticle(root: string, file?: string) {
+export async function activateArticle(root: string, file?: string, selectInTree = true) {
   const ws = useWorkspace.getState().current;
   if (!ws?.articles.includes(root)) return;
+  if (selectInTree) useWorkspace.setState({ selectedArticle: root });
   const project = useProjectStore.getState();
   const buffers = useBuffersStore.getState();
   if (project.root && articleFor(ws, buffers.activePath) === project.root && buffers.activePath) {

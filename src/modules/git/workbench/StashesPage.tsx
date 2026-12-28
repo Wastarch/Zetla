@@ -1,7 +1,6 @@
 // Git 工作台 · U3：储藏页（列表 + 新建储藏 + 应用/弹出/删除/建分支 + 右键菜单）。
 // 选中态写 gitWorkbenchStore.selection（kind=stash，id=stash@{n}），右栏 StashDetails 读同一份。
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import GitModal from "./GitModal";
@@ -22,7 +21,7 @@ interface CtxState {
 }
 
 export default function StashesPage() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const slot = useGitRepoStore((s) => s.stashes);
   const snapshot = useGitRepoStore((s) => s.status.data);

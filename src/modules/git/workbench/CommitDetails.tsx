@@ -1,8 +1,9 @@
+import { useGitRepoStore } from "./gitRepoStore";
 // Git 工作台 · U2/U2b：右栏「提交详情」——元信息 / 完整消息 / 父提交 / 文件列表 / 动作条。
 // 由 ContextDetails 在 Graph 且选中提交时挂载；选中态来自 gitWorkbenchStore（Graph 与父提交跳转共用）。
 import { useEffect, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { useProjectStore, notify } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { gitApi } from "@/ipc/invoke";
 import { Icon } from "@/ui/Icon";
 import { Button, DialogShell } from "@/ui/kit";
@@ -32,7 +33,7 @@ function formatDateTime(ts: number): string {
 }
 
 export default function CommitDetails() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const selection = useGitWorkbenchStore((s) => s.selection);
   const oid = selection?.kind === "commit" ? selection.id : null;
   const parents = selection?.kind === "commit" ? (selection.parents ?? []) : [];

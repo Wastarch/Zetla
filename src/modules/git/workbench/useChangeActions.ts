@@ -1,3 +1,4 @@
+import { useGitRepoStore } from "./gitRepoStore";
 // Git 工作台 · U1：Changes 文件级动作（侧栏与总览页共用一套语义）。
 // 成功统一发 git:mutated（由 gitMutations 决定重读粒度）；失败 toast + 返回首行错误给调用方。
 import { useCallback, useRef, useState } from "react";
@@ -5,7 +6,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "@/core/store";
 import { gitApi } from "@/ipc/invoke";
 import { useBuffersStore } from "@/editor/useBuffers";
-import { notify, useProjectStore } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { gitErrorText } from "../gitClient";
 import { publishGitMutation } from "../gitMutations";
 import type { GitMutation, GitMutatedPayload, GitStatusEntry } from "@/types/git";
@@ -30,7 +31,7 @@ export interface ChangeActions {
 }
 
 export function useChangeActions(): ChangeActions {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const [busy, setBusy] = useState(false);
   // ref 防同帧连点：state 更新异步，单靠 busy 捕获会放过第二次点击
   const busyRef = useRef(false);

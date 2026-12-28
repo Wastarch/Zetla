@@ -6,7 +6,7 @@ import { bus } from "@/core/bus";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { BusEvents } from "@/ipc/events";
 import { gitApi } from "@/ipc/invoke";
-import { notify, useProjectStore } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import { initGitRepoBridge, useGitRepoStore } from "./workbench/gitRepoStore";
@@ -51,7 +51,7 @@ interface CtxState {
 }
 
 export default function GitSCMView() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const detect = useGitRepoStore((s) => s.detect);
   const detecting = useGitRepoStore((s) => s.detecting);
   const statusSlot = useGitRepoStore((s) => s.status);

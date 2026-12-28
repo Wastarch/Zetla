@@ -11,11 +11,10 @@ import { useGitWorkbenchStore } from "./gitWorkbenchStore";
 import { useNetStore, tailLines } from "./netStore";
 import { fetchRemote, readLastFetch } from "./remoteActions.ts";
 import { abortOperation, openTerminal } from "./branchActions.ts";
-import { useProjectStore } from "@/project/useProject";
 import { useBuffersStore } from "@/editor/useBuffers";
 
 export default function RemoteDetails() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const selection = useGitWorkbenchStore((s) => s.selection);
   const remotes = useGitRepoStore((s) => s.remotes.data) ?? [];
   const branches = useGitRepoStore((s) => s.branchList.data) ?? [];

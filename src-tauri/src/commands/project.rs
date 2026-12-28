@@ -901,6 +901,43 @@ pub struct WorkspaceFolders {
     materials: Vec<String>,
 }
 
+/// None asks the UI for a new child directory name; no files have been created yet.
+#[tauri::command]
+pub fn initialize_workspace(parent: String, name: Option<String>, article: Option<String>) -> Result<Option<String>, String> {
+    use std::io::Write;
+    let parent = Path::new(&parent);
+    if !parent.is_absolute() { return Err("请选择工作区所在的文件夹".into()); }
+    let dir = if let Some(name) = name.as_deref() {
+        if name.trim().is_empty() || name.ends_with(['.', ' ']) || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            || name.chars().any(char::is_control) {
+            return Err("请输入有效的文件夹名称".into());
+        }
+        let child = parent.join(name);
+        std::fs::create_dir(&child).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "已有同名文件或文件夹，请换一个名称".to_string()
+        } else { e.to_string() })?;
+        child
+    } else {
+        if std::fs::read_dir(parent).map_err(|e| e.to_string())?.next().transpose().map_err(|e| e.to_string())?.is_some() {
+            return Ok(None);
+        }
+        parent.to_path_buf()
+    };
+    let result = (|| -> std::io::Result<_> {
+        let stem = dir.file_name().and_then(|s| s.to_str()).unwrap_or("workspace");
+        let manifest = dir.join(format!("{stem}.zetla-workspace"));
+        let articles: Vec<_> = article.into_iter().collect();
+        let data = serde_json::json!({"version": 2, "articles": articles, "materials": []});
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        serde_json::to_writer_pretty(&mut tmp, &data)?;
+        writeln!(tmp)?;
+        tmp.persist_noclobber(&manifest)?;
+        Ok(Some(to_str(&manifest)))
+    })();
+    if result.is_err() && name.is_some() { let _ = std::fs::remove_dir(&dir); }
+    result.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn workspace_folders(root: String) -> Result<WorkspaceFolders, String> {
     let root = Path::new(&root);
@@ -1081,7 +1118,7 @@ pub fn create_entry(path: String, kind: String) -> Result<String, String> {
         }
     }
     if kind == "dir" {
-        std::fs::create_dir_all(&p).map_err(|e| format!("创建目录失败: {}", e))?;
+        std::fs::create_dir(&p).map_err(|e| format!("创建目录失败: {}", e))?;
     } else {
         std::fs::write(&p, b"").map_err(|e| format!("创建文件失败: {}", e))?;
     }
@@ -1197,6 +1234,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn initializes_empty_workspace_or_requires_fresh_child() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path();
+        let init = |name: Option<&str>| initialize_workspace(to_str(parent), name.map(str::to_owned), None);
+        std::fs::write(parent.join(".hidden"), "keep").unwrap();
+        assert_eq!(init(None).unwrap(), None);
+        assert_eq!(std::fs::read_dir(parent).unwrap().count(), 1);
+        assert!(init(Some("../other")).is_err());
+        let path = init(Some("文章")).unwrap().unwrap();
+        let child_manifest = parent.join("文章/文章.zetla-workspace");
+        assert_eq!(Path::new(&path), child_manifest);
+        assert!(init(Some("文章")).is_err());
+        assert_eq!(std::fs::read_to_string(parent.join(".hidden")).unwrap(), "keep");
+        let empty = parent.join("空目录");
+        std::fs::create_dir(&empty).unwrap();
+        let result = initialize_workspace(to_str(&empty), None, None).unwrap().unwrap();
+        assert_eq!(Path::new(&result), empty.join("空目录.zetla-workspace"));
+        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(result).unwrap()).unwrap();
+        assert_eq!(data, serde_json::json!({"version": 2, "articles": [], "materials": []}));
     }
 
     #[test]

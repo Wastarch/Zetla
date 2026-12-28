@@ -1,8 +1,8 @@
+import { useGitRepoStore } from "./gitRepoStore";
 // Git 工作台 · U4：右栏「文件历史」详情 —— 选中提交的元信息 / 该文件的改动 / 历史版本预览与恢复。
 // 选中态来自 gitWorkbenchStore（kind=history，id=oid，path=文件相对路径），与 HistoryPage 同源。
 import { useEffect, useState } from "react";
 import { gitApi } from "@/ipc/invoke";
-import { useProjectStore } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { gitErrorText } from "../gitClient";
 import { parseCommitDetail } from "../logModel";
@@ -18,7 +18,7 @@ function formatDateTime(ts: number): string {
 }
 
 export default function HistoryDetails() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const selection = useGitWorkbenchStore((s) => s.selection);
   const oid = selection?.kind === "history" ? selection.id : null;
   const path = selection?.kind === "history" ? (selection.path ?? null) : null;

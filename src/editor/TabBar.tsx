@@ -200,7 +200,10 @@ export function TabBar({ onFind }: TabBarProps) {
                   if (suppressClick.current) return;
                   const owner = articleFor(ws, b.path);
                   if (owner) void activateArticle(owner, b.path);
-                  else setActive(b.path);
+                  else {
+                    if (ws && b.kind === "text") useWorkspace.setState({ selectedArticle: null });
+                    setActive(b.path);
+                  }
                 }}
                 onAuxClick={(e) => {
                   if (e.button === 1) void closeBuffer(b.path); // 中键关闭

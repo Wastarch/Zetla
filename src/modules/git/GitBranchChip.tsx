@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { gitApi } from "@/ipc/invoke";
 import { useModuleList } from "@/modules/useModuleList";
-import { notify, useProjectStore } from "@/project/useProject";
+import { notify } from "@/project/useProject";
 import { Icon } from "@/ui/Icon";
 import { InsertCtxMenu, type CtxAction } from "@/ui/InsertCtxMenu";
 import {
@@ -24,7 +24,7 @@ import { useBuffersStore } from "@/editor/useBuffers";
 type Pos = { x: number; y: number };
 
 export default function GitBranchChip() {
-  const root = useProjectStore((s) => s.root);
+  const root = useGitRepoStore((s) => s.root);
   const mods = useModuleList();
   const gitEnabled = mods.some((m) => m.id === "git" && m.enabled);
 
