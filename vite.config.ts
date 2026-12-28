@@ -1,5 +1,8 @@
 import { defineConfig } from "vite";
+// @ts-expect-error Node types are not installed for the frontend project.
+import { readdirSync, readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
+// @ts-expect-error Node types are not installed for the frontend project.
 import { fileURLToPath, URL } from "node:url";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
@@ -7,7 +10,26 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "pdfjs-font-resources",
+      apply: "build",
+      generateBundle() {
+        // PDF.js requests individual maps/fonts by their original names at runtime.
+        for (const dir of ["cmaps", "standard_fonts"]) {
+          const source = new URL(`./node_modules/pdfjs-dist/${dir}/`, import.meta.url);
+          for (const file of readdirSync(source)) {
+            this.emitFile({
+              type: "asset",
+              fileName: `pdfjs/${dir}/${file}`,
+              source: readFileSync(new URL(file, source)),
+            });
+          }
+        }
+      },
+    },
+  ],
 
   // Tauri 在 dev/build 钩子中注入目标平台；直接运行 Vite 时回退到宿主平台。
   define: {
